@@ -212,7 +212,7 @@ func TestOverItsWallLimitWithItsCPUUnderPassesAndSaysSo(t *testing.T) {
 func TestAChildThatOutlivesTheHangDeadlineIsKilledAndFailsAsHung(t *testing.T) {
 	old := hangAfter
 	defer func() { hangAfter = old }()
-	hangAfter = func(int) time.Duration { return 300 * time.Millisecond }
+	hangAfter = func(float64) time.Duration { return 300 * time.Millisecond }
 	began := time.Now()
 	code, out, errb := judgeCPU(t, "sleep", 0, nil, helper("hang"))
 	if code != exitFailed || !strings.Contains(errb, "hung: still running at 300ms") || strings.Contains(out, "used") || time.Since(began) > 20*time.Second {

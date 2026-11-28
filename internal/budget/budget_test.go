@@ -208,7 +208,7 @@ func TestOverrunWithNoLoadAverageSaysLoadUnknown(t *testing.T) {
 
 func TestLimit(t *testing.T) {
 	if n, ok := Limit([]byte(budgets), gate, "tier-pre-push"); !ok || n != 180 {
-		t.Fatalf("got %d %v", n, ok)
+		t.Fatalf("got %g %v", n, ok)
 	}
 	if _, ok := Limit([]byte(budgets), gate, "tier-dup"); ok {
 		t.Fatal("an id with two rows has no limit")
@@ -274,11 +274,11 @@ func TestLimitReadsCRLF(t *testing.T) {
 		wantN, wantOK := Limit([]byte(budgets), gate, id)
 		gotN, gotOK := Limit(crlf, gate, id)
 		if gotN != wantN || gotOK != wantOK {
-			t.Fatalf("%s: CRLF gives %d %v, LF gives %d %v", id, gotN, gotOK, wantN, wantOK)
+			t.Fatalf("%s: CRLF gives %g %v, LF gives %g %v", id, gotN, gotOK, wantN, wantOK)
 		}
 	}
 	if n, ok := Limit(crlf, gate, "tier-pre-push"); !ok || n != 180 {
-		t.Fatalf("got %d %v", n, ok)
+		t.Fatalf("got %g %v", n, ok)
 	}
 }
 
