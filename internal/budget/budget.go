@@ -25,6 +25,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"regexp"
 	"strconv"
@@ -47,7 +48,7 @@ const usage = `usage: hatch budget --budgets <file> --row <regexp> --tier <name>
 hatch holds no policy: the caller names each value.
   --budgets      the budgets file (required); the id of a row is --prefix then --tier
   --row          a regular expression for one row of the file, with the named groups id and limit,
-                 the limit in seconds (required); each row is a match, a line of its own or several
+                 the limit in seconds, whole or decimal (required); each row is a match, a line of its own or several
   --tier         the budget to judge (required)
   --since        the second the tier started, in Unix seconds (required)
   --prefix       put before --tier to make the row id; unset, the id is --tier as given
@@ -84,18 +85,36 @@ hatch holds no policy: the caller names each value.
 `
 
 // Limit is the limit of the budget id in the file's text, in seconds, from the rows the
-// expression row matches: each match names its id and its limit in the groups id and limit. An id
-// with two rows has no limit: the first would win, and a second row added to
-// raise a tier's ceiling would not be read. A file with CRLF line ends reads
+// expression row matches: each match names its id and its limit in the groups id and limit. A limit
+// is a whole or a decimal number; one that does not read as a number, or reads as NaN, an infinity
+// or a negative number, gives no limit. An id with two rows has no limit: the first would win, and a
+// second row added to raise a tier's ceiling would not be read. A file with CRLF line ends reads
 // the same as one with LF.
-func Limit(data []byte, row *regexp.Regexp, id string) (int, bool) {
+func Limit(data []byte, row *regexp.Regexp, id string) (float64, bool) {
+	return rowLimit(data, row, id, func(s string) (float64, bool) {
+		n, err := strconv.ParseFloat(s, 64)
+		return n, err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) && n >= 0
+	})
+}
+
+// cpuLimit is the CPU limit of the budget id, as Limit reads a wall limit but a whole number only.
+func cpuLimit(data []byte, row *regexp.Regexp, id string) (int, bool) {
+	return rowLimit(data, row, id, func(s string) (int, bool) {
+		n, err := strconv.Atoi(s)
+		return n, err == nil
+	})
+}
+
+// rowLimit is the one limit the rows give the id, read by parse; a limit parse refuses gives none.
+func rowLimit[N int | float64](data []byte, row *regexp.Regexp, id string, parse func(string) (N, bool)) (N, bool) {
 	data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
-	limit, found := 0, 0
+	var limit N
+	found := 0
 	iid, ilim := row.SubexpIndex("id"), row.SubexpIndex("limit")
 	for _, m := range row.FindAllSubmatch(data, -1) {
 		if string(m[iid]) == id {
-			n, err := strconv.Atoi(string(m[ilim]))
-			if err != nil {
+			n, ok := parse(string(m[ilim]))
+			if !ok {
 				return 0, false
 			}
 			limit, found = n, found+1
@@ -206,7 +225,7 @@ func Run(ctx context.Context, args []string, now time.Time, load LoadSource, std
 		fmt.Fprintf(stderr, "hatch budget: %s has no single limit for %s\n", *budgets, id)
 		return exitFailed
 	}
-	var cpuLimit int
+	var cpuSecs int
 	if *cpu {
 		crow, err := regexp.Compile("(?m)" + *cpuRowExpr)
 		if err != nil || crow.SubexpIndex("id") < 0 || crow.SubexpIndex("limit") < 0 {
@@ -214,7 +233,7 @@ func Run(ctx context.Context, args []string, now time.Time, load LoadSource, std
 			io.WriteString(stderr, usage)
 			return exitUsage
 		}
-		if cpuLimit, ok = Limit(data, crow, id); !ok {
+		if cpuSecs, ok = cpuLimit(data, crow, id); !ok {
 			fmt.Fprintf(stderr, "hatch budget: --cpu: %s has no single CPU limit for %s, and a tier is never judged by wall time alone under --cpu\n", *budgets, id)
 			return exitFailed
 		}
@@ -232,18 +251,18 @@ func Run(ctx context.Context, args []string, now time.Time, load LoadSource, std
 			fmt.Fprintf(stderr, "hatch budget: %s: the command exited %d\n", id, code)
 			return exitFailed
 		}
-		fmt.Fprintf(stdout, "budget: %s used %.1f s of CPU of %d s\n", id, used.Seconds(), cpuLimit)
-		if used.Seconds() > float64(cpuLimit) {
+		fmt.Fprintf(stdout, "budget: %s used %.1f s of CPU of %d s\n", id, used.Seconds(), cpuSecs)
+		if used.Seconds() > float64(cpuSecs) {
 			fmt.Fprintf(stderr, "hatch budget: %s is over its CPU budget\n", id)
 			cpuFailed = true
 		}
 	}
-	took := int(now.Unix() - *since)
+	took := float64(now.Unix() - *since) // whole seconds, as --since is
 	if took < 0 {
-		fmt.Fprintf(stderr, "hatch budget: %s: --since %d is %d s after now, so took is negative: the clock went backwards, and a negative took is never a pass\n", id, *since, -took)
+		fmt.Fprintf(stderr, "hatch budget: %s: --since %d is %g s after now, so took is negative: the clock went backwards, and a negative took is never a pass\n", id, *since, -took)
 		return exitFailed
 	}
-	fmt.Fprintf(stdout, "budget: %s took %d s of %d s\n", id, took, limitSecs)
+	fmt.Fprintf(stdout, "budget: %s took %g s of %g s\n", id, took, limitSecs)
 	span := ""
 	if *noun != "" {
 		span = " " + *noun
@@ -264,7 +283,7 @@ func Run(ctx context.Context, args []string, now time.Time, load LoadSource, std
 	}
 	if *cpu {
 		if took > limitSecs {
-			fmt.Fprintf(stdout, "budget: %s is over its wall limit of %d s, and passes or fails on its CPU time alone: --cpu judges CPU time, and wall time only kills a hung command\n", id, limitSecs)
+			fmt.Fprintf(stdout, "budget: %s is over its wall limit of %g s, and passes or fails on its CPU time alone: --cpu judges CPU time, and wall time only kills a hung command\n", id, limitSecs)
 		}
 		return verdict(cpuFailed)
 	}
@@ -294,7 +313,7 @@ func Run(ctx context.Context, args []string, now time.Time, load LoadSource, std
 const hangFactor = 10
 
 // hangAfter is when a command whose tier has the wall limit given is killed as hung; a row replaces it.
-var hangAfter = func(limitSecs int) time.Duration { return time.Duration(limitSecs) * hangFactor * time.Second }
+var hangAfter = func(limit float64) time.Duration { return time.Duration(limit * hangFactor * float64(time.Second)) }
 
 // verdict is the exit code of a tier whose wall time is judged: it fails when its CPU time was over.
 func verdict(cpuFailed bool) int {
