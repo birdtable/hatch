@@ -1,0 +1,3 @@
+kind: Security
+body: 'Go 1.27.2, for GO-2026-6604 on Windows: hatch''s go.mod now names go 1.27.2, which fixes that advisory in the standard library''s internal/syscall/windows, reached through hatch''s write of a tree''s sum.'
+time: 2026-11-29T06:00:00.000000+01:00
