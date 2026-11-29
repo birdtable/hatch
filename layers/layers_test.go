@@ -305,6 +305,14 @@ func TestAPureLayerTakesExactlyItsStdList(t *testing.T) {
 			t.Errorf("PureMay(%s, %s) = %v, want %v", tc.pkg, tc.imp, got, tc.want)
 		}
 	}
+	// A library the pure package owns that is not pure is refused: owning it is not enough.
+	owned := parse(t, strings.Replace(good, "  - path: example.com/unused\n", "  - path: example.com/ledger\n    owner: internal/money\n  - path: example.com/unused\n", 1))
+	if owned.PureMay("internal/money", "example.com/ledger") {
+		t.Error("PureMay(internal/money, example.com/ledger) = true for a library it owns that is not pure, want false")
+	}
+	if !owned.PureMay("internal/money", "example.com/decimal") {
+		t.Error("PureMay(internal/money, example.com/decimal) = false beside the other library, want true")
+	}
 }
 
 // TestAPatternHoldsEveryPackageBelowItsFolderButNotTheFolder (behaviour 6): a pattern holds each package
