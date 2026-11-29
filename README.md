@@ -102,6 +102,8 @@ hatch asks little of your module. Its direct requirements are:
 - [golang.org/x/mod](https://pkg.go.dev/golang.org/x/mod) tells a pseudo-version from a release for `hatch age`.
 - [gotest.tools/gotestsum](https://pkg.go.dev/gotest.tools/gotestsum) reads the events of `go test -json` for `hatch tests`.
 
+hatch's own development tools are pinned each in a module of [tools/](tools), run with `go tool -modfile`, so no caller's build requires them and nothing links them. One is [golang.org/x/exp](https://pkg.go.dev/golang.org/x/exp)'s apidiff (tools/apidiff.mod), with which the api gate holds hatch's exported names to what [Stability](#stability) promises: BSD-3-Clause, Copyright The Go Authors. x/exp has no releases, so the pin is a pseudo-version.
+
 ## Systems
 
 Linux, macOS and Windows, on amd64 and arm64. On Windows there is no load average, so `hatch budget` reports the load as unknown and judges a tier strictly: no CPU time is void there.

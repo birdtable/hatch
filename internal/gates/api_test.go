@@ -132,6 +132,8 @@ func TestTheAPIGateHoldsTheTreeToItsFiles(t *testing.T) {
 		{"a mark of experimental", "p\tB\texperimental", exitRed, "which every name not listed already is"},
 		{"a line of two fields", "p\tB", exitRed, "is not <package>, <name> and a mark"},
 		{"a package outside the module", "../p\tB\tstable", exitRed, "names a package outside the module"},
+		{"a package outside the module by backslash", `..\p` + "\tB\tstable", exitRed, "names a package outside the module"},
+		{"a package on a volume", `C:\p` + "\tB\tstable", exitRed, "names a package outside the module"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			writeAt(t, dir, "api/marks.txt", "# marks\n"+c.line+"\n")

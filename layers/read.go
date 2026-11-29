@@ -47,6 +47,7 @@ func Parse(data []byte, opts ...Option) (*Table, error) {
 	p := &parser{extra: extra}
 	t := p.table(doc)
 	t.pending = p.pending(t, o.pending)
+	p.shapes(t)
 	p.check(t)
 	if len(p.bad) > 0 {
 		return nil, fmt.Errorf("%w: %s", ErrTable, strings.Join(p.bad, "; "))
@@ -336,7 +337,7 @@ func (p *parser) externals(doc mapping, t *Table) {
 		}
 		seen[ext.Path] = true
 		if v := m.get("pure"); v != nil {
-			if v.Kind != yaml.ScalarNode || v.Tag != "!!bool" {
+			if v.Kind != yaml.ScalarNode || v.Tag != "!!bool" || v.Value != "true" && v.Value != "false" {
 				p.add(v.Line, "%s: pure is not true or false", ext.Path)
 			}
 			ext.Pure = v.Tag == "!!bool" && v.Value == "true"

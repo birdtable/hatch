@@ -249,7 +249,7 @@ func markLine(l string) (pkg, name, bad string) {
 		return "", "", "is not <package>, <name> and a mark, tab-separated"
 	case f[2] == "experimental":
 		return "", "", "marks a name experimental, which every name not listed already is"
-	case strings.HasPrefix(f[0], "/") || slices.Contains(strings.Split(f[0], "/"), ".."):
+	case strings.ContainsAny(f[0], `\:`) || !filepath.IsLocal(filepath.FromSlash(f[0])):
 		return "", "", "names a package outside the module"
 	}
 	return f[0], f[1], ""
