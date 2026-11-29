@@ -74,8 +74,9 @@ func newMeter() (meter, error) {
 // measure runs the command in a tree of its own and says how much CPU time its tree used, user plus
 // system. A descendant still alive when the command's own process has ended is a tree not fully
 // reaped, so the sum is short of what the tier used: it is an ErrTreeNotRead and never a reading. The
-// command's exit code is returned beside it. The command is killed at timeout, the caller's hang guard.
-func measure(ctx context.Context, argv []string, timeout time.Duration, stdout, stderr io.Writer) (code int, used time.Duration, err error) {
+// command's exit code is returned beside it. The command is killed at timeout, the caller's hang guard,
+// and hung ends the error that says so.
+func measure(ctx context.Context, argv []string, timeout time.Duration, hung string, stdout, stderr io.Writer) (code int, used time.Duration, err error) {
 	read, err := newMeterFor()
 	if err != nil {
 		return 0, 0, err
@@ -99,7 +100,7 @@ func measure(ctx context.Context, argv []string, timeout time.Duration, stdout, 
 	}))
 	var ended proc.Ended
 	if errors.As(err, &ended) && ended.Why == proc.WhyDeadline {
-		return 0, 0, fmt.Errorf("hung: still running at %v, which is %d times its wall limit, and its tree was killed", timeout, hangFactor)
+		return 0, 0, fmt.Errorf("hung: still running at %v, %s", timeout, hung)
 	}
 	if err != nil {
 		return 0, 0, err
