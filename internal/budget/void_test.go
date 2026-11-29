@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -98,5 +99,27 @@ func TestTheVoidReadsTheOneMinuteLoad(t *testing.T) {
 	code, out, errb := judgeCPUAt(t, spy, "burn-over", append([]string{"--window", "15"}, helper("mark", t.TempDir()+"/m")...))
 	if code != exitDone || !strings.Contains(out, "time void: load 30.0 on 15 CPUs") || len(windows) != 2 || windows[0] != 1 || windows[1] != 15 {
 		t.Fatalf("code %d, windows %v\nstdout: %s\nstderr: %s", code, windows, out, errb)
+	}
+}
+
+// The load is read just before the timed run starts, never at its end or during it: the run's own
+// threads raise the load. Here the load is high only once the command has run, as the
+// mark it leaves says, so the overrun is judged at the low load before it and is red.
+func TestALoadHighOnlyAfterTheStartDoesNotVoid(t *testing.T) {
+	mark := t.TempDir() + "/m"
+	var reads []float64
+	after := func(context.Context, int) (float64, int, error) {
+		l := 0.5
+		if _, err := os.Stat(mark); err == nil {
+			l = 1000
+		}
+		reads = append(reads, l)
+		return l, 15, nil
+	}
+	code, out, errb := judgeCPUAt(t, after, "burn-over", helper("mark", mark))
+	if code != exitFailed || !strings.Contains(errb, "tier-burn-over is over its CPU budget") ||
+		strings.Contains(out, "void") || !strings.Contains(out, "; load 0.5, on 15 CPUs\n") ||
+		len(reads) != 1 || reads[0] != 0.5 {
+		t.Fatalf("code %d, reads %v\nstdout: %s\nstderr: %s", code, reads, out, errb)
 	}
 }

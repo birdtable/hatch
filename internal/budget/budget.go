@@ -77,7 +77,8 @@ hatch holds no policy: the caller names each value.
                  and a loaded one. The CPU row alone decides over or under: a tier over its wall limit with
                  its CPU under passes, and the output names the wall time and the load. The wall limit is
                  a hang guard only: a command still running at 10 times it is killed, and fails as hung.
-                 The 1-minute load and the CPU count are read once at the end and printed on the CPU line.
+                 The 1-minute load and the CPU count are read once, just before the command starts, and
+                 printed on the CPU line.
                  With the load above the CPU count, a CPU time over budget is void ("time void: load L on N
                  CPUs") and the tier's result is its command's; at or under it, or with no load
                  figure or no CPU count, an overrun fails. A tier with no CPU row is refused by name, and never
@@ -245,6 +246,11 @@ func Run(ctx context.Context, args []string, now time.Time, load LoadSource, std
 	cpuFailed := false
 	var used time.Duration
 	if *cpu {
+		// The host's load is read once, just before the timed run starts: the 1-minute average and the
+		// CPUs it was read on. Never at its end or during it, since the run's own threads raise the load.
+		// It is printed on the CPU line, and a CPU time over budget with that load above
+		// the CPU count is void.
+		host := readHost(ctx, load)
 		began := time.Now()
 		code, u, err := measure(ctx, fl.Args(), hangAfter(limitSecs), stdout, stderr)
 		now = now.Add(time.Since(began))
@@ -257,10 +263,6 @@ func Run(ctx context.Context, args []string, now time.Time, load LoadSource, std
 			return exitFailed
 		}
 		used = u
-		// The host's load is read once, at the end of the run: the 1-minute average and the CPUs it
-		// was read on. It is printed on the CPU line, and a CPU time over budget with the load above
-		// the CPU count is void.
-		host := readHost(ctx, load)
 		fmt.Fprintf(stdout, "budget: %s used %.1f s of CPU of %d s%s\n", id, used.Seconds(), cpuSecs, host.words())
 		if used.Seconds() > float64(cpuSecs) {
 			if host.void() {
@@ -340,7 +342,7 @@ func verdict(cpuFailed bool) int {
 // voidWindow is the load average, in minutes, that voids a CPU time over budget.
 const voidWindow = 1
 
-// hostLoad is the host's load at the end of a --cpu run, read once.
+// hostLoad is the host's load just before a --cpu run starts, read once.
 type hostLoad struct {
 	load float64
 	cpus int
