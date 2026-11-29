@@ -40,6 +40,11 @@ linters:
   exclusions:
     presets: []
     rules:
+      # SIGTERM has no name in os, and go-proc names none: ending.Context ends a command on it, so
+      # each run it nested ends its own tree. The one syscall name read is the signal.
+      - path: ^internal/ending/ending\.go$
+        linters: [depguard]
+        text: "syscall"
       # Windows sends no TERM, and go-proc refuses a grace period there without a terminal and a
       # console, which hatch's test run has neither of. graceFor is zero on Windows until go-proc
       # names "is a grace allowed here".

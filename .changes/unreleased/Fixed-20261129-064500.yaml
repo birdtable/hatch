@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`hatch budget --cpu`: on macOS and Linux, the hang guard''s kill no longer leaves a process the tier nested alive with parent pid 1. Each run a tier nests (gates'' members, the `go test` that `hatch tests` starts) leads a process group of its own, which the guard''s kill of the tier''s group never reached. The guard now sends a TERM and kills 5 s later, and `hatch` and `gates` end each run they started on a TERM or an interrupt before they exit. On Windows the tier''s job already held them.'
+time: 2026-11-29T06:45:00.000000+01:00

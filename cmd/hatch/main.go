@@ -14,6 +14,7 @@ import (
 
 	"github.com/birdtable/hatch/internal/age"
 	"github.com/birdtable/hatch/internal/budget"
+	"github.com/birdtable/hatch/internal/ending"
 	"github.com/birdtable/hatch/internal/names"
 	"github.com/birdtable/hatch/internal/runs"
 	"github.com/birdtable/hatch/internal/secrets"
@@ -47,27 +48,31 @@ func main() {
 }
 
 func run(args []string) int {
+	// Ended on SIGTERM or an interrupt, so each run a command started ends its own tree before hatch
+	// exits: a runner above hatch that ends it reaches the runs hatch nested in it.
+	ctx, stop := ending.Context(context.Background())
+	defer stop()
 	if len(args) == 0 {
 		fmt.Fprint(os.Stderr, usage)
 		return 2
 	}
 	switch args[0] {
 	case "budget":
-		return budget.Run(context.Background(), args[1:], time.Now(), budget.HostLoad, os.Stdout, os.Stderr)
+		return budget.Run(ctx, args[1:], time.Now(), budget.HostLoad, os.Stdout, os.Stderr)
 	case "tests":
-		return tests.Run(context.Background(), args[1:], os.Stdout, os.Stderr)
+		return tests.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	case "secrets":
-		return secrets.Run(context.Background(), args[1:], os.Stdout, os.Stderr)
+		return secrets.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	case "runs":
-		return runs.Run(context.Background(), args[1:], os.Stdout, os.Stderr)
+		return runs.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	case "writes":
-		return writes.Run(context.Background(), args[1:], os.Stdout, os.Stderr)
+		return writes.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	case "tag":
-		return tag.Run(context.Background(), args[1:], os.Stdout, os.Stderr)
+		return tag.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	case "age":
-		return age.Run(context.Background(), args[1:], time.Now(), os.Stdout, os.Stderr)
+		return age.Run(ctx, args[1:], time.Now(), os.Stdout, os.Stderr)
 	case "names":
-		return names.Run(context.Background(), args[1:], os.Stdin, os.Stdout, os.Stderr)
+		return names.Run(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr)
 	default:
 		fmt.Fprintf(os.Stderr, "hatch: unknown command %q\n", args[0])
 		return 2
