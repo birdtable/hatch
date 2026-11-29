@@ -67,6 +67,8 @@ type Table struct {
 
 	pending map[string][]string
 	extra   map[string]*yaml.Node
+	// tree is the module's packages WithTree gave, or nil.
+	tree []string
 }
 
 // Row is one layer.
