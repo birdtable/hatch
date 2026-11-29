@@ -75,7 +75,7 @@ exit codes of hatch names:
 // to it.
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, mounts ...trust.Who) int {
 	if len(args) > 0 && args[0] == "hash" {
-		return runHash(args[1:], stdin, stdout, stderr)
+		return runHash(ctx, args[1:], stdin, stdout, stderr)
 	}
 	fl := flag.NewFlagSet("names", flag.ContinueOnError)
 	fl.SetOutput(io.Discard)
@@ -154,7 +154,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return fail(fmt.Errorf("%d tracked files are gone from disk and still in git, so what git holds of them is unread (the first is %s): restore them or git rm them", len(t.missing), masked(p, l.hits(p))))
 	}
 	if readStdin {
-		data, err := io.ReadAll(io.LimitReader(stdin, maxStdin+1))
+		data, err := readAll(ctx, io.LimitReader(stdin, maxStdin+1))
 		switch {
 		case err != nil:
 			return fail(fmt.Errorf("stdin cannot be read: %w", err))
@@ -215,7 +215,7 @@ func compileAddresses(p string) (*regexp.Regexp, error) {
 
 // runHash prints the list lines of the name on stdin. The name never comes
 // from an argument, which a shell history and a process list would keep.
-func runHash(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func runHash(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fl := flag.NewFlagSet("names hash", flag.ContinueOnError)
 	fl.SetOutput(io.Discard)
 	letters := fl.Bool("letters", false, "")
@@ -223,7 +223,7 @@ func runHash(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, usage)
 		return exitUsage
 	}
-	data, err := io.ReadAll(io.LimitReader(stdin, 4096))
+	data, err := readAll(ctx, io.LimitReader(stdin, 4096))
 	if err != nil {
 		fmt.Fprintln(stderr, "hatch names: stdin cannot be read")
 		return exitUsage
@@ -237,4 +237,24 @@ func runHash(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, line)
 	}
 	return exitClean
+}
+
+// readAll is io.ReadAll of r, given up when ctx ends: a stdin left open, as a pipe nobody writes or
+// closes, does not keep hatch from ending on a TERM or an interrupt.
+func readAll(ctx context.Context, r io.Reader) ([]byte, error) {
+	type read struct {
+		data []byte
+		err  error
+	}
+	done := make(chan read, 1)
+	go func() {
+		data, err := io.ReadAll(r)
+		done <- read{data, err}
+	}()
+	select {
+	case r := <-done:
+		return r.data, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }

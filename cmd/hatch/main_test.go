@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"testing"
@@ -18,7 +19,7 @@ func TestUsageWritesTheNoGoExitCode(t *testing.T) {
 
 func TestATestsRunWithNoGoExitsWithItsOwnCode(t *testing.T) {
 	t.Setenv("PATH", "")
-	if code := run([]string{"tests", "--timeout", "1m", "--red-when", "failed", "--green-word", "g", "--red-word", "r", "./..."}); code != tests.ExitNoGo {
+	if code := run(context.Background(), []string{"tests", "--timeout", "1m", "--red-when", "failed", "--green-word", "g", "--red-word", "r", "./..."}); code != tests.ExitNoGo {
 		t.Fatalf("exit %d, want %d", code, tests.ExitNoGo)
 	}
 }

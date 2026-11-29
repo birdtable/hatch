@@ -50,7 +50,7 @@ func main() {
 	ctx, stop := ending.Context(context.Background())
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()
-	os.Exit(code)
+	ending.Exit(code)
 }
 
 // run runs one subcommand and returns its exit code.

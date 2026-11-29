@@ -13,6 +13,7 @@ import (
 	"errors"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -36,8 +37,38 @@ func Graced(c proc.Cmd) proc.Cmd {
 	return g
 }
 
-// Context is ctx ended by SIGTERM or an interrupt, so each run started on it is ended, its own tree
-// with it, before the command exits. stop restores the signals' default.
+// caught is the signal Context caught, for Exit to end the process by.
+var caught atomic.Value
+
+// Context is ctx ended by the first SIGTERM or interrupt, so each run started on it is ended, its own
+// tree with it, before the command returns. That first signal is then given back its default, so a
+// second one ends the process at once, as it does a command that sets no handler. stop ends ctx and
+// the handler.
 func Context(ctx context.Context) (context.Context, context.CancelFunc) {
-	return signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := context.WithCancel(ctx)
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		select {
+		case s := <-ch:
+			signal.Stop(ch)
+			caught.Store(s)
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, func() { signal.Stop(ch); cancel() }
+}
+
+// Exit ends the process with code, or, when Context caught a signal, by that signal, as its default
+// would have ended it had no handler been set: a caller that sent it reads the same end it read
+// before hatch caught it. Where a process cannot send itself the signal (Windows), code is the end.
+func Exit(code int) {
+	if s, ok := caught.Load().(os.Signal); ok {
+		signal.Reset(s)
+		if p, err := os.FindProcess(os.Getpid()); err == nil && p.Signal(s) == nil {
+			time.Sleep(time.Second) // the signal is delivered at once; code is the end only if it is not
+		}
+	}
+	os.Exit(code)
 }

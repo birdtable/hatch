@@ -44,14 +44,22 @@ exit codes of hatch tests:
 `
 
 func main() {
-	os.Exit(run(os.Args[1:]))
+	hatch(os.Args[1:])
 }
 
-func run(args []string) int {
-	// Ended on SIGTERM or an interrupt, so each run a command started ends its own tree before hatch
-	// exits: a runner above hatch that ends it reaches the runs hatch nested in it.
+// hatch runs the command args name and ends the process: with its exit code, or by the TERM or
+// interrupt that ended it.
+func hatch(args []string) {
 	ctx, stop := ending.Context(context.Background())
-	defer stop()
+	code := run(ctx, args)
+	stop()
+	ending.Exit(code)
+}
+
+// run runs one command on ctx, which main ends on SIGTERM or an interrupt, so each run a command
+// started ends its own tree before hatch exits: a runner above hatch that ends it reaches the runs
+// hatch nested in it.
+func run(ctx context.Context, args []string) int {
 	if len(args) == 0 {
 		fmt.Fprint(os.Stderr, usage)
 		return 2
