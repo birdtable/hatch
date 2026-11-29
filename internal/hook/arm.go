@@ -1,0 +1,520 @@
+package hook
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/birdtable/hatch/internal/gitrun"
+)
+
+// exitNotArmed is armed's answer for a clone git runs no installed hook in.
+const exitNotArmed = 1
+
+// installName is the folder of git's common dir that arm installs the hooks
+// into: no checkout, merge or rebase writes there, so no branch changes what
+// runs.
+const installName = "hatch-hooks"
+
+// armedHook is the hook a ref's hooks folder must hold, committed as a
+// program, for arm to install it and armed to prove it.
+const armedHook = "pre-push"
+
+// armUsage is arm's and armed's part of the usage, after the hooks'.
+const armUsage = `arm installs the hooks folder of a ref, origin/main's by default, into
+hatch-hooks in the clone's git dir, and sets core.hooksPath there in the
+clone's own config, so the clone and its worktrees run those hooks. It
+never reads the work tree, so checking out, merging or rebasing a branch
+runs none of that branch's hooks. Run it again after main moves. armed
+proves it: core.hooksPath is that folder alone, and the folder holds the
+ref's hooks, byte for byte and mode for mode, pre-push among them,
+committed as a program (mode 100755). Both run from the top of the work
+tree and refuse:
+
+- a GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR or GIT_CONFIG* variable, any
+  of which could point git at another repository or another config
+- a folder that is not the top of its work tree
+- a ref that names no commit, or a hooks folder there that holds a link,
+  a folder or a submodule
+- an installed folder that is a link or holds anything but files
+- an include.path or includeIf.*.path in the clone's own config or the
+  worktree's, as an included file could set core.hooksPath unseen
+
+arm chooses which hook files git runs, not what they read: it holds only
+while the ref commits no hook git runs at a checkout, merge or rebase
+(post-checkout, post-merge, pre-merge-commit, prepare-commit-msg,
+commit-msg, post-rewrite, reference-transaction), as such a hook may run
+the work tree's code.
+
+arm replaces a core.hooksPath of the tracked folder (--hooks) or of its
+own install, and no other value: a person looks at it first. --hooks is
+the folder from the top of the tree: relative, clean, with / and no ..
+(default hooks). --from is the ref (default refs/remotes/origin/main).
+
+Exit codes for arm and armed:
+  0  armed
+  1  armed only: the clone is not armed, and why
+  2  a usage error; a refusal
+  3  git not found on PATH
+`
+
+// redirects are the variables that could point git at another repository or
+// another config: arm and armed refuse to run beside them, matched in any
+// case, GIT_CONFIG* by its prefix.
+var redirects = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"}
+
+// redirected is the first variable of environ that redirects git, or "".
+func redirected(environ []string) string {
+	for _, kv := range environ {
+		name, _, _ := strings.Cut(kv, "=")
+		if name == "" {
+			continue
+		}
+		up := strings.ToUpper(name)
+		for _, r := range redirects {
+			if up == r {
+				return name
+			}
+		}
+		if strings.HasPrefix(up, "GIT_CONFIG") {
+			return name
+		}
+	}
+	return ""
+}
+
+// arming is a run of arm or armed: the clone's top, its git, the hooks
+// folder, the ref it is read from, where it is installed, and where it writes.
+type arming struct {
+	name      string
+	folder    string
+	from      string
+	git       gitrun.Git
+	top       string
+	installed string
+	stdout    io.Writer
+	stderr    io.Writer
+	// rename is os.Rename when nil; a test sets it to fail the swap.
+	rename func(oldpath, newpath string) error
+}
+
+// hookFile is one file of a ref's hooks folder: its name, whether it is
+// committed as a program, and its bytes.
+type hookFile struct {
+	name string
+	exec bool
+	body []byte
+}
+
+// runArm runs arm or armed, name, with args after it, in the folder dir.
+func runArm(ctx context.Context, name, dir string, environ, args []string, stdout, stderr io.Writer) int {
+	fl := flag.NewFlagSet("hook "+name, flag.ContinueOnError)
+	fl.SetOutput(io.Discard)
+	folder := fl.String("hooks", "hooks", "")
+	from := fl.String("from", "refs/remotes/origin/main", "")
+	usageErr := func(err error) int {
+		fmt.Fprintf(stderr, "hatch hook %s: %v\n", name, err)
+		fmt.Fprint(stderr, usage)
+		return exitUsage
+	}
+	if err := fl.Parse(args); err != nil {
+		return usageErr(err)
+	}
+	if fl.NArg() > 0 {
+		return usageErr(fmt.Errorf("takes no argument, and %q is one", fl.Arg(0)))
+	}
+	if !local(*folder) || *folder == "." {
+		return usageErr(errors.New("--hooks is a folder from the top of the tree: relative, clean, with / and no .."))
+	}
+	if *from == "" || strings.HasPrefix(*from, "-") {
+		return usageErr(errors.New("--from is a ref, refs/remotes/origin/main say"))
+	}
+	a := &arming{name: name, folder: *folder, from: *from, stdout: stdout, stderr: stderr}
+	if v := redirected(environ); v != "" {
+		return a.refuse("%s is set: it could point git at another repository or another config, so what %s reads or writes is not this clone's: unset it", v, name)
+	}
+	gp, err := gitrun.Find()
+	if err != nil {
+		fmt.Fprintf(stderr, "hatch hook %s: %v\n", name, err)
+		return exitNoGit
+	}
+	a.git = gitrun.Git{Path: gp, Timeout: readTimeout, MaxOutput: readMaxBytes}
+	if a.top, err = a.git.Top(ctx, dir); err != nil {
+		return a.refuse("no work tree here: %v", err)
+	}
+	if same, err := sameFolder(a.top, dir); err != nil {
+		return a.refuse("%v", err)
+	} else if !same {
+		return a.refuse("git's top level here is %s, not this folder: run it from the top of the clone's work tree", a.top)
+	}
+	common, err := a.git.Out(ctx, a.top, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return a.refuse("git cannot name the clone's git dir: %v", err)
+	}
+	a.installed = filepath.Join(filepath.FromSlash(strings.TrimSpace(common)), installName)
+	files, err := a.read(ctx)
+	if err != nil {
+		return a.refuse("%v", err)
+	}
+	values, err := a.hooksPath(ctx)
+	if err != nil {
+		return a.refuse("%v", err)
+	}
+	if name == "arm" {
+		return a.arm(ctx, values, files)
+	}
+	return a.armed(values, files)
+}
+
+func (a *arming) refuse(format string, v ...any) int {
+	fmt.Fprintf(a.stderr, "hatch hook %s: refused: "+format+"\n", append([]any{a.name}, v...)...)
+	return exitRefused
+}
+
+// sameFolder is whether a and b are one folder, by the file system's own
+// identity, so a link or another spelling of one path is the same.
+func sameFolder(a, b string) (bool, error) {
+	fa, err := os.Stat(a)
+	if err != nil {
+		return false, err
+	}
+	fb, err := os.Stat(b)
+	if err != nil {
+		return false, err
+	}
+	return os.SameFile(fa, fb), nil
+}
+
+// read is each file of the hooks folder in the ref's commit, from git's
+// objects and never the work tree. A ref that names no commit, a folder it
+// lacks, an entry that is a link, a folder or a submodule, and a hooks folder
+// without pre-push are each an error.
+func (a *arming) read(ctx context.Context) ([]hookFile, error) {
+	commit, err := a.git.Out(ctx, a.top, "rev-parse", "--verify", "--quiet", "--end-of-options", a.from+"^{commit}")
+	if err != nil || strings.TrimSpace(commit) == "" {
+		return nil, fmt.Errorf("%s names no commit here: fetch it first", a.from)
+	}
+	commit = strings.TrimSpace(commit)
+	res, err := a.git.Run(ctx, a.top, "ls-tree", "-z", "--end-of-options", commit+":"+a.folder)
+	if err != nil {
+		return nil, err
+	}
+	if res.Code != 0 {
+		return nil, fmt.Errorf("%s has no folder %s: %s", a.from, a.folder, strings.TrimSpace(string(res.Stderr)))
+	}
+	var files []hookFile
+	found := false
+	for _, entry := range strings.Split(strings.TrimRight(string(res.Stdout), "\x00"), "\x00") {
+		if entry == "" {
+			continue
+		}
+		meta, name, ok := strings.Cut(entry, "\t")
+		fields := strings.Fields(meta)
+		if !ok || len(fields) != 3 {
+			return nil, fmt.Errorf("git ls-tree gave %q", entry)
+		}
+		rel := a.folder + "/" + name
+		if !local(name) || strings.ContainsAny(name, `/:`) {
+			return nil, fmt.Errorf("%s of %s is not a name a folder can hold", rel, a.from)
+		}
+		mode, oid := fields[0], fields[2]
+		if mode != "100644" && mode != "100755" {
+			return nil, fmt.Errorf("%s of %s is committed with mode %s: a link, a folder or a submodule, and arm installs files alone", rel, a.from, mode)
+		}
+		blob, err := a.git.Run(ctx, a.top, "cat-file", "blob", oid)
+		if err != nil {
+			return nil, err
+		}
+		if blob.Code != 0 {
+			return nil, fmt.Errorf("git cat-file of %s exited %d: %s", rel, blob.Code, strings.TrimSpace(string(blob.Stderr)))
+		}
+		files = append(files, hookFile{name: name, exec: mode == "100755", body: blob.Stdout})
+		if name == armedHook {
+			found = true
+			if mode != "100755" {
+				return nil, fmt.Errorf("%s of %s is committed with mode %s, not 100755, so git would not run it", rel, a.from, mode)
+			}
+		}
+	}
+	if !found {
+		return nil, fmt.Errorf("%s/%s is not committed in %s, so there is no hook to install", a.folder, armedHook, a.from)
+	}
+	return files, nil
+}
+
+// hooksPath is core.hooksPath as this clone's own config holds it: each
+// value of the local config, then each of the worktree's, which git reads
+// last when extensions.worktreeConfig is on, and is the local one when not.
+// hatch's git reads set core.hooksPath on the command line, and neither scope
+// reads it, nor any config of the host's.
+func (a *arming) hooksPath(ctx context.Context) ([]string, error) {
+	if err := a.noInclude(ctx, "--local", "the clone's own config"); err != nil {
+		return nil, err
+	}
+	all, err := a.values(ctx, "--local", "core.hooksPath")
+	if err != nil {
+		return nil, err
+	}
+	on, err := a.values(ctx, "--local", "--type=bool", "extensions.worktreeConfig")
+	if err != nil {
+		return nil, err
+	}
+	if len(on) > 0 && on[len(on)-1] == "true" {
+		if err := a.noInclude(ctx, "--worktree", "this worktree's own config"); err != nil {
+			return nil, err
+		}
+		wt, err := a.values(ctx, "--worktree", "core.hooksPath")
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(wt, func(v string) bool { return !a.isInstalled(v) }) {
+			// arm writes the clone's config alone, and git reads this one
+			// after it: a value here is never arm's to replace.
+			return nil, fmt.Errorf("core.hooksPath is %q in this worktree's own config, which git reads last: a person looks at it first", wt)
+		}
+		all = append(all, wt...)
+	}
+	return all, nil
+}
+
+// includeKeys matches an include.path or includeIf.<condition>.path, as git
+// config --get-regexp names them, its section in lower case.
+const includeKeys = `^(include|includeif\..*)\.path$`
+
+// noInclude is an error when the config of scope includes another file. git
+// reads an included file where the include stands, and git config with a
+// scope leaves it out, so a core.hooksPath set there, by a file a branch
+// commits or for one branch alone (onbranch:), would run in place of the
+// install with armed none the wiser: a person looks at it first.
+func (a *arming) noInclude(ctx context.Context, scope, what string) error {
+	res, err := a.git.Run(ctx, a.top, "config", scope, "--name-only", "--get-regexp", includeKeys)
+	if err != nil {
+		return err
+	}
+	switch res.Code {
+	case 0:
+		names := strings.Fields(string(res.Stdout))
+		return fmt.Errorf("%s includes another file (%s), which can set core.hooksPath where arm and armed cannot see it: a person looks at it first", what, strings.Join(names, ", "))
+	case 1:
+		return nil
+	default:
+		return fmt.Errorf("git config --get-regexp exited %d: %s", res.Code, strings.TrimSpace(string(res.Stderr)))
+	}
+}
+
+// values is each value of the config key, the last of args, in the scope
+// and the type the args before it give: none when the key is unset.
+func (a *arming) values(ctx context.Context, args ...string) ([]string, error) {
+	key := args[len(args)-1]
+	res, err := a.git.Run(ctx, a.top, append(append([]string{"config"}, args[:len(args)-1]...), "--get-all", key)...)
+	if err != nil {
+		return nil, err
+	}
+	switch res.Code {
+	case 0:
+		var vals []string
+		for _, v := range strings.Split(strings.TrimRight(string(res.Stdout), "\n"), "\n") {
+			vals = append(vals, strings.TrimSuffix(v, "\r"))
+		}
+		return vals, nil
+	case 1:
+		return nil, nil
+	default:
+		return nil, fmt.Errorf("git config %s exited %d: %s", key, res.Code, strings.TrimSpace(string(res.Stderr)))
+	}
+}
+
+// isInstalled is whether the core.hooksPath value v names the install folder.
+func (a *arming) isInstalled(v string) bool {
+	return filepath.IsAbs(filepath.FromSlash(v)) && filepath.Clean(filepath.FromSlash(v)) == filepath.Clean(a.installed)
+}
+
+// arm installs files and points core.hooksPath at them, in the clone's
+// config, which its worktrees share. A value that is neither the tracked
+// folder nor the install is a refusal, and nothing is written.
+func (a *arming) arm(ctx context.Context, values []string, files []hookFile) int {
+	for _, v := range values {
+		if v != a.folder && !a.isInstalled(v) {
+			return a.refuse("core.hooksPath is already %q, not %s or %s: arm replaces those alone and never another value; a person looks at it first", v, a.folder, filepath.ToSlash(a.installed))
+		}
+	}
+	if err := a.install(files); err != nil {
+		return a.refuse("%v", err)
+	}
+	if len(values) != 1 || !a.isInstalled(values[0]) {
+		res, err := a.git.Run(ctx, a.top, "config", "--local", "--replace-all", "core.hooksPath", filepath.ToSlash(a.installed))
+		if err != nil {
+			return a.refuse("%v", err)
+		}
+		if res.Code != 0 {
+			return a.refuse("git config exited %d: %s", res.Code, strings.TrimSpace(string(res.Stderr)))
+		}
+	}
+	fmt.Fprintf(a.stdout, "hatch hook arm: armed: %s/ of %s installed in %s, which this clone and its worktrees run; no branch's own hooks run (hatch hook armed proves it)\n", a.folder, a.from, filepath.ToSlash(a.installed))
+	return exitDone
+}
+
+// install writes files into a fresh folder beside the install and swaps it
+// in whole, so a hook the ref no longer holds goes, and a failed install
+// leaves the last one as it was.
+func (a *arming) install(files []hookFile) error {
+	parent := filepath.Dir(a.installed)
+	if err := a.folderOrNone(); err != nil {
+		return err
+	}
+	fresh, err := os.MkdirTemp(parent, installName+".new-")
+	if err != nil {
+		return err
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			_ = os.RemoveAll(fresh)
+		}
+	}()
+	for _, f := range files {
+		perm := os.FileMode(0o644)
+		if f.exec {
+			perm = 0o755
+		}
+		p := filepath.Join(fresh, f.name)
+		w, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+		if err != nil {
+			return err
+		}
+		_, werr := w.Write(f.body)
+		if cerr := w.Close(); werr == nil {
+			werr = cerr
+		}
+		if werr != nil {
+			return werr
+		}
+		// The umask may have taken a bit the mode asks for.
+		if err := os.Chmod(p, perm); err != nil {
+			return err
+		}
+	}
+	if err := os.Chmod(fresh, 0o755); err != nil {
+		return err
+	}
+	rename := a.rename
+	if rename == nil {
+		rename = os.Rename
+	}
+	old := ""
+	if _, err := os.Lstat(a.installed); err == nil {
+		if old, err = os.MkdirTemp(parent, installName+".old-"); err != nil {
+			return err
+		}
+		if err := rename(a.installed, filepath.Join(old, installName)); err != nil {
+			_ = os.Remove(old)
+			return err
+		}
+	}
+	if err := rename(fresh, a.installed); err != nil {
+		if old == "" {
+			return err
+		}
+		// The last install goes back where git looks for it: core.hooksPath
+		// names it, and without it git would run no hook at all.
+		if rerr := rename(filepath.Join(old, installName), a.installed); rerr != nil {
+			return fmt.Errorf("%v; the last install is kept at %s, and putting it back failed: %v", err, filepath.ToSlash(filepath.Join(old, installName)), rerr)
+		}
+		_ = os.Remove(old)
+		return err
+	}
+	keep = true
+	if old != "" {
+		_ = os.RemoveAll(old)
+	}
+	return nil
+}
+
+// folderOrNone is nil when the install is a folder of files, or absent; a
+// link, or a folder that holds anything but files, is an error: a person looks
+// at it first.
+func (a *arming) folderOrNone() error {
+	fi, err := os.Lstat(a.installed)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s is a link or not a folder: a person looks at it first", filepath.ToSlash(a.installed))
+	}
+	entries, err := os.ReadDir(a.installed)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if !e.Type().IsRegular() {
+			return fmt.Errorf("%s/%s is a link or not a regular file: a person looks at it first", filepath.ToSlash(a.installed), e.Name())
+		}
+	}
+	return nil
+}
+
+// armed answers whether git runs the ref's hooks here: core.hooksPath is
+// the install alone, and the install holds files, exactly.
+func (a *arming) armed(values []string, files []hookFile) int {
+	no := func(format string, v ...any) int {
+		fmt.Fprintf(a.stdout, "hatch hook armed: not armed: "+format+"\n", v...)
+		return exitNotArmed
+	}
+	at := filepath.ToSlash(a.installed)
+	switch {
+	case len(values) == 0:
+		return no("core.hooksPath is unset, so no hook of %s runs in this clone: run hatch hook arm", a.from)
+	case len(values) > 1 || !a.isInstalled(values[0]):
+		return no("core.hooksPath is %q, not %s alone, so what git runs here is not %s's install, and a branch may change it: run hatch hook arm", values, at, a.from)
+	}
+	if err := a.folderOrNone(); err != nil {
+		return a.refuse("%v", err)
+	}
+	entries, err := os.ReadDir(a.installed)
+	if errors.Is(err, fs.ErrNotExist) {
+		return no("%s is not there: run hatch hook arm", at)
+	}
+	if err != nil {
+		return a.refuse("%v", err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	for _, f := range files {
+		if !slices.Contains(names, f.name) {
+			return no("%s/%s is not installed, and %s holds it: run hatch hook arm", at, f.name, a.from)
+		}
+		p := filepath.Join(a.installed, f.name)
+		body, err := os.ReadFile(p)
+		if err != nil {
+			return a.refuse("%v", err)
+		}
+		if !bytes.Equal(body, f.body) {
+			return no("%s/%s is not %s's: run hatch hook arm", at, f.name, a.from)
+		}
+		if fi, err := os.Lstat(p); err != nil {
+			return a.refuse("%v", err)
+		} else if runsByMode() && (fi.Mode().Perm()&0o100 != 0) != f.exec {
+			return no("%s/%s has mode %v, and %s commits it %s: run hatch hook arm", at, f.name, fi.Mode().Perm(), a.from, map[bool]string{true: "as a program", false: "as a plain file"}[f.exec])
+		}
+	}
+	for _, n := range names {
+		if !slices.ContainsFunc(files, func(f hookFile) bool { return f.name == n }) {
+			return no("%s/%s is installed, and %s does not hold it: run hatch hook arm", at, n, a.from)
+		}
+	}
+	fmt.Fprintf(a.stdout, "hatch hook armed: armed: %s/ of %s is what this clone runs, from %s\n", a.folder, a.from, at)
+	return exitDone
+}

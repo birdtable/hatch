@@ -2,7 +2,9 @@
 // each one committed line that runs hatch hook, which runs the caller's task
 // with an environment cut to an allowlist, bounded in time and output, and,
 // at a push, on each tree pushed: the clean checkout's in place, and any
-// other in a throwaway worktree of its commit.
+// other in a throwaway worktree of its commit. hatch hook arm installs
+// origin/main's hooks into the clone's git dir and points the clone there, so
+// no branch's own hooks run, and hatch hook armed proves git runs that copy.
 //
 // Built on: the standard library, go-proc's proc.Run (the task and go env,
 // each killed tree and all at its bounds), internal/gitrun (every git read,
@@ -66,6 +68,8 @@ const (
 const usage = `usage: hatch hook pre-commit [--keep <names>] [--tools <folder>] [--timeout <duration>] -- <task> [args]
        hatch hook pre-push [remote [url]] --sources <paths> [--keep <names>] [--tools <folder>] [--full-when <ref>]
                            [--isolated] [--merges-into <ref>] [--prepare <arg>] [--timeout <duration>] -- <task> [args]
+       hatch hook arm [--hooks <folder>] [--from <ref>]
+       hatch hook armed [--hooks <folder>] [--from <ref>]
 
 A hook is one committed line: exec <hatch> hook pre-push "$@" --sources ... -- <task> [args].
 The task runs at the top of the work tree, with no stdin.
@@ -112,12 +116,16 @@ exit codes of hatch hook:
   2  a usage error; a refusal; a task that did not run to its end (its timeout, its output cap, a
      signal) or could not be found; a throwaway tree that could not be made or removed
   3  git not found on PATH
-`
+
+` + armUsage
 
 // Run runs the hook args names in the work tree dir is in, with environ, the
 // environment git gave the hook, and stdin, git's ref lines at a push. It
 // returns the exit code.
 func Run(ctx context.Context, dir string, environ, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) > 0 && (args[0] == "arm" || args[0] == "armed") {
+		return runArm(ctx, args[0], dir, environ, args[1:], stdout, stderr)
+	}
 	c, err := parse(args)
 	if err != nil {
 		if err != errUsage {

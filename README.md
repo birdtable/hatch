@@ -68,7 +68,7 @@ The first command is also a Go example test in this repository, so it is checked
 | `hatch tag` | Holds a tree to what a release built from it must be, before the tag and after. |
 | `hatch tools` | Fetches the release programs you pin by sha256, the tools that are not Go, and checks with no network that each one in place is the pinned program and runs. |
 | `hatch release check` | Holds a release folder to its checksum file both ways, and each `.tar.gz` and `.zip` in it to entries every system unpacks the same way and inside their folder, read as any unpacker reads them. A green is self-consistency and safe entries, not provenance: anything that can write the folder can write its checksum file, so it prints the checksum file's sha256 for you to hold to the one you publish. |
-| `hatch hook` | Runs a git hook's task with an allowlisted environment, bounded in time and output. At a push it runs the task on each tree pushed: the clean checkout's in place, and any other in a throwaway worktree. It refuses a commit whose hook files differ from the ones that run. |
+| `hatch hook` | Runs a git hook's task with an allowlisted environment, bounded in time and output. At a push it runs the task on each tree pushed: the clean checkout's in place, and any other in a throwaway worktree. It refuses a commit whose hook files differ from the ones that run. `arm` points a clone at its committed hooks, and `armed` proves it. |
 | `hatch fuzz` | Finds every Fuzz target with `go test -list`, so build tags count, and runs each alone for a bounded time, a few at once. A failure names its target and the command that replays its input. Never part of a push tier: run it by hand or on a schedule. |
 | `hatch lap` | Times each member of a tier by its wall clock and lists them slowest first when the tier ends, a member that never ended marked. A note, never a check: it cannot fail a tier. |
 
@@ -96,7 +96,17 @@ exec go tool -modfile=tools/hatch.mod hatch hook pre-push "$@" \
 
 `--full-when <ref>` gives the task `HATCH_HOOK_FULL=1` when that ref is pushed, else `0`, for a tier that runs everything on the push that lands. Each time it runs, the pre-push hook names the task and git's own flag that skips it.
 
-Until v0.11.0, the hooks folder runs as the checked-out tree has it: a clone that points `core.hooksPath` at `hooks/` runs the hooks a checked-out branch carries, so a branch can change what runs on your machine. Check out an outside pull request only in a clone where the hooks are not installed, or read it on GitHub. A test on CI keeps `hooks/` to `pre-commit` and `pre-push` alone. That keeps another hook off main, not off your machine: git runs a branch's hooks when you check it out, before any test of it runs.
+A clone runs origin/main's hooks once it is armed:
+
+```sh
+hatch hook arm     # installs origin/main's hooks/ into the clone's git dir; core.hooksPath points there
+hatch hook armed   # proves it: exit 0 when armed, 1 with the fix when not
+```
+
+- **No branch's own hooks run.** arm reads the hooks from the ref's commit (`--from`, `refs/remotes/origin/main` by default), never from the work tree, and installs them into `hatch-hooks` in the clone's git dir, where no checkout, merge or rebase writes. Checking out a branch whose `hooks/` adds or changes a hook runs none of it. Run arm again after main moves: the install is swapped whole.
+- **arm never replaces another value.** It replaces a core.hooksPath of the tracked folder (`--hooks`, `hooks` by default) or of its own install, in the clone's own config, which its worktrees share. Any other value is a refusal, and a person looks at it first.
+- **armed proves what git runs.** core.hooksPath is the install alone, and the install holds the ref's hooks, byte for byte and mode for mode, `pre-push` among them, committed as a program (mode 100755).
+- **Both refuse what would point them elsewhere:** a `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR` or `GIT_CONFIG*` variable, a folder that is not the top of its work tree, a hooks folder in the ref that holds a link, a folder or a submodule, and an install that is a link or holds anything but files.
 
 ## Built on
 
