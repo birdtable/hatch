@@ -80,6 +80,21 @@ func TestAListInsideTheTreeIsRefusedInAnyCase(t *testing.T) {
 		t.Log("this disk is case-sensitive: the tree in lower case is no folder, and is not judged here")
 	}
 
+	// A link outside the tree to a folder inside it: the list is reached by a
+	// path no folder of which, as spelled, is the tree's top.
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	write(t, sub, "list", strings.Join(ls, "\n")+"\n")
+	link := filepath.Join(t.TempDir(), "l")
+	if err := os.Symlink(sub, link); err != nil {
+		t.Logf("no link can be made here (%v): the row through a link is not judged", err)
+	} else {
+		refused("through a link to a folder in the tree, no flag", "--list", filepath.Join(link, "list"), "--dir", dir, "--tree")
+		refused("through a link to a folder in the tree, --outside-tree", "--list", filepath.Join(link, "list"), "--outside-tree", "--dir", dir, "--tree")
+	}
+
 	outside := listFile(t, wordOne)
 	for _, args := range [][]string{{"--list", outside}, {"--list", outside, "--outside-tree"}} {
 		if code, out := runNames(t, "", append(args, "--dir", dir, "--branch")...); code != 0 {

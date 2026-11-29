@@ -82,7 +82,11 @@ func run(ctx context.Context, args []string) int {
 		return age.Run(ctx, args[1:], time.Now(), os.Stdout, os.Stderr)
 	case "names":
 		// The trusted mounts are read here, from hatch's own variable, so a
-		// wrong one refuses the run before any file is read.
+		// wrong one refuses a scan before any file is read. hatch names hash
+		// reads no file, and no mount.
+		if len(args) > 1 && args[1] == "hash" {
+			return names.Run(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr)
+		}
 		mounts, err := names.Mounts(os.Getenv(names.MountsVar))
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "hatch names: %v\n", err)

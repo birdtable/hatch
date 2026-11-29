@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,10 +68,14 @@ func TestHatchNamesReadsTheTrustedMountsFromHatchMounts(t *testing.T) {
 		rows = append(rows, unixMountRows(t)...)
 	}
 	for _, r := range rows {
-		code, out := runHatch(t, "HATCH_MOUNTS="+r.value, "names", "--list", list, "--dir", dir, "--tree")
+		code, out := runHatch(t, "HATCH_MOUNTS="+r.value, nil, "names", "--list", list, "--dir", dir, "--tree")
 		if code != r.code || !strings.Contains(out, r.want) || strings.Contains(out, "relative-entry") {
 			t.Errorf("%s: exit %d, want %d with %q, and no entry's text:\n%s", r.name, code, r.code, r.want, out)
 		}
+	}
+	// hatch names hash reads no file, so no mount: a wrong setting leaves it be.
+	if code, out := runHatch(t, "HATCH_MOUNTS=relative-entry", strings.NewReader("quillfax\n"), "names", "hash"); code != 0 || !strings.Contains(out, ls[0]) {
+		t.Errorf("hash with a relative entry: exit %d, want 0 and the list line:\n%s", code, out)
 	}
 }
 
@@ -90,14 +95,16 @@ func TestMountsHelperRunsMain(t *testing.T) {
 }
 
 // runHatch runs hatch on args in a child of this test binary, with env added
-// to its environment, so main's own path reads it, and gives its exit code
-// and its stdout and stderr as one string.
-func runHatch(t *testing.T, env string, args ...string) (int, string) {
+// to its environment and stdin on its stdin (none when nil), so main's own
+// path reads it, and gives its exit code and its stdout and stderr as one
+// string.
+func runHatch(t *testing.T, env string, stdin io.Reader, args ...string) (int, string) {
 	t.Helper()
 	res, err := proc.Run(context.Background(), proc.Cmd{
 		Path:      os.Args[0],
 		Args:      append([]string{"-test.run=^TestMountsHelperRunsMain$", "--"}, args...),
 		Env:       append(os.Environ(), "HATCH_TEST_RUN_MAIN=1", env),
+		Stdin:     stdin,
 		Timeout:   time.Minute,
 		Drain:     2 * time.Second,
 		MaxOutput: 1 << 20,
