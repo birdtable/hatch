@@ -92,8 +92,8 @@ func serve(t *testing.T, files map[string][]byte) *server {
 	s.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.hits.Add(1)
 		if r.URL.Path == "/redirect-to-http.tar.gz" {
-			// The userinfo is the server's alone, so only the redirect's url can print it.
-			http.Redirect(w, r, "http://user:hunter2@"+r.Host+"/z.tar.gz", http.StatusFound)
+			// The userinfo and the signed query are the server's alone, so only the redirect's url can print them.
+			http.Redirect(w, r, "http://user:hunter2@"+r.Host+"/z.tar.gz"+signedQuery, http.StatusFound)
 			return
 		}
 		b, ok := files[r.URL.Path]
@@ -386,7 +386,43 @@ func TestOnlyHTTPSIsFetched(t *testing.T) {
 	if strings.Contains(out+errOut, "hunter2") || strings.Contains(out+errOut, "user:") {
 		t.Fatalf("the redirect's userinfo was printed: %q", out+errOut)
 	}
+	assertNoQuery(t, out+errOut)
 	assertNothingPlaced(t, j)
+}
+
+// signedQuery is the query a release's redirect to signed storage carries: its tokens are never printed.
+const signedQuery = "?X-Amz-Signature=secret&token=secret#secret"
+
+// assertNoQuery fails when printed holds a url's query or fragment, or a token from one.
+func assertNoQuery(t *testing.T, printed string) {
+	t.Helper()
+	if strings.Contains(printed, "secret") || strings.Contains(printed, "?") || strings.Contains(printed, "#") {
+		t.Fatalf("a url's query or fragment was printed: %q", printed)
+	}
+}
+
+// An error on an https url with a query names the url by scheme, host and path alone: a wrong
+// archive, a 404 and a url that is no archive.
+func TestAURLsQueryIsNeverPrinted(t *testing.T) {
+	archive := tarGz(t, entry{name: "zizmor", body: program})
+	s := serve(t, map[string][]byte{"/z.tar.gz": archive})
+	wrong := rightRow("zizmor")(s.URL+"/z.tar.gz"+signedQuery, archive)
+	wrong.archive = strings.Repeat("0", 64)
+	for name, row := range map[string]pinRow{
+		"a wrong archive sha256": wrong,
+		"a 404":                  rightRow("zizmor")(s.URL+"/missing.tar.gz"+signedQuery, archive),
+		"no archive form":        rightRow("zizmor")(s.URL+"/z.bin"+signedQuery, archive),
+	} {
+		t.Run(name, func(t *testing.T) {
+			j := setup(t, s, false, pinsYAML(row), "zizmor")
+			code, out, errOut := runJob(t, j)
+			if code != exitRed || !strings.Contains(errOut, "https://") {
+				t.Fatalf("code %d, stderr %q", code, errOut)
+			}
+			assertNoQuery(t, out+errOut)
+			assertNothingPlaced(t, j)
+		})
+	}
 }
 
 // A pin whose url carries userinfo is refused, and the userinfo is never printed.
@@ -407,9 +443,10 @@ func TestAURLWithUserinfoIsRefusedUnprinted(t *testing.T) {
 	}
 }
 
-// shown removes the whole userinfo, a user alone included, which url.Redacted keeps.
+// shown removes the whole userinfo, a user alone included, which url.Redacted keeps, and the
+// query and fragment.
 func TestShownRemovesUserinfo(t *testing.T) {
-	for _, raw := range []string{"https://tok@example.com/a.tar.gz", "https://u:p@example.com/a.tar.gz"} {
+	for _, raw := range []string{"https://tok@example.com/a.tar.gz", "https://u:p@example.com/a.tar.gz", "https://example.com/a.tar.gz" + signedQuery, "https://example.com/a.tar.gz?"} {
 		u := mustParse(t, raw)
 		if got := shown(u); got != "https://example.com/a.tar.gz" {
 			t.Errorf("shown(%s) = %s", raw, got)
