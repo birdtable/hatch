@@ -14,6 +14,8 @@ task pre-push    # adds the build for each system and the tests; a push runs it
 
 `task --list` shows the rest.
 
+A clone that points `core.hooksPath` at `hooks/` runs the hooks folder as the checked-out tree has it, so a branch can change what runs on your machine. Check out an outside pull request only in a clone where the hooks aren't installed, or read it on GitHub. A test keeps `hooks/` to `pre-commit` and `pre-push` alone.
+
 ## Pull requests
 
 - One change to a pull request, with a test that fails without it.
