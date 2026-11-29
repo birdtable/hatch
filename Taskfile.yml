@@ -16,10 +16,16 @@ tasks:
       - go tool -modfile=tools/task.mod task --list
 
   hooks:
-    desc: point git at hooks/, once per clone
+    desc: arm this clone, once - core.hooksPath set to hooks/ and to nothing else; its worktrees inherit it
     cmds:
-      - cmd: git config core.hooksPath hooks
-        timeout: 1m
+      - cmd: go run ./cmd/hatch hook arm
+        timeout: 5m
+
+  armed:
+    desc: is this clone armed - core.hooksPath is exactly hooks, and both hooks are committed as programs
+    cmds:
+      - cmd: go run ./cmd/hatch hook armed
+        timeout: 5m
 
   fmt:
     desc: fail on a file gofmt would change

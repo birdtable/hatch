@@ -7,7 +7,8 @@ Issues and pull requests are welcome.
 hatch pins its own tools, so nothing needs installing beyond Go. `task` below is the pinned [Task](https://taskfile.dev), run as `go tool -modfile=tools/task.mod task`.
 
 ```sh
-task hooks       # once per clone: points git at hooks/
+task hooks       # once per clone: hatch hook arm points git at hooks/, and never over another value
+task armed       # hatch hook armed: proves git runs the committed hooks here
 task pre-commit  # format, vet and the lint of the Taskfile; a commit runs it
 task pre-push    # adds the build for each system and the tests; a push runs it
 ```

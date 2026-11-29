@@ -1,0 +1,3 @@
+kind: Added
+body: '`hatch hook arm [--hooks <folder>]` sets core.hooksPath to the hooks folder in the clone''s own config, and never replaces another value; `hatch hook armed` proves it, exit 0, or 1 with the fix: the value is the folder alone and pre-commit and pre-push are committed with mode 100755. Both refuse a GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR or GIT_CONFIG* variable, a folder that is not the top of its work tree, and a hook or hooks folder that is a link, a junction or not a regular file. hatch''s own `task hooks` runs arm, and `task armed` runs armed.'
+time: 2026-11-29T17:00:00.000000Z

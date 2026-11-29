@@ -67,7 +67,7 @@ The first command is also a Go example test in this repository, so it is checked
 | `hatch writes` | Holds a command to writing nothing under a root, and lists what it wrote. |
 | `hatch tag` | Holds a tree to what a release built from it must be, before the tag and after. |
 | `hatch tools` | Fetches the release programs you pin by sha256, the tools that are not Go, and checks with no network that each one in place is the pinned program and runs. |
-| `hatch hook` | Runs a git hook's task with an allowlisted environment, bounded in time and output. At a push it runs the task on each tree pushed: the clean checkout's in place, and any other in a throwaway worktree. It refuses a commit whose hook files differ from the ones that run. |
+| `hatch hook` | Runs a git hook's task with an allowlisted environment, bounded in time and output. At a push it runs the task on each tree pushed: the clean checkout's in place, and any other in a throwaway worktree. It refuses a commit whose hook files differ from the ones that run. `arm` points a clone at its committed hooks, and `armed` proves it. |
 | `hatch fuzz` | Finds every Fuzz target with `go test -list`, so build tags count, and runs each alone for a bounded time, a few at once. A failure names its target and the command that replays its input. Never part of a push tier: run it by hand or on a schedule. |
 
 Every flag, exit code and rule is in the [command reference](docs/commands.md). Run a command with no flag to see its usage.
@@ -93,6 +93,17 @@ exec go tool -modfile=tools/hatch.mod hatch hook pre-push "$@" \
 - **The task is bounded.** It is killed, tree and all, at `--timeout` (30 minutes by default) and past 64 MiB of output on a stream. Its own exit code passes through; an end it did not choose is exit 2, and the hook says why.
 
 `--full-when <ref>` gives the task `HATCH_HOOK_FULL=1` when that ref is pushed, else `0`, for a tier that runs everything on the push that lands. Each time it runs, the pre-push hook names the task and git's own flag that skips it.
+
+A clone runs its committed hooks once it is armed:
+
+```sh
+hatch hook arm     # core.hooksPath = hooks, in the clone's own config; its worktrees share it
+hatch hook armed   # proves it: exit 0 when armed, 1 with the fix when not
+```
+
+- **arm never replaces another value.** A core.hooksPath that holds another folder is a refusal, and a person looks at it first. `--hooks <folder>` names a folder other than `hooks`.
+- **armed proves what git runs.** core.hooksPath is exactly the folder, and pre-commit and pre-push are each committed as programs (mode 100755).
+- **Both refuse what would point them elsewhere:** a `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR` or `GIT_CONFIG*` variable, a folder that is not the top of its work tree, and a hook or hooks folder that is a link, a junction or not a regular file.
 
 ## Built on
 
