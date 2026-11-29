@@ -76,9 +76,10 @@ func buildHatch() (string, error) {
 // git itself: a clone's hooks are each one committed line that runs the built
 // hatch hook, under core.hooksPath, and the task is the stand-in, red while
 // state.txt says red. A red state stops the commit; a red commit pushed while
-// its fix waits in the work tree is refused, as is a red branch pushed from a
-// green checkout; the red branch pushed from its own clean checkout is stopped
-// by the red task; and a green commit passes. Nothing refused reaches the
+// its fix waits in the work tree, and a red branch pushed from a green
+// checkout, are each stopped by the red task run in a throwaway tree of the
+// red commit; the red branch pushed from its own clean checkout is stopped by
+// the red task at the top; and a green commit passes. Nothing refused reaches the
 // remote. The hooks are sh scripts, which git runs through its own sh on every
 // system, Git for Windows included.
 func TestAFreshCloneRunsItsHooksAndAPlantedFailureStopsTheCommitAndThePush(t *testing.T) {
@@ -145,13 +146,13 @@ func TestAFreshCloneRunsItsHooksAndAPlantedFailureStopsTheCommitAndThePush(t *te
 	git(clone, "branch", "red")
 	// The fix waits in the work tree; the pushed commit is the red one.
 	put(t, clone, "state.txt", "green\n")
-	if code, out := attempt(clone, "push", "-q", "origin", "main"); code == 0 || !strings.Contains(out, "the work tree has changes") {
-		t.Fatalf("a red commit pushed with its fix in the work tree was not refused (exit %d):\n%s", code, out)
+	if code, out := attempt(clone, "push", "-q", "origin", "main"); code == 0 || !strings.Contains(out, "pre-push is red: planted red") {
+		t.Fatalf("a red commit pushed with its fix in the work tree was not stopped by the red task in a throwaway tree (exit %d):\n%s", code, out)
 	}
 	git(clone, "add", "state.txt")
 	git(clone, "commit", "-q", "-m", "fix")
-	if code, out := attempt(clone, "push", "-q", "origin", "red"); code == 0 || !strings.Contains(out, "is not the clean HEAD") {
-		t.Fatalf("a red branch pushed from a green checkout was not refused (exit %d):\n%s", code, out)
+	if code, out := attempt(clone, "push", "-q", "origin", "red"); code == 0 || !strings.Contains(out, "pre-push is red: planted red") {
+		t.Fatalf("a red branch pushed from a green checkout was not stopped by the red task in a throwaway tree (exit %d):\n%s", code, out)
 	}
 	git(clone, "switch", "-q", "red")
 	if code, out := attempt(clone, "push", "-q", "origin", "red"); code == 0 || !strings.Contains(out, "pre-push is red: planted red") {
@@ -168,9 +169,10 @@ func TestAFreshCloneRunsItsHooksAndAPlantedFailureStopsTheCommitAndThePush(t *te
 	for _, c := range tr.calls(t) {
 		tiers = append(tiers, strings.Fields(c)[0])
 	}
-	// The base's push, the red commit's pre-commit, the fix's, the red branch's push from its own
-	// checkout, and the green push: a refused push runs no task.
-	if want := []string{"pre-push", "pre-commit", "pre-commit", "pre-push", "pre-push"}; !slices.Equal(tiers, want) {
+	// The base's push, the red commit's pre-commit, its push with the fix in the work tree (in a
+	// throwaway tree), the fix's pre-commit, the red branch's push from the green checkout (in a
+	// throwaway tree) and from its own, and the green push.
+	if want := []string{"pre-push", "pre-commit", "pre-push", "pre-commit", "pre-push", "pre-push", "pre-push"}; !slices.Equal(tiers, want) {
 		t.Errorf("the tiers run were %q, want %q", tiers, want)
 	}
 }

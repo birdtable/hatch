@@ -1,0 +1,3 @@
+kind: Added
+body: '`hatch hook pre-push`: a pushed tree that is not the clean checkout''s, another commit''s or a changed HEAD''s, now runs the task in a throwaway tree, a detached `git worktree` in a fresh 0700 folder of the account''s temp folder, removed after, pass or fail, where it was refused. `--isolated` runs every push there, the clean HEAD''s too. `--tools` is linked into the tree and unlinked before it is removed; `--prepare <arg>` runs the task first with its last argument swapped; `--merges-into <ref>` refuses a commit that does not merge into the ref, naming the files that conflict.'
+time: 2026-11-29T16:00:00.000000Z
