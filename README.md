@@ -96,7 +96,7 @@ exec go tool -modfile=tools/hatch.mod hatch hook pre-push "$@" \
 
 `--full-when <ref>` gives the task `HATCH_HOOK_FULL=1` when that ref is pushed, else `0`, for a tier that runs everything on the push that lands. Each time it runs, the pre-push hook names the task and git's own flag that skips it.
 
-Until v0.11.0, the hooks folder runs as the checked-out tree has it: a clone that points `core.hooksPath` at `hooks/` runs the hooks a checked-out branch carries, so a branch can change what runs on your machine. Check out an outside pull request only in a clone where the hooks are not installed, or read it on GitHub. A test keeps `hooks/` to `pre-commit` and `pre-push` alone.
+Until v0.11.0, the hooks folder runs as the checked-out tree has it: a clone that points `core.hooksPath` at `hooks/` runs the hooks a checked-out branch carries, so a branch can change what runs on your machine. Check out an outside pull request only in a clone where the hooks are not installed, or read it on GitHub. A test on CI keeps `hooks/` to `pre-commit` and `pre-push` alone. That keeps another hook off main, not off your machine: git runs a branch's hooks when you check it out, before any test of it runs.
 
 ## Built on
 
