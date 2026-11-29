@@ -76,7 +76,12 @@ hatch holds no policy: the caller names each value.
                  runs in a tree of its own, and not by wall time: CPU time is the same on a quiet machine
                  and a loaded one. The CPU row alone decides over or under: a tier over its wall limit with
                  its CPU under passes, and the output names the wall time and the load. The wall limit is
-                 a hang guard only: a command still running at 10 times it is killed, and fails as hung. A tier with no CPU row is refused by name, and never
+                 a hang guard only: a command still running at 10 times it is killed, and fails as hung.
+                 The 1-minute load and the CPU count are read once, just before the command starts, and
+                 printed on the CPU line.
+                 With the load above the CPU count, a CPU time over budget is void ("time void: load L on N
+                 CPUs") and the tier's result is its command's; at or under it, or with no load
+                 figure or no CPU count, an overrun fails. A tier with no CPU row is refused by name, and never
                  judged by wall time alone. A tree that cannot be read whole is a failure that says why
                  ("tree not read: ..."): a descendant that outlived the command on Unix, no job object on
                  Windows. It is never a pass.
@@ -239,9 +244,15 @@ func Run(ctx context.Context, args []string, now time.Time, load LoadSource, std
 		}
 	}
 	cpuFailed := false
+	var used time.Duration
 	if *cpu {
+		// The host's load is read once, just before the timed run starts: the 1-minute average and the
+		// CPUs it was read on. Never at its end or during it, since the run's own threads raise the load.
+		// It is printed on the CPU line, and a CPU time over budget with that load above
+		// the CPU count is void.
+		host := readHost(ctx, load)
 		began := time.Now()
-		code, used, err := measure(ctx, fl.Args(), hangAfter(limitSecs), stdout, stderr)
+		code, u, err := measure(ctx, fl.Args(), hangAfter(limitSecs), stdout, stderr)
 		now = now.Add(time.Since(began))
 		switch {
 		case err != nil:
@@ -251,10 +262,15 @@ func Run(ctx context.Context, args []string, now time.Time, load LoadSource, std
 			fmt.Fprintf(stderr, "hatch budget: %s: the command exited %d\n", id, code)
 			return exitFailed
 		}
-		fmt.Fprintf(stdout, "budget: %s used %.1f s of CPU of %d s\n", id, used.Seconds(), cpuSecs)
+		used = u
+		fmt.Fprintf(stdout, "budget: %s used %.1f s of CPU of %d s%s\n", id, used.Seconds(), cpuSecs, host.words())
 		if used.Seconds() > float64(cpuSecs) {
-			fmt.Fprintf(stderr, "hatch budget: %s is over its CPU budget\n", id)
-			cpuFailed = true
+			if host.void() {
+				fmt.Fprintf(stdout, "budget: %s used %.1f s of CPU, over %d s: %s; the result is its members'\n", id, used.Seconds(), cpuSecs, host.voidWords())
+			} else {
+				fmt.Fprintf(stderr, "hatch budget: %s is over its CPU budget\n", id)
+				cpuFailed = true
+			}
 		}
 	}
 	took := float64(now.Unix() - *since) // whole seconds, as --since is
@@ -321,6 +337,44 @@ func verdict(cpuFailed bool) int {
 		return exitFailed
 	}
 	return exitDone
+}
+
+// voidWindow is the load average, in minutes, that voids a CPU time over budget.
+const voidWindow = 1
+
+// hostLoad is the host's load just before a --cpu run starts, read once.
+type hostLoad struct {
+	load float64
+	cpus int
+	err  error
+}
+
+func readHost(ctx context.Context, load LoadSource) hostLoad {
+	l, n, err := load(ctx, voidWindow)
+	return hostLoad{l, n, err}
+}
+
+// void says the load was above the CPU count, the machine's own figure read at run time and never a
+// fixed one, so it holds on every machine: a CPU time measured then says more about the machine than about the tier. With no
+// load figure, or no CPU count, it is never void, and the tier is judged as it always was.
+func (h hostLoad) void() bool {
+	return h.err == nil && h.cpus > 0 && h.load > float64(h.cpus)
+}
+
+// words is the load and the CPU count as facts at the end of the CPU line.
+func (h hostLoad) words() string {
+	switch {
+	case h.err != nil:
+		return "; " + unreadable(h.err)
+	case h.cpus <= 0:
+		return fmt.Sprintf("; load %.1f, CPU count unknown", h.load)
+	}
+	return fmt.Sprintf("; load %.1f%s", h.load, onCPUs(h.cpus))
+}
+
+// voidWords is the void line's reason.
+func (h hostLoad) voidWords() string {
+	return fmt.Sprintf("time void: load %.1f on %d CPUs", h.load, h.cpus)
 }
 
 // onCPUs is the CPU count as a fact at the end of a load line, or nothing when the source gave none.
