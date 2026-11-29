@@ -66,6 +66,7 @@ The first command is also a Go example test in this repository, so it is checked
 | `hatch age` | Refuses a Go module version younger than the window you set. |
 | `hatch writes` | Holds a command to writing nothing under a root, and lists what it wrote. |
 | `hatch tag` | Holds a tree to what a release built from it must be, before the tag and after. |
+| `hatch tools` | Fetches the release programs you pin by sha256, the tools that are not Go, and checks with no network that each one in place is the pinned program and runs. |
 
 Every flag, exit code and rule is in the [command reference](docs/commands.md). Run a command with no flag to see its usage.
 
@@ -74,7 +75,7 @@ Every flag, exit code and rule is in the [command reference](docs/commands.md). 
 hatch asks little of your module. Its direct requirements are:
 
 - [go-proc](https://github.com/birdtable/go-proc) starts every program hatch runs, in a tree it can kill, and reads the load.
-- [go-files](https://github.com/birdtable/go-files) lists a tree by handle, without following a link, and reads a trusted file.
+- [go-files](https://github.com/birdtable/go-files) lists a tree by handle, without following a link, reads a trusted file, and places a fetched program whole.
 - [go-testkit/taskfile](https://github.com/birdtable/go-testkit) and [go.yaml.in/yaml/v3](https://pkg.go.dev/go.yaml.in/yaml/v3) read the Taskfile in hatch's own tests.
 - [golang.org/x/mod](https://pkg.go.dev/golang.org/x/mod) tells a pseudo-version from a release for `hatch age`.
 - [gotest.tools/gotestsum](https://pkg.go.dev/gotest.tools/gotestsum) reads the events of `go test -json` for `hatch tests`.

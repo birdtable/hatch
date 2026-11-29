@@ -1,0 +1,3 @@
+kind: Added
+body: 'hatch tools fetch and hatch tools check: the release programs a project pins by sha256 in its tools.yaml, for tools that are not Go. fetch holds the archive to its sha256 before opening it, takes the one entry of the exact pinned name (a regular file, never a link, never by a path the archive gives), holds it to its own sha256, and places it whole in --bin, executable, by an atomic replace. check reads no network and is red when the program is missing, a link, not the pinned sha256, or not executable. A tool with no pin for --platform is red; urls are https only, redirects too, and printed with no userinfo.'
+time: 2026-11-29T10:00:00.000000+01:00
