@@ -350,6 +350,22 @@ func TestAPushOfATreeThatIsNotTheCleanCheckoutIsRefused(t *testing.T) {
 		{"HEAD with a change", func(tr tree) { put(t, tr.top, "a.txt", "three\n") }, func(tr tree) []string { return []string{tr.second} }, "the work tree has changes or files git does not track"},
 		{"HEAD with a staged change", func(tr tree) { put(t, tr.top, "a.txt", "three\n"); gitT(t, tr.top, "add", "a.txt") }, func(tr tree) []string { return []string{tr.second} }, "the work tree has changes"},
 		{"HEAD with an untracked file", func(tr tree) { put(t, tr.top, "deep/new.txt", "new\n") }, func(tr tree) []string { return []string{tr.second} }, "files git does not track"},
+		{"HEAD with a change git is told to assume unchanged", func(tr tree) {
+			put(t, tr.top, "a.txt", "three\n")
+			gitT(t, tr.top, "update-index", "--assume-unchanged", "a.txt")
+		}, func(tr tree) []string { return []string{tr.second} }, "the index marks a.txt assume-unchanged or skip-worktree"},
+		{"HEAD with a change git is told to skip", func(tr tree) {
+			put(t, tr.top, "a.txt", "three\n")
+			gitT(t, tr.top, "update-index", "--skip-worktree", "a.txt")
+		}, func(tr tree) []string { return []string{tr.second} }, "the index marks a.txt assume-unchanged or skip-worktree"},
+		{"HEAD with a hook source git is told to assume unchanged", func(tr tree) {
+			put(t, tr.top, "tools.mod", "another pin\n")
+			gitT(t, tr.top, "update-index", "--assume-unchanged", "tools.mod")
+		}, func(tr tree) []string { return []string{tr.second} }, "the index marks tools.mod assume-unchanged or skip-worktree"},
+		{"HEAD with a hook source git is told to skip", func(tr tree) {
+			put(t, tr.top, "tools.mod", "another pin\n")
+			gitT(t, tr.top, "update-index", "--skip-worktree", "tools.mod")
+		}, func(tr tree) []string { return []string{tr.second} }, "the index marks tools.mod assume-unchanged or skip-worktree"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -367,6 +383,50 @@ func TestAPushOfATreeThatIsNotTheCleanCheckoutIsRefused(t *testing.T) {
 			}
 			if got := tr.calls(t); got != nil {
 				t.Errorf("a refused push ran the task: %q", got)
+			}
+		})
+	}
+}
+
+// TestAFileGitIgnoresReachesThePushTaskButAGoWorkDoesNot: the clean check
+// reads no file git ignores, so an ignored file beside the clean HEAD passes
+// and reaches the task (the gap a later --isolated closes). An ignored
+// go.work would have go build against code the push does not carry, so the
+// task gets GOWORK=off, and the caller's is dropped, unless go.work is
+// tracked at the top, when it gets no GOWORK.
+func TestAFileGitIgnoresReachesThePushTaskButAGoWorkDoesNot(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		plant func(t *testing.T, tr tree) string
+		want  string
+	}{
+		{"an ignored go.work and file", func(t *testing.T, tr tree) string {
+			put(t, tr.top, ".git/info/exclude", ".tools\ngo.work\nextra.txt\n")
+			put(t, tr.top, "go.work", "go 1.27.4\n\nuse .\n")
+			put(t, tr.top, "extra.txt", "not pushed\n")
+			return tr.second
+		}, "pre-push GOWORK=off @top"},
+		{"a tracked go.work", func(t *testing.T, tr tree) string {
+			put(t, tr.top, "go.work", "go 1.27.4\n\nuse .\n")
+			gitT(t, tr.top, "add", "go.work")
+			gitT(t, tr.top, "commit", "-q", "-m", "work")
+			return gitOut(t, tr.top, "rev-parse", "HEAD")
+		}, "pre-push GOWORK= @top"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			tr := newTree(t, standinCfg{show: []string{"GOWORK"}})
+			sha := c.plant(t, tr)
+			stdin := "refs/heads/x " + sha + " refs/heads/topic " + zero + "\n"
+			args := append([]string{"pre-push", "--sources", "tools.mod", "--"}, tr.task(t, "pre-push")...)
+			code, out := hookRun(t, tr.top, append(baseEnv(), "GOWORK=/planted/go.work"), stdin, args...)
+			if code != 0 {
+				t.Fatalf("exit %d, want 0:\n%s", code, out)
+			}
+			if got := tr.calls(t); !slices.Equal(got, []string{c.want}) {
+				t.Errorf("the task ran as %q, want %q", got, c.want)
 			}
 		})
 	}

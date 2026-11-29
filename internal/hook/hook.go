@@ -83,7 +83,9 @@ kept up to 64 MiB, and a task that writes more is ended.
 pre-push reads git's lines on stdin, <local ref> <local sha> <remote ref> <remote sha>, and passes
 over a line that is not one. A push that only deletes runs no task. Every pushed commit must carry
 the --sources as the work tree holds them, and its tree must be the clean checkout's: HEAD's tree,
-with no change and no untracked file; anything else is refused, and no task runs.
+with no change, no untracked file git does not ignore, and no index entry marked assume-unchanged
+or skip-worktree; anything else is refused, and no task runs. A file git ignores is not read, and
+does reach the task; so pre-push's task gets GOWORK=off unless the top of the tree tracks go.work.
 
 exit codes of hatch hook:
   the task's own, when it ran to its end
@@ -218,7 +220,9 @@ func local(p string) bool {
 }
 
 // set are the names hatch sets for the task, which --keep cannot hand on.
-func set() []string { return []string{"GOENV", "GIT_OPTIONAL_LOCKS", "GIT_INDEX_FILE", FullVar} }
+func set() []string {
+	return []string{"GOENV", "GOWORK", "GIT_OPTIONAL_LOCKS", "GIT_INDEX_FILE", FullVar}
+}
 
 // keepable is nil for a name --keep may hand on.
 func keepable(k string) error {
@@ -420,9 +424,14 @@ func (h *hook) prePush(ctx context.Context, stdin io.Reader) int {
 		fmt.Fprintf(h.stderr, "hatch hook pre-push: refused: %s\n", h.notHere(ctx, p.away[0]))
 		return exitRefused
 	}
-	env := h.env
+	work, err := h.goWork(ctx)
+	if err != nil {
+		fmt.Fprintf(h.stderr, "hatch hook pre-push: refused: %v\n", err)
+		return exitRefused
+	}
+	env := append(slices.Clone(h.env), work...)
 	if h.c.fullWhen != "" {
-		env = append(slices.Clone(env), FullVar+"="+p.full)
+		env = append(env, FullVar+"="+p.full)
 	}
 	return h.runTask(ctx, env)
 }
@@ -452,6 +461,10 @@ func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 		return p, err
 	}
 	clean := strings.TrimSpace(status) == ""
+	hidden, err := h.hidden(ctx)
+	if err != nil {
+		return p, err
+	}
 	seen := map[string]bool{}
 	lines := bufio.NewScanner(stdin)
 	for lines.Scan() {
@@ -463,6 +476,9 @@ func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 		if strings.Trim(sha, "0") == "" {
 			p.deleted = append(p.deleted, ref)
 			continue
+		}
+		if hidden != "" {
+			return p, fmt.Errorf("the index marks %s assume-unchanged or skip-worktree, so git reads neither its change nor whether the hook sources differ, and the task would not run on what is pushed: clear the flag (git update-index --no-assume-unchanged --no-skip-worktree), or push from a checkout with none", hidden)
 		}
 		if err := h.sameSources(ctx, sha); err != nil {
 			return p, err
@@ -490,6 +506,43 @@ func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 		return p, fmt.Errorf("git's ref lines cannot be read: %w", err)
 	}
 	return p, nil
+}
+
+// hidden is the first path the index marks assume-unchanged or skip-worktree,
+// or "" when it marks none. git status and git diff trust both flags and do
+// not read such a file, so a change to it is seen by neither the clean check
+// nor sameSources. git ls-files -v tags an assume-unchanged entry in lower
+// case and a skip-worktree one S (s for both). A sparse checkout sets
+// skip-worktree too, and its work tree is not the pushed tree either.
+func (h *hook) hidden(ctx context.Context) (string, error) {
+	out, err := h.out(ctx, "ls-files", "-v", "-z")
+	if err != nil {
+		return "", fmt.Errorf("git cannot list the index's flags: %w", err)
+	}
+	for _, entry := range strings.Split(out, "\x00") {
+		tag, name, ok := strings.Cut(entry, " ")
+		if !ok || len(tag) != 1 {
+			continue
+		}
+		if c := tag[0]; c == 'S' || (c >= 'a' && c <= 'z') {
+			return name, nil
+		}
+	}
+	return "", nil
+}
+
+// goWork is GOWORK=off, unless the top of the tree tracks a go.work: an
+// untracked go.work, there or in a folder above, is one git may ignore, so
+// the push would not carry what go builds against.
+func (h *hook) goWork(ctx context.Context) ([]string, error) {
+	out, err := h.out(ctx, "ls-files", "--", "go.work")
+	if err != nil {
+		return nil, fmt.Errorf("git cannot say whether go.work is tracked: %w", err)
+	}
+	if strings.TrimSpace(out) != "" {
+		return nil, nil
+	}
+	return []string{"GOWORK=off"}, nil
 }
 
 // fullSha is whether s is a full object name: 40 hex digits, or 64.
