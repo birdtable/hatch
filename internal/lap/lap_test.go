@@ -263,8 +263,8 @@ func TestReadsPastAGarbledLine(t *testing.T) {
 	}
 }
 
-// TestNeverFailsATier (row 10): a folder that is not there, a name with whitespace and a log that
-// cannot be read all exit 0 and say "not timed"; a missing or unknown word, or the wrong number of
+// TestNeverFailsATier (row 10): a folder that is not there, a name with whitespace or a control
+// character, and a log that cannot be read (a file named lap where its folder is) all exit 0 and say "not timed"; a missing or unknown word, or the wrong number of
 // arguments, is the one usage failure.
 func TestNeverFailsATier(t *testing.T) {
 	dir := t.TempDir()
@@ -278,6 +278,8 @@ func TestNeverFailsATier(t *testing.T) {
 		{"space", dir, []string{"begin", "a b"}},
 		{"tab", dir, []string{"end", "a\tb"}},
 		{"empty name", dir, []string{"begin", ""}},
+		{"escape", dir, []string{"begin", "a\x1b[31mb"}},
+		{"delete", dir, []string{"end", "a\x7fb"}},
 	} {
 		if code, _, errb := lapRun(t, tc.dir, 0, tc.words...); code != 0 || !strings.HasPrefix(errb, "hatch lap: not timed: ") {
 			t.Errorf("%s: %d, %q; want 0 and a note", tc.name, code, errb)

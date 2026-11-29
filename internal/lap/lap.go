@@ -20,6 +20,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,8 +46,8 @@ first is "lap begin <name>" and its last, red or green, "lap end <name>", and th
 or green, is "lap report", which lists each member's wall time slowest first. The laps are kept in
 <folder>/lap (--dir is .tools by default), one file a begin or an end.
 
-A lap never fails a tier: a folder that is not there, a name with whitespace, or a log that cannot
-be read or written is said on stderr as "not timed: ..." and exits 0.
+A lap never fails a tier: a folder that is not there, a name with whitespace or a control character,
+or a log that cannot be read or written is said on stderr as "not timed: ..." and exits 0.
 
 Exit codes:
   0  timed, or not timed and said so
@@ -79,8 +80,8 @@ func run(_ context.Context, args []string, now func() time.Time, stdout, stderr 
 		return exitGreen
 	}
 	if word == "begin" || word == "end" {
-		if rest[0] == "" || strings.ContainsFunc(rest[0], unicode.IsSpace) {
-			return notTimed(errors.New("a member's name is not empty and holds no whitespace"))
+		if rest[0] == "" || strings.ContainsFunc(rest[0], func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+			return notTimed(errors.New("a member's name is not empty and holds no whitespace and no control character"))
 		}
 	}
 	// A folder that is not there is a tier with no tools: nothing to time, and no failure.
@@ -154,10 +155,10 @@ func mark(root *os.Root, word, name string, at time.Time) error {
 	if err := root.MkdirAll(folder, 0o755); err != nil {
 		return err
 	}
-	return write.FileIn(root, folder+"/"+fileName(word, name), []byte(strconv.FormatInt(at.UnixNano(), 10)))
+	return write.FileIn(root, inFolder(fileName(word, name)), []byte(strconv.FormatInt(at.UnixNano(), 10)))
 }
 
-// reset removes every lap file, and an older log that was one file named lap, so the tier starts
+// reset removes every file of the lap folder, folders left, and an older log that was one file named lap, so the tier starts
 // with no member timed.
 func reset(root *os.Root) error {
 	st, err := root.Lstat(folder)
@@ -178,12 +179,16 @@ func reset(root *os.Root) error {
 		if e.IsDir() {
 			continue
 		}
-		if err := root.Remove(folder + "/" + e.Name()); err != nil {
+		if err := root.Remove(inFolder(e.Name())); err != nil {
 			return err
 		}
 	}
 	return nil
 }
+
+// inFolder is the name of the lap file f beneath the root, in the system's own separator: confine.Open
+// refuses a name filepath.Clean would change, and on Windows it changes a slash.
+func inFolder(f string) string { return filepath.Join(folder, f) }
 
 // event is one begin or end read back.
 type event struct {
@@ -194,10 +199,19 @@ type event struct {
 // read reads the lap files in the order of their instants. A file whose name is not a lap's, or
 // whose bytes are not an instant (a torn or garbled file), is left out: a lap is a note.
 func read(root *os.Root) ([]event, error) {
-	entries, err := fs.ReadDir(root.FS(), folder)
+	// The folder is stated first: on Windows a read of a file as a folder is ErrNotExist, which would
+	// pass a file named lap as no log.
+	st, err := root.Lstat(folder)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
+	if err != nil {
+		return nil, err
+	}
+	if !st.IsDir() {
+		return nil, fmt.Errorf("%s is not a folder", folder)
+	}
+	entries, err := fs.ReadDir(root.FS(), folder)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +221,7 @@ func read(root *os.Root) ([]event, error) {
 		if !ok || !e.Type().IsRegular() {
 			continue
 		}
-		at, ok := instant(root, folder+"/"+e.Name())
+		at, ok := instant(root, inFolder(e.Name()))
 		if !ok {
 			continue
 		}
