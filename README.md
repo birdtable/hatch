@@ -96,6 +96,8 @@ exec go tool -modfile=tools/hatch.mod hatch hook pre-push "$@" \
 
 `--full-when <ref>` gives the task `HATCH_HOOK_FULL=1` when that ref is pushed, else `0`, for a tier that runs everything on the push that lands. Each time it runs, the pre-push hook names the task and git's own flag that skips it.
 
+Until v0.11.0, the hooks folder runs as the checked-out tree has it: a clone that points `core.hooksPath` at `hooks/` runs the hooks a checked-out branch carries, so a branch can change what runs on your machine. Check out an outside pull request only in a clone where the hooks are not installed, or read it on GitHub. A test keeps `hooks/` to `pre-commit` and `pre-push` alone.
+
 ## Built on
 
 hatch asks little of your module. Its direct requirements are:
@@ -112,7 +114,7 @@ Linux, macOS and Windows, on amd64 and arm64. On Windows there is no load averag
 
 ## Stability
 
-v0: the API may change between minor versions.
+v0: the API may change between minor versions. hatch has no public Go package yet: it is a command, run with `go tool`, and every package of it is internal, so there is no API to hold and no `api/` folder.
 
 ## Contributing
 

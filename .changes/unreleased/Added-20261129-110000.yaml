@@ -1,3 +1,0 @@
-kind: Added
-body: 'hatch names reads the trusted mounts from HATCH_MOUNTS, in the system''s list form (: on Unix, ; on Windows), and passes them to the read of --list and --exceptions, so a list on a disk mounted nosuid at a mount root names is judged by its owners in place of refused, on Linux. An empty entry or one that is not an absolute, clean path refuses a scan with exit 2, naming the entry by its place, never its text; an entry go-files finds is no mount''s root refuses the read. A clean run prints one line on stdout: `hatch names: <n> files, <m> commits read: no name found`.'
-time: 2026-11-29T11:00:00.000000+01:00

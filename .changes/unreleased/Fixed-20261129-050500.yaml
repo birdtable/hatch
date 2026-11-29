@@ -1,3 +1,0 @@
-kind: Fixed
-body: '`hatch budget --cpu`: on Windows, "tree not read: a descendant outlived the tier" now names each process the tier''s job still held, by pid, image (quoted, so a newline or control character in a file name is printed escaped) and parent where they were read, and why it counts (`not-ended`, such as a console host slow to end, or `not-named`), so a red on a busy machine can be told from a real descendant left running. When the tier is red and what it means do not change. hatch now requires `github.com/birdtable/go-proc` v0.21.0, up from v0.16.0, for `Result.Held`.'
-time: 2026-11-29T05:05:00.000000+01:00
