@@ -2,7 +2,7 @@
 //
 // Built on: internal/budget and internal/tests, and through them the standard
 // library and go-proc.
-// Adds: the commands, budget, tests, names, runs, secrets, age, tag and writes, and their exit codes.
+// Adds: the commands, budget, tests, names, runs, secrets, age, tag, writes and hook, and their exit codes.
 // Configured by: the calling project, through the flags of each command, and
 // for hatch names the trusted mounts in HATCH_MOUNTS.
 package main
@@ -16,6 +16,7 @@ import (
 	"github.com/birdtable/hatch/internal/age"
 	"github.com/birdtable/hatch/internal/budget"
 	"github.com/birdtable/hatch/internal/ending"
+	"github.com/birdtable/hatch/internal/hook"
 	"github.com/birdtable/hatch/internal/names"
 	"github.com/birdtable/hatch/internal/runs"
 	"github.com/birdtable/hatch/internal/secrets"
@@ -25,7 +26,7 @@ import (
 )
 
 // usage names the exit codes: the budget command's own are in its usage.
-const usage = `usage: hatch <budget|tests|names|runs|secrets|age|tag|writes> [args]
+const usage = `usage: hatch <budget|tests|names|runs|secrets|age|tag|writes|hook> [args]
 
 hatch names checks a hashed list of forbidden names against a project: run it with no flag for its usage.
 hatch runs checks which package starts which external program against a rules file: run it with no flag for its usage.
@@ -34,6 +35,8 @@ hatch age refuses a Go module version younger than the caller's window, read fro
 hatch tag holds a tree to what a release built from it must be, at three moments (before the tag, --snapshot, --tagged): run it with no flag for its usage.
 
 hatch writes runs a command and is green only when it wrote nothing under a root, listing the tree before and after: run it with no flag for its usage.
+
+hatch hook runs a git hook's task with an allowlisted environment, at a push only on the clean checkout of what is pushed: run it with no argument for its usage.
 
 hatch tests packages [exclude...] prints go list ./... without the paths named; exit 1 when none is left.
 
@@ -80,6 +83,8 @@ func run(ctx context.Context, args []string) int {
 		return tag.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	case "age":
 		return age.Run(ctx, args[1:], time.Now(), os.Stdout, os.Stderr)
+	case "hook":
+		return hook.Run(ctx, ".", os.Environ(), args[1:], os.Stdin, os.Stdout, os.Stderr)
 	case "names":
 		// The trusted mounts are read here, from hatch's own variable, so a
 		// wrong one refuses a scan before any file is read. hatch names hash
