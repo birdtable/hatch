@@ -470,6 +470,7 @@ func TestAFileGitIgnoresReachesThePushTaskButNotWhatGoBuilds(t *testing.T) {
 			{"no GOFLAGS", nil, false},
 			{"a lower-case goflags, kept", []string{"goflags=-v"}, false},
 			{"a lower-case goflags beside GOFLAGS=-mod=vendor, kept", []string{"goflags=-v", "GOFLAGS=-mod=vendor"}, true},
+			{"two GOFLAGS, the vendor value last, kept", []string{"GOFLAGS=-v", "GOFLAGS=-mod=vendor"}, false},
 		}
 		for _, r := range rows {
 			if r.two && foldEnvNames {
@@ -507,6 +508,30 @@ func TestWithGoFlagGoesOnTheGOFLAGSGoReads(t *testing.T) {
 	}
 	for _, c := range cases {
 		if got := withGoFlag(slices.Clone(c.env), "-f", c.fold); !slices.Equal(got, c.want) {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+	// Two entries of the name: os/exec keeps the last and getenv reads the
+	// first, so one entry comes back, the last one's, and -mod=readonly ends it.
+	twice := []struct {
+		name string
+		env  []string
+		fold bool
+		want []string
+	}{
+		{"two GOFLAGS, the vendor value first", []string{"GOFLAGS=-mod=vendor", "A=1", "GOFLAGS=-v"}, false,
+			[]string{"A=1", "GOFLAGS=-v -mod=readonly"}},
+		{"two GOFLAGS, the vendor value last", []string{"GOFLAGS=-v", "A=1", "GOFLAGS=-mod=vendor"}, false,
+			[]string{"A=1", "GOFLAGS=-mod=vendor -mod=readonly"}},
+		{"two GOFLAGS, names folded", []string{"GOFLAGS=-v", "GOFLAGS=-mod=vendor"}, true,
+			[]string{"GOFLAGS=-mod=vendor -mod=readonly"}},
+		{"goflags then GOFLAGS, names folded", []string{"goflags=-mod=vendor", "GOFLAGS=-v"}, true,
+			[]string{"GOFLAGS=-v -mod=readonly"}},
+		{"GOFLAGS then goflags, names folded", []string{"GOFLAGS=-v", "goflags=-mod=vendor"}, true,
+			[]string{"goflags=-mod=vendor -mod=readonly"}},
+	}
+	for _, c := range twice {
+		if got := withGoFlag(slices.Clone(c.env), "-mod=readonly", c.fold); !slices.Equal(got, c.want) {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
 	}
