@@ -35,9 +35,9 @@ tasks:
 
   lint:
     desc: golangci-lint with .golangci.yml (no x/sys, syscall or runtime.GOOS, no program started by exec.Command)
-    # One command for each system, as a timeout takes no variable. On Windows the deadline is 15m (hatch#90):
-    # on a hosted windows-latest runner, with the release tier's members beside it, lint took 9m57s of 10m in
-    # one run and was ended at 10m in another. internal/gates's test holds the rows to its systems, so no
+    # One command for each system, as a timeout takes no variable. On Windows the deadline is 15m: in
+    # two hosted windows-latest runs of 22 Nov, with the release tier's members beside it, lint took 9m57s of
+    # 10m in one and was ended at 10m in the other. internal/gates's test holds the rows to its systems, so no
     # system is left without one.
     cmds:
       - cmd: go tool -modfile=tools/golangci-lint.mod golangci-lint run ./...

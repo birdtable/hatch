@@ -134,7 +134,7 @@ type taskfileTask struct {
 
 // The three members of a tier that are one go command, lint, taskfile and second-consumer, repeat the command
 // their Taskfile task holds, with its deadline on each system: the task and the tier are the same step. lint's
-// task holds the command once for each system, each with the deadline the member has there (hatch#90).
+// task holds the command once for each system, each with the deadline the member has there.
 //
 // What it costs when this fails: `task lint` and the lint the push tier runs differ, so a change to one is
 // not the other's.
@@ -153,7 +153,7 @@ func TestTheMembersOfATierAreTheTaskfilesTasks(t *testing.T) {
 	// The command and the deadline are read from the member the tier runs, not from the values it was
 	// built from, so a member built with another deadline is red here. A task holds one command for every
 	// system gates names, or one command for each (`platforms:`), each with the member's deadline on the
-	// systems it names (hatch#90): go-task takes no variable in a timeout, so a deadline that differs by
+	// systems it names: go-task takes no variable in a timeout, so a deadline that differs by
 	// system is a command for each.
 	named := map[string]bool{}
 	for _, s := range systems {

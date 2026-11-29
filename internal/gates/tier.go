@@ -77,7 +77,7 @@ var (
 
 // lintDeadline is lint's deadline on a host of the system: the Taskfile's lint task holds one command for each
 // system, and Windows has the longer one. On a hosted windows-latest runner, with the release tier's members
-// beside it, lint took 9m57s in one run and was ended at 10m in another (hatch#90); 15m is half as much again,
+// beside it, lint took 9m57s in one run and was ended at 10m in another; 15m is half as much again,
 // and a release tier that starts lint 3m23s into its job, as those two did, still ends inside the job's 20.
 func lintDeadline(system string) time.Duration {
 	if system == "windows" {
