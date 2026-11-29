@@ -1,6 +1,7 @@
 package hook
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -485,6 +486,88 @@ func TestArmTakesAnotherHooksFolderAndRef(t *testing.T) {
 	for _, args := range [][]string{{"arm", "x"}, {"arm", "--hooks", "../x"}, {"arm", "--hooks", "/x"}, {"armed", "--hooks", "."}, {"armed", "--hooks", "a//b"}, {"arm", "--from", "-x"}, {"armed", "--from", ""}, {"arm", "--nope"}} {
 		if code, out := hookRun(t, top, baseEnv(), "", args...); code != exitUsage || !strings.Contains(out, "usage:") {
 			t.Errorf("%q: exit %d, want %d and the usage:\n%s", args, code, exitUsage, out)
+		}
+	}
+}
+
+// TestArmAndArmedRefuseAnIncludeThatSetsHooksPath: an include.path or an
+// includeIf.*.path in the clone's own config or the worktree's is a refusal
+// of both, as git reads the included file and git config with a scope does
+// not: a file a branch commits could set core.hooksPath after arm's value.
+// An include added after arm turns armed from 0 to a refusal, and a refused
+// arm writes nothing.
+func TestArmAndArmedRefuseAnIncludeThatSetsHooksPath(t *testing.T) {
+	t.Parallel()
+	t.Run("a shared file included after arm", func(t *testing.T) {
+		t.Parallel()
+		top := armTree(t)
+		if code, out := hookRun(t, top, baseEnv(), "", "arm"); code != exitDone {
+			t.Fatalf("arm: exit %d:\n%s", code, out)
+		}
+		put(t, top, "shared.gitconfig", "[core]\n\thooksPath = hooks\n")
+		gitT(t, top, "config", "--local", "include.path", "../shared.gitconfig")
+		for _, verb := range []string{"armed", "arm"} {
+			if code, out := hookRun(t, top, baseEnv(), "", verb); code != exitRefused || !strings.Contains(out, "the clone's own config includes another file (include.path)") {
+				t.Errorf("%s with an include: exit %d, want %d and the include named:\n%s", verb, code, exitRefused, out)
+			}
+		}
+	})
+	t.Run("an includeIf for one branch before arm", func(t *testing.T) {
+		t.Parallel()
+		top := armTree(t)
+		gitT(t, top, "config", "--local", "includeIf.onbranch:topic.path", "../shared.gitconfig")
+		if code, out := hookRun(t, top, baseEnv(), "", "arm"); code != exitRefused || !strings.Contains(out, "includeif.onbranch:topic.path") {
+			t.Errorf("arm with an includeIf: exit %d, want %d and the include named:\n%s", code, exitRefused, out)
+		}
+		if got := hooksPathOf(t, top); got != "" {
+			t.Errorf("a refused arm wrote core.hooksPath %q", got)
+		}
+		if exists(installedOf(t, top)) {
+			t.Error("a refused arm installed hooks")
+		}
+	})
+	t.Run("an include in the worktree's own config", func(t *testing.T) {
+		t.Parallel()
+		top := armTree(t)
+		if code, out := hookRun(t, top, baseEnv(), "", "arm"); code != exitDone {
+			t.Fatalf("arm: exit %d:\n%s", code, out)
+		}
+		gitT(t, top, "config", "extensions.worktreeConfig", "true")
+		gitT(t, top, "config", "--worktree", "include.path", "../shared.gitconfig")
+		for _, verb := range []string{"armed", "arm"} {
+			if code, out := hookRun(t, top, baseEnv(), "", verb); code != exitRefused || !strings.Contains(out, "this worktree's own config includes another file") {
+				t.Errorf("%s with a worktree include: exit %d, want %d:\n%s", verb, code, exitRefused, out)
+			}
+		}
+	})
+}
+
+// TestAFailedSwapKeepsTheLastInstall: when the fresh folder cannot take the
+// install's place, the last install is put back where core.hooksPath names
+// it, whole, and nothing is left beside it.
+func TestAFailedSwapKeepsTheLastInstall(t *testing.T) {
+	t.Parallel()
+	top := armTree(t)
+	if code, out := hookRun(t, top, baseEnv(), "", "arm"); code != exitDone {
+		t.Fatalf("arm: exit %d:\n%s", code, out)
+	}
+	installed := installedOf(t, top)
+	a := &arming{installed: installed, rename: func(from, to string) error {
+		if to == installed && strings.Contains(filepath.Base(from), ".new-") {
+			return errors.New("the swap fails")
+		}
+		return os.Rename(from, to)
+	}}
+	if err := a.install([]hookFile{{name: "pre-push", exec: true, body: []byte("#!/bin/sh\nexit 1\n# new\n")}}); err == nil || !strings.Contains(err.Error(), "the swap fails") {
+		t.Fatalf("install with a failing swap: %v, want the swap's error", err)
+	}
+	wantInstalled(t, top, "pre-push", mainPrePush)
+	wantInstalled(t, top, "pre-commit", mainPreCommit)
+	entries, err := os.ReadDir(filepath.Dir(installed))
+	must(t, err)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "hatch-hooks.") {
+			t.Errorf("%s is left beside the install", e.Name())
 		}
 	}
 }

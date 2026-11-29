@@ -45,6 +45,14 @@ tree and refuse:
 - a ref that names no commit, or a hooks folder there that holds a link,
   a folder or a submodule
 - an installed folder that is a link or holds anything but files
+- an include.path or includeIf.*.path in the clone's own config or the
+  worktree's, as an included file could set core.hooksPath unseen
+
+arm chooses which hook files git runs, not what they read: it holds only
+while the ref commits no hook git runs at a checkout, merge or rebase
+(post-checkout, post-merge, pre-merge-commit, prepare-commit-msg,
+commit-msg, post-rewrite, reference-transaction), as such a hook may run
+the work tree's code.
 
 arm replaces a core.hooksPath of the tracked folder (--hooks) or of its
 own install, and no other value: a person looks at it first. --hooks is
@@ -94,6 +102,8 @@ type arming struct {
 	installed string
 	stdout    io.Writer
 	stderr    io.Writer
+	// rename is os.Rename when nil; a test sets it to fail the swap.
+	rename func(oldpath, newpath string) error
 }
 
 // hookFile is one file of a ref's hooks folder: its name, whether it is
@@ -246,6 +256,9 @@ func (a *arming) read(ctx context.Context) ([]hookFile, error) {
 // hatch's git reads set core.hooksPath on the command line, and neither scope
 // reads it, nor any config of the host's.
 func (a *arming) hooksPath(ctx context.Context) ([]string, error) {
+	if err := a.noInclude(ctx, "--local", "the clone's own config"); err != nil {
+		return nil, err
+	}
 	all, err := a.values(ctx, "--local", "core.hooksPath")
 	if err != nil {
 		return nil, err
@@ -255,6 +268,9 @@ func (a *arming) hooksPath(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	if len(on) > 0 && on[len(on)-1] == "true" {
+		if err := a.noInclude(ctx, "--worktree", "this worktree's own config"); err != nil {
+			return nil, err
+		}
 		wt, err := a.values(ctx, "--worktree", "core.hooksPath")
 		if err != nil {
 			return nil, err
@@ -267,6 +283,31 @@ func (a *arming) hooksPath(ctx context.Context) ([]string, error) {
 		all = append(all, wt...)
 	}
 	return all, nil
+}
+
+// includeKeys matches an include.path or includeIf.<condition>.path, as git
+// config --get-regexp names them, its section in lower case.
+const includeKeys = `^(include|includeif\..*)\.path$`
+
+// noInclude is an error when the config of scope includes another file. git
+// reads an included file where the include stands, and git config with a
+// scope leaves it out, so a core.hooksPath set there, by a file a branch
+// commits or for one branch alone (onbranch:), would run in place of the
+// install with armed none the wiser: a person looks at it first.
+func (a *arming) noInclude(ctx context.Context, scope, what string) error {
+	res, err := a.git.Run(ctx, a.top, "config", scope, "--name-only", "--get-regexp", includeKeys)
+	if err != nil {
+		return err
+	}
+	switch res.Code {
+	case 0:
+		names := strings.Fields(string(res.Stdout))
+		return fmt.Errorf("%s includes another file (%s), which can set core.hooksPath where arm and armed cannot see it: a person looks at it first", what, strings.Join(names, ", "))
+	case 1:
+		return nil
+	default:
+		return fmt.Errorf("git config --get-regexp exited %d: %s", res.Code, strings.TrimSpace(string(res.Stderr)))
+	}
 }
 
 // values is each value of the config key, the last of args, in the scope
@@ -364,21 +405,36 @@ func (a *arming) install(files []hookFile) error {
 	if err := os.Chmod(fresh, 0o755); err != nil {
 		return err
 	}
+	rename := a.rename
+	if rename == nil {
+		rename = os.Rename
+	}
+	old := ""
 	if _, err := os.Lstat(a.installed); err == nil {
-		old, err := os.MkdirTemp(parent, installName+".old-")
-		if err != nil {
+		if old, err = os.MkdirTemp(parent, installName+".old-"); err != nil {
 			return err
 		}
-		if err := os.Rename(a.installed, filepath.Join(old, installName)); err != nil {
+		if err := rename(a.installed, filepath.Join(old, installName)); err != nil {
 			_ = os.Remove(old)
 			return err
 		}
-		defer func() { _ = os.RemoveAll(old) }()
 	}
-	if err := os.Rename(fresh, a.installed); err != nil {
+	if err := rename(fresh, a.installed); err != nil {
+		if old == "" {
+			return err
+		}
+		// The last install goes back where git looks for it: core.hooksPath
+		// names it, and without it git would run no hook at all.
+		if rerr := rename(filepath.Join(old, installName), a.installed); rerr != nil {
+			return fmt.Errorf("%v; the last install is kept at %s, and putting it back failed: %v", err, filepath.ToSlash(filepath.Join(old, installName)), rerr)
+		}
+		_ = os.Remove(old)
 		return err
 	}
 	keep = true
+	if old != "" {
+		_ = os.RemoveAll(old)
+	}
 	return nil
 }
 
