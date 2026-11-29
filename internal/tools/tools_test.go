@@ -96,6 +96,18 @@ func serve(t *testing.T, files map[string][]byte) *server {
 			http.Redirect(w, r, "http://user:hunter2@"+r.Host+"/z.tar.gz"+signedQuery, http.StatusFound)
 			return
 		}
+		if status, ok := badStatuses[r.URL.Path]; ok {
+			// A reason phrase of the server's own, written raw, as ResponseWriter writes only the standard one.
+			conn, buf, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Errorf("hijack: %v", err)
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			_, _ = buf.WriteString("HTTP/1.1 " + status + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+			_ = buf.Flush()
+			return
+		}
 		if loc, ok := badLocations[r.URL.Path]; ok {
 			// Set straight on the header, as http.Redirect would clean it.
 			w.Header()["Location"] = []string{loc}
@@ -433,6 +445,37 @@ func TestAnUnreadableLocationIsNeverPrinted(t *testing.T) {
 			}
 			if strings.Contains(out+errOut, "secret") || strings.Contains(out+errOut, loc) || strings.Contains(out+errOut, "Location header") {
 				t.Fatalf("the Location header was printed: %q", out+errOut)
+			}
+			assertNothingPlaced(t, j)
+		})
+	}
+}
+
+// badStatuses are status lines whose reason phrase is the server's own, by the path that sends
+// each: terminal escapes and an echoed query, on a known code and on one with no standard words.
+var badStatuses = map[string]string{
+	"/escaped-reason.tar.gz": "404 \x1b]0;planted\x07\x1b[2J?token=secret",
+	"/unknown-code.tar.gz":   "599 \x1b[2J?token=secret",
+}
+
+// An answer that is not 200 is printed by its code and the standard words for it, never by the
+// server's reason phrase.
+func TestAReasonPhraseIsNeverPrinted(t *testing.T) {
+	archive := tarGz(t, entry{name: "zizmor", body: program})
+	s := serve(t, map[string][]byte{"/z.tar.gz": archive})
+	want := map[string]string{
+		"/escaped-reason.tar.gz": ": the answer was 404 Not Found\n",
+		"/unknown-code.tar.gz":   ": the answer was 599\n",
+	}
+	for path := range badStatuses {
+		t.Run(path, func(t *testing.T) {
+			j := setup(t, s, false, pinsYAML(rightRow("zizmor")(s.URL+path, archive)), "zizmor")
+			code, out, errOut := runJob(t, j)
+			if code != exitRed || !strings.HasSuffix(errOut, want[path]) {
+				t.Fatalf("code %d, stderr %q", code, errOut)
+			}
+			if strings.ContainsAny(out+errOut, "\x1b\x07") || strings.Contains(out+errOut, "planted") || strings.Contains(out+errOut, "secret") {
+				t.Fatalf("the reason phrase was printed: %q", out+errOut)
 			}
 			assertNothingPlaced(t, j)
 		})

@@ -68,6 +68,16 @@ func (l *lastAnswer) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, err
 }
 
+// answerWas is the error for an answer that is not 200: its code and the standard library's
+// words for it, never the server's own reason phrase, which can carry terminal escapes or an
+// echoed query.
+func answerWas(code int) error {
+	if text := http.StatusText(code); text != "" {
+		return fmt.Errorf("the answer was %d %s", code, text)
+	}
+	return fmt.Errorf("the answer was %d", code)
+}
+
 // download is the body at u, fetched with client: https only, a 200 answer,
 // and at most maxBytes. An error never carries u's userinfo or query: the error
 // the client gives names the url it asked for, so only its cause is kept, and
@@ -107,7 +117,7 @@ func download(ctx context.Context, client *http.Client, u *url.URL) (body []byte
 	}
 	defer func() { err = errors.Join(err, resp.Body.Close()) }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("the answer was %s", resp.Status)
+		return nil, answerWas(resp.StatusCode)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err == nil && len(b) > maxBytes {
