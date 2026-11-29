@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/birdtable/go-proc/proc"
+
+	"github.com/birdtable/hatch/internal/ending"
 )
 
 const (
@@ -43,7 +45,12 @@ var systems = []struct{ os, arch string }{
 }
 
 func main() {
-	os.Exit(run(context.Background(), os.Args[1:], os.Stdout, os.Stderr))
+	// Ended on SIGTERM or an interrupt, so each member gates started ends its own tree before gates exits:
+	// hatch budget's hang guard sends that TERM, and a member is out of the guard's own kill.
+	ctx, stop := ending.Context(context.Background())
+	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	stop()
+	ending.Exit(code)
 }
 
 // run runs one subcommand and returns its exit code.
@@ -128,7 +135,7 @@ func start(ctx context.Context, name, dir string, env []string, timeout time.Dur
 	if err != nil {
 		return exitRed, err
 	}
-	res, err := proc.Run(ctx, proc.Cmd{
+	res, err := proc.Run(ctx, ending.Graced(proc.Cmd{
 		Path:      path,
 		Args:      args,
 		Dir:       dir,
@@ -138,7 +145,7 @@ func start(ctx context.Context, name, dir string, env []string, timeout time.Dur
 		Drain:     2 * time.Second,
 		Stdout:    stdout,
 		Stderr:    stderr,
-	})
+	}))
 	if err != nil {
 		return exitRed, err
 	}

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/birdtable/go-proc/proc"
+
+	"github.com/birdtable/hatch/internal/ending"
 )
 
 // maxOutput caps what a tier prints through hatch, as the gates do.
@@ -85,7 +87,7 @@ func measure(ctx context.Context, argv []string, timeout time.Duration, stdout, 
 	if path, err = filepath.Abs(path); err != nil {
 		return 0, 0, err
 	}
-	res, err := proc.Run(ctx, proc.Cmd{
+	res, err := proc.Run(ctx, ending.Graced(proc.Cmd{
 		Path:      path,
 		Args:      argv[1:],
 		Env:       os.Environ(), // the tier is the caller's own command: proc's bare environment has no GOCACHE or LocalAppData on Windows
@@ -94,7 +96,7 @@ func measure(ctx context.Context, argv []string, timeout time.Duration, stdout, 
 		Drain:     2 * time.Second,
 		Stdout:    stdout,
 		Stderr:    stderr,
-	})
+	}))
 	var ended proc.Ended
 	if errors.As(err, &ended) && ended.Why == proc.WhyDeadline {
 		return 0, 0, fmt.Errorf("hung: still running at %v, which is %d times its wall limit, and its tree was killed", timeout, hangFactor)

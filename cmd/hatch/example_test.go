@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
@@ -9,7 +10,7 @@ import (
 // The README's first quick start command, run as written: the packages of
 // this module, without the ones under internal.
 func Example() {
-	run([]string{"tests", "packages", "github.com/birdtable/hatch/internal/..."})
+	run(context.Background(), []string{"tests", "packages", "github.com/birdtable/hatch/internal/..."})
 	// Output:
 	// github.com/birdtable/hatch/cmd/hatch
 }
