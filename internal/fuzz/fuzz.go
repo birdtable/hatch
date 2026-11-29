@@ -186,7 +186,7 @@ func command(ctx context.Context, p plan, list lister, run runner, limit limiter
 			case err != nil:
 				result = fmt.Sprintf("fuzz: %s in %s FAILED: %v", t.Name, t.Pkg, err)
 				if id := failingInput(text, t.Name); id != "" {
-					result += fmt.Sprintf("\nfuzz: %s failing input %s; replay: go test -run '^%s$/^%s$' %s", t.Name, id, t.Name, regexp.QuoteMeta(id), t.Pkg)
+					result += "\n" + replay(t, id)
 				}
 			default:
 				result = fmt.Sprintf("fuzz: %s in %s ok", t.Name, t.Pkg)
@@ -220,6 +220,20 @@ func withNewline(s string) string {
 		return s
 	}
 	return s + "\n"
+}
+
+// safeInput is an input name a shell takes as it is inside single quotes, and a regexp needs no
+// escape for but its dots: go's own names are hex, and f.Add's are seed#<n>. A seed file's name is
+// the repository's, and can hold anything a file name can.
+var safeInput = regexp.MustCompile(`^[A-Za-z0-9._#+-]+$`)
+
+// replay names the failing input of t, with the go command that replays it when the name is safe
+// to paste into a shell; any other name is quoted, and no command is printed.
+func replay(t Target, id string) string {
+	if !safeInput.MatchString(id) {
+		return fmt.Sprintf("fuzz: %s failing input %q; no replay line, as its name is not safe for a shell", t.Name, id)
+	}
+	return fmt.Sprintf("fuzz: %s failing input %s; replay: go test -run '^%s$/^%s$' %s", t.Name, id, t.Name, regexp.QuoteMeta(id), t.Pkg)
 }
 
 // failingInput is the name of the input a failed run of target names: the one go wrote under

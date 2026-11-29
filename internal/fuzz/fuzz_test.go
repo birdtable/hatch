@@ -330,6 +330,45 @@ func TestAPlantedFailingInputIsRedAndNamed(t *testing.T) {
 	}
 }
 
+// A seed file's name is the repository's: one a shell would read as more than a name gets no
+// replay line, only the name, quoted. On the real go command, with a name every system can hold.
+// Risk: a line hatch tells a person to paste that runs more than the go command.
+func TestAnUnsafeSeedNameGetsNoReplayLine(t *testing.T) {
+	realGo(t)
+	dir := module(t, map[string]string{
+		"a/a.go":                        "package a\n",
+		"a/a_test.go":                   target("a", "FuzzA"),
+		"a/testdata/fuzz/FuzzA/x';sh;'": "go test fuzz v1\n[]byte(\"boom\")\n",
+	})
+	var out, errOut bytes.Buffer
+	code := Run(context.Background(), []string{"-C", dir, "-fuzztime", "20x", "-grace", "10m", "-jobs", "1"}, &out, &errOut)
+	if code != exitRed {
+		t.Fatalf("code %d, stdout %q, stderr %q", code, out.String(), errOut.String())
+	}
+	want := "fuzz: FuzzA failing input \"x';sh;'\"; no replay line, as its name is not safe for a shell\n"
+	if !strings.Contains(out.String(), want) || strings.Contains(out.String(), "replay: ") {
+		t.Fatalf("stdout %q, want %q and no replay", out.String(), want)
+	}
+}
+
+// Only a name of [A-Za-z0-9._#+-] gets a replay line: go's hex names and f.Add's seed#<n> do, and
+// a name holding a quote, a shell's separators, a redirect or a control byte does not.
+func TestOnlyASafeNameGetsAReplayLine(t *testing.T) {
+	tg := Target{"FuzzA", "m/a"}
+	for id, safe := range map[string]bool{
+		"1f2e3d4c5b6a": true, "seed#0": true, "a.b-c_d+e": true,
+		"x';sh<p;'": false, "a b": false, "a`b`": false, "a$b": false, "a&b": false, "a>b": false, "a\x1b[2Jb": false, "a\\b": false,
+	} {
+		got := replay(tg, id)
+		if strings.Contains(got, "replay: go test") != safe {
+			t.Errorf("%q: %q", id, got)
+		}
+		if !safe && !strings.Contains(got, fmt.Sprintf("%q", id)) {
+			t.Errorf("%q is not named quoted: %q", id, got)
+		}
+	}
+}
+
 // A module with no target, on the real go command, is green and says so.
 func TestAModuleWithNoTargetIsGreen(t *testing.T) {
 	realGo(t)
