@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -463,7 +462,3 @@ func (a *arming) armed(values []string, files []hookFile) int {
 	fmt.Fprintf(a.stdout, "hatch hook armed: armed: %s/ of %s is what this clone runs, from %s\n", a.folder, a.from, at)
 	return exitDone
 }
-
-// runsByMode is whether git on this system runs a hook by its file's mode:
-// Windows has no execute bit, and Go reports none there.
-func runsByMode() bool { return runtime.GOOS != "windows" }
