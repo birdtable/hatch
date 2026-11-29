@@ -11,10 +11,21 @@ import (
 	"time"
 )
 
+// usedByTheTier is the CPU time every row here is judged on: over burn-over's 0 s and under
+// burn-under's 100 s. The tree's real reading is left to cpu_test.go: on Windows a helper's CPU reads 0
+// under the clock tick (about 15.6 ms), and a row that judged it would flake.
+const usedByTheTier = 2 * time.Second
+
 // judgeCPUAt runs the tier's command under --cpu as judgeCPU does, with the load the source gives
-// in place of the test machine's: no row here reads the machine it runs on.
+// in place of the test machine's, and usedByTheTier as the CPU its tree used: no row here reads the
+// machine it runs on. The command still runs, so a row may read what it leaves.
 func judgeCPUAt(t *testing.T, at LoadSource, tier string, command []string) (int, string, string) {
 	t.Helper()
+	old := newMeterFor
+	t.Cleanup(func() { newMeterFor = old })
+	newMeterFor = func() (meter, error) {
+		return func() (time.Duration, error) { return usedByTheTier, nil }, nil
+	}
 	now := time.Now()
 	args := []string{"--cpu", "--cpu-row", cpuRow, "--budgets", cpuFile(t), "--row", gateRow, "--prefix", "tier-", "--tier", tier,
 		"--since", strconv.Itoa(int(now.Unix()))}
