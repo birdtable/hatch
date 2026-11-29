@@ -16,3 +16,12 @@ func TestAnOrphanedGrandchildIsATreeNotRead(t *testing.T) {
 		t.Fatalf("got %d, out %q, err %q", code, out, errb)
 	}
 }
+
+// A command that failed and left a descendant is red for its own exit, named first, with the tree not
+// read after it: the member's failure is the tier's whatever else the run says.
+func TestAFailedCommandThatLeftATreeNamesItsExitFirst(t *testing.T) {
+	code, out, errb := judgeCPU(t, "orphan", 0, nil, helper("orphan", "fail"))
+	if code != exitFailed || !strings.Contains(errb, "tier-orphan: the command exited 7; tree not read: a descendant outlived the tier") || strings.Contains(out, "used") {
+		t.Fatalf("got %d, out %q, err %q", code, out, errb)
+	}
+}

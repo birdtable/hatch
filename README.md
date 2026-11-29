@@ -61,7 +61,7 @@ The first command is also a Go example test in this repository, so it is checked
 | `hatch tests` | Runs `go test` and judges the counts by the rule you name. A run that hangs is killed, tree and all. |
 | `hatch budget` | Holds a tier to its time. An overrun is noted, not failed, when the machine was loaded. Under `--cpu` it prints the 1-minute load and the CPU count, and a CPU time over budget with the load above the CPU count is void (`time void: load L on N CPUs`): the tier's result is its command's. |
 | `hatch secrets` | Runs your pinned gitleaks over the one mode you name (`--all`, `--range`, `--ref`, `--staged` or `--tree`, the work tree with unstaged edits), once per `--config`, and is green only when gitleaks scanned what git counts and found nothing. Nothing in the repository silences it: a `.gitleaksignore`, a `gitleaks:allow` comment, a path holding `gitleaks.toml`, a root `.gitleaks.toml` when no `--config` is named, a shallow clone and a grafts file are each refused. |
-| `hatch names` | Checks a hashed list of forbidden names against the tree, the branch, the history past a base and the text you give it, and prints what it read. The list is named by an absolute path and must lie outside the work tree, in any spelling; `HATCH_MOUNTS` names the trusted mounts it may lie on. A name never prints: a finding is `<name>` and its line. |
+| `hatch names` | Checks a hashed list of forbidden names against the tree, the branch, the history past a base and the text you give it, and prints what it read. The list is named by an absolute path and must lie outside the work tree, in any spelling (`--outside-tree` is kept for v0.9.0's callers and ignored); `HATCH_MOUNTS` names the trusted mounts it may lie on. A name never prints: a finding is `<name>` and its line. |
 | `hatch runs` | Finds which package starts which outside program, and judges that against a rules file. |
 | `hatch age` | Refuses a Go module version younger than the window you set. |
 | `hatch writes` | Holds a command to writing nothing under a root, and lists what it wrote. |
@@ -124,7 +124,7 @@ Linux, macOS and Windows, on amd64 and arm64. On Windows there is no load averag
 
 ## Stability
 
-v0: the API may change between minor versions.
+v0: the API may change between minor versions. hatch has no public Go package yet: it is a command, run with `go tool`, and every package of it is internal, so there is no API to hold and no `api/` folder.
 
 ## Contributing
 

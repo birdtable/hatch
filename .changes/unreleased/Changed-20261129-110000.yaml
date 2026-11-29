@@ -1,3 +1,0 @@
-kind: Changed
-body: 'hatch names --branch on a HEAD on no branch, as a pull request''s checkout is, reads no branch name and carries on, where it exited 2. A tracked file deleted from disk is left out of the files --tree reads, its path still judged, where it exited 2.'
-time: 2026-11-29T11:00:00.000000+01:00

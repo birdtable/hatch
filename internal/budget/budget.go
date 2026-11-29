@@ -254,12 +254,17 @@ func Run(ctx context.Context, args []string, now time.Time, load LoadSource, std
 		began := time.Now()
 		code, u, err := measure(ctx, fl.Args(), hangAfter(limitSecs), stdout, stderr)
 		now = now.Add(time.Since(began))
+		// A command that failed is red for that, whatever else the run says: its exit is named first, and
+		// a tree not read after it (on Windows a console host the job still holds, say).
 		switch {
-		case err != nil:
-			fmt.Fprintf(stderr, "hatch budget: %s: %v\n", id, err)
+		case code != 0 && err != nil:
+			fmt.Fprintf(stderr, "hatch budget: %s: the command exited %d; %v\n", id, code, err)
 			return exitFailed
 		case code != 0:
 			fmt.Fprintf(stderr, "hatch budget: %s: the command exited %d\n", id, code)
+			return exitFailed
+		case err != nil:
+			fmt.Fprintf(stderr, "hatch budget: %s: %v\n", id, err)
 			return exitFailed
 		}
 		used = u
