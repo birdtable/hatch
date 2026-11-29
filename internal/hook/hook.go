@@ -28,6 +28,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -559,17 +560,23 @@ func (h *hook) goBuild(ctx context.Context, env []string) ([]string, error) {
 		env = append(env, "GOWORK=off")
 	}
 	if !slices.Contains(tracked, "vendor/modules.txt") {
-		env = withGoFlag(env, "-mod=readonly")
+		env = withGoFlag(env, "-mod=readonly", foldEnvNames)
 	}
 	return env, nil
 }
 
-// withGoFlag is env with flag at the end of its GOFLAGS, matched in any
-// case as the allowlist is, or with GOFLAGS=flag when it has none.
-func withGoFlag(env []string, flag string) []string {
+// foldEnvNames is whether this system reads a variable's name in any case:
+// Windows does, and macOS and Linux tell GOFLAGS from goflags.
+var foldEnvNames = runtime.GOOS == "windows"
+
+// withGoFlag is env with flag at the end of the GOFLAGS go reads, or with
+// GOFLAGS=flag when it has none. go reads the name as the system does: in
+// any case when fold is set, and exactly GOFLAGS when not, so a goflags that
+// the allowlist kept in another case is no GOFLAGS on macOS and Linux.
+func withGoFlag(env []string, flag string, fold bool) []string {
 	for i, kv := range env {
 		k, v, ok := strings.Cut(kv, "=")
-		if ok && strings.EqualFold(k, "GOFLAGS") {
+		if ok && (k == "GOFLAGS" || fold && strings.EqualFold(k, "GOFLAGS")) {
 			env[i] = k + "=" + strings.TrimSpace(v+" "+flag)
 			return env
 		}

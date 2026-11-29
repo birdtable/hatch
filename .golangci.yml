@@ -51,6 +51,11 @@ linters:
       - path: ^internal/tests/tests\.go$
         linters: [forbidigo]
         text: "runtime\\.GOOS"
+      # go reads GOFLAGS in any case on Windows and exactly GOFLAGS elsewhere, and go-proc names no
+      # rule for a variable name's case: foldEnvNames reads the system's name until go-proc does.
+      - path: ^internal/hook/hook\.go$
+        linters: [forbidigo]
+        text: "runtime\\.GOOS"
       # hatch tests packages starts `go list ./...` with os/exec. Moving it to go-proc's proc.Run needs
       # a timeout and an output cap that command has never had, so it stays an exception.
       - path: ^internal/tests/packages\.go$
