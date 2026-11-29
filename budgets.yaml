@@ -13,10 +13,11 @@
 # 65.9, 61.6 and 65.2 s of CPU, at loads 14.6, 13.9 and 10.7 before the tier. The row is 61.6 s plus 28 s of room, 45 percent, 24 s over the worst of
 # the three; it is under 150, the 10 s wall row times the 15 CPUs. A push with a fully cold cache that goes red is
 # warmed once and retried, never waived.
+# The release row is 20: four release runs on that Mac, every member green, took 16, 14, 17 and 17 s.
 host: Darwin-arm64
 pre-commit: 2
 pre-push: 10
 pre-push-cpu-floor: 62
 pre-push-cpu: 90
-release: 15
+release: 20
 release-session: 60
