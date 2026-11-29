@@ -47,14 +47,15 @@ or green, is "lap report", which lists each member's wall time slowest first. Th
 <folder>/lap (--dir is .tools by default), one file a begin or an end.
 
 A lap never fails a tier: a folder that is not there, a name with whitespace or a control character,
-or a log that cannot be read or written is said on stderr as "not timed: ..." and exits 0.
+a clock before 2001, or a log that cannot be read or written is said on stderr as "not timed: ..." and exits 0.
 
 Exit codes:
   0  timed, or not timed and said so
   2  a missing or unknown word, or the wrong number of arguments
 `
 
-// Run is `hatch lap <args>`.
+// Run is `hatch lap <args>`. ctx is taken as every command's is, and not read: a lap is a few small
+// file operations, none of which waits.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return run(ctx, args, time.Now, stdout, stderr)
 }
@@ -152,6 +153,10 @@ func parseName(file string) (word, name string, ok bool) {
 
 // mark writes one begin or end, whole, by an atomic replace.
 func mark(root *os.Root, word, name string, at time.Time) error {
+	// An instant is 19 digits, from 2001 on; a clock before that would write a time read back as torn.
+	if at.UnixNano() < 1e18 {
+		return fmt.Errorf("the clock reads %s, before 2001, a time a lap cannot hold", at.UTC().Format(time.RFC3339))
+	}
 	if err := root.MkdirAll(folder, 0o755); err != nil {
 		return err
 	}

@@ -301,6 +301,46 @@ func TestNeverFailsATier(t *testing.T) {
 	}
 }
 
+// TestReadGetsBackWhatMarkWrote: read returns each begin and end mark wrote, by word, name and instant,
+// through the folder's own separator, so a step that drops an event is named without going through report.
+func TestReadGetsBackWhatMarkWrote(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	want := []event{{"begin", "a", 0}, {"begin", "A.b:c/d", 1}, {"end", "a", 2}}
+	for _, e := range want {
+		if err := mark(root, e.word, e.name, t0.Add(time.Duration(e.at))); err != nil {
+			t.Fatalf("mark %v: %v", e, err)
+		}
+	}
+	got, err := read(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range want {
+		want[i].at += t0.UnixNano()
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("read = %v, want %v", got, want)
+	}
+}
+
+// TestAClockBefore2001IsNotTimed: an instant before 2001 is fewer than 19 digits, so a lap there says
+// "not timed" and writes nothing, rather than a file read back as torn.
+func TestAClockBefore2001IsNotTimed(t *testing.T) {
+	dir := t.TempDir()
+	var out, errb bytes.Buffer
+	code := run(context.Background(), []string{"--dir", dir, "begin", "a"}, func() time.Time { return time.Unix(0, 0) }, &out, &errb)
+	if code != 0 || !strings.Contains(errb.String(), "not timed: the clock reads 1970-01-01T00:00:00Z, before 2001") {
+		t.Errorf("a 1970 clock: %d, %q", code, errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "lap")); !os.IsNotExist(err) {
+		t.Errorf("a 1970 clock made the lap folder: %v", err)
+	}
+}
+
 func TestEscapedNamesReadBack(t *testing.T) {
 	for _, name := range []string{"a", "vet-system-linux/amd64", "A.b:c%d", "é", "x_y-z"} {
 		word, got, ok := parseName(fileName("end", name))
