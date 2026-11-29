@@ -11,7 +11,8 @@
 // print, prints twice or prints as 0. For a range it holds gitleaks's count to
 // git's: gitleaks v8.30.1 counts the commits that add text, so the count to meet
 // is the commits of git log --text -p --diff-merges=first-parent <range> with a
-// line added, merges among them, and an empty range is red. A staged change
+// line added, merges among them, and an empty range is red. The history of one
+// ref is the log of its commit, every root included, held to the same count. A staged change
 // is that range of one temporary commit of the index on HEAD (an object, no ref,
 // index or work tree moved), so it has every guard of a range.
 // Two things hid a secret from every mode, and are shut. The branch's own
@@ -62,11 +63,13 @@ const (
 	gitTimeout = 2 * time.Minute
 )
 
-const usage = `usage: hatch secrets [--range <base>..<head> | --staged] [--gitleaks <path>] [--config <file>] [--dir <folder>] [--timeout <duration>]
+const usage = `usage: hatch secrets [--range <base>..<head> | --ref <ref> | --staged] [--gitleaks <path>] [--config <file>] [--dir <folder>] [--timeout <duration>]
 
 --range     scan only the commits of <base>..<head>, and be red unless gitleaks scanned as many commits as
             git counts in it (a commit that adds no text is in neither count; a merge is, by its diff
             against its first parent), or the range holds none
+--ref       scan only the commits reachable from <ref> (a ref or a sha), every root included, under the
+            count of --range; a name git knows as no commit is red
 --staged    scan only the staged change, as a range of one temporary commit of the index on HEAD (an
             object left for git gc; no ref, index or work tree moves), under the rules of --range
 --gitleaks  the caller's pinned gitleaks: a path, or a name looked up on PATH (default gitleaks);
@@ -82,9 +85,10 @@ against its first parent, so a secret written only in a merge's resolution is re
 A file git calls binary is read as text, as is any other, so a secret in an image or after a NUL
 byte is found.
 
-It runs gitleaks over the whole history (or what --range or --staged names), with --redact, and is
-green only when gitleaks ran, scanned at least one commit (or the commits of the range, or the
-staged change's one) and found nothing. Red, with its reason on stderr: git reports no commit; the
+It runs gitleaks over the whole history of every ref (or what --range, --ref or --staged names), with
+--redact, and is green only when gitleaks ran, scanned at least one commit (or the commits of the
+range or the ref, or the staged change's one) and found nothing. With --ref, a name git knows as no
+commit is red. Red, with its reason on stderr: git reports no commit; the
 repository's config sets format.pretty (gitleaks then reads no commit and exits 0); gitleaks is not
 found or does not start; gitleaks exits with anything but 0; gitleaks logs an error; its output does
 not hold one count of commits scanned; the count is 0, or for a range is not git's. Nothing a finding holds is printed beyond what
@@ -93,7 +97,7 @@ gitleaks prints with --redact.
 exit codes of hatch secrets:
   0  green: gitleaks scanned at least one commit and found nothing
   1  red, with its reason on stderr
-  2  a usage error (--range and --staged together, or a --range that is not <base>..<head>)
+  2  a usage error (two of --range, --ref and --staged, a --range that is not <base>..<head>, or an empty --ref)
   3  git not found on PATH
 `
 
@@ -108,22 +112,31 @@ var (
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fl := flag.NewFlagSet("secrets", flag.ContinueOnError)
 	fl.SetOutput(io.Discard)
-	var gitleaks, config, dir, rng string
+	var gitleaks, config, dir, rng, ref string
 	var staged bool
 	timeout := 10 * time.Minute
 	fl.StringVar(&gitleaks, "gitleaks", "gitleaks", "")
 	fl.StringVar(&config, "config", "", "")
 	fl.StringVar(&dir, "dir", ".", "")
 	fl.StringVar(&rng, "range", "", "")
+	fl.StringVar(&ref, "ref", "", "")
 	fl.BoolVar(&staged, "staged", false, "")
 	fl.DurationVar(&timeout, "timeout", timeout, "")
 	if err := fl.Parse(args); err != nil || fl.NArg() > 0 || gitleaks == "" || timeout <= 0 {
 		fmt.Fprint(stderr, usage)
 		return exitUsage
 	}
-	ranged := false
-	fl.Visit(func(f *flag.Flag) { ranged = ranged || f.Name == "range" })
+	ranged, reffed := false, false
+	fl.Visit(func(f *flag.Flag) {
+		ranged = ranged || f.Name == "range"
+		reffed = reffed || f.Name == "ref"
+	})
 	if ranged && (staged || strings.Contains(rng, "...") || !rangeForm.MatchString(rng)) {
+		fmt.Fprint(stderr, usage)
+		return exitUsage
+	}
+	// --ref names one history, --range and --staged another: one is asked, never two.
+	if reffed && (ranged || staged || ref == "") {
 		fmt.Fprint(stderr, usage)
 		return exitUsage
 	}
@@ -141,7 +154,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return red("the folder is not in a git work tree, or git could not read it: %v", gitrun.Bare(err))
 	}
-	if staged {
+	if staged || reffed {
+		// A staged change needs no commit, and a ref is checked by name below.
 		if reason := formatPretty(ctx, g, top); reason != "" {
 			return red("%s", reason)
 		}
@@ -162,6 +176,18 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		ranged = true
 	}
+	label := rng
+	if reffed {
+		// The history of one ref is every commit reachable from it, every root
+		// included, which no <base>..<head> can name: the log of the commit
+		// alone. gitleaks and the count are given the commit's full name, never
+		// the caller's text, so a ref cannot become a log option.
+		c, reason := refCommit(ctx, g, top, ref)
+		if reason != "" {
+			return red("%s", reason)
+		}
+		rng, label, ranged = c, ref, true
+	}
 	want := 0
 	if ranged {
 		n, err := rangeCount(ctx, g, top, tree, rng)
@@ -170,6 +196,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		if n < 1 && staged {
 			return red("nothing is staged that adds text, so there is nothing to scan")
+		}
+		if n < 1 && reffed {
+			return red("the history of %s holds no commit that adds text, so there is nothing to scan", label)
 		}
 		if n < 1 {
 			return red("the range %s holds no commit that adds text, so there is nothing to scan", rng)
@@ -228,7 +257,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return red("gitleaks scanned 0 commits")
 	}
 	if ranged && n != want {
-		return red("gitleaks scanned %d commits of %s and git counts %d, so a commit went unread", n, rng, want)
+		return red("gitleaks scanned %d commits of %s and git counts %d, so a commit went unread", n, label, want)
 	}
 	if staged {
 		fmt.Fprintln(stdout, "hatch secrets: green, the staged change scanned, no secret found")
@@ -278,6 +307,21 @@ func stagedCommit(ctx context.Context, g gitrun.Git, top string) (string, string
 		return c, ""
 	}
 	return head + ".." + c, ""
+}
+
+// refCommit is the full name of the commit ref names, or a reason it names
+// none: git rev-parse --verify of <ref>^{commit}, after --end-of-options, so
+// a ref that starts with a dash is read as a name.
+func refCommit(ctx context.Context, g gitrun.Git, top, ref string) (string, string) {
+	res, err := g.Run(ctx, top, "rev-parse", "--verify", "--quiet", "--end-of-options", ref+"^{commit}")
+	if err != nil {
+		return "", "git could not read the ref: " + gitrun.Bare(err).Error()
+	}
+	c := strings.TrimSpace(string(res.Stdout))
+	if res.Code != 0 || c == "" || strings.ContainsAny(c, " \t\n-") {
+		return "", fmt.Sprintf("git knows no commit named %q, so there is no history to scan", ref)
+	}
+	return c, ""
 }
 
 // callerIndex is the caller's GIT_INDEX_FILE, made absolute, when it is a file

@@ -88,7 +88,7 @@ func TestTheLogOptionsKeepEachGuard(t *testing.T) {
 	commit(t, dir, "two", map[string]string{"b.txt": "two\n"})
 	write(t, dir, "c.txt", "three\n")
 	gitT(t, dir, "add", "c.txt")
-	for mode, args := range map[string][]string{"range": {"--range", "HEAD~1..HEAD"}, "history": nil, "staged": {"--staged"}} {
+	for mode, args := range map[string][]string{"range": {"--range", "HEAD~1..HEAD"}, "ref": {"--ref", "HEAD~1"}, "history": nil, "staged": {"--staged"}} {
 		code, errb, argv := recordRun(t, dir, args...)
 		if code != 0 {
 			t.Errorf("%s: exit %d, want green:\n%s", mode, code, errb)
@@ -116,7 +116,7 @@ func TestGitleaksIsStartedWithNoReplaceObjects(t *testing.T) {
 	commit(t, dir, "two", map[string]string{"b.txt": "two\n"})
 	write(t, dir, "c.txt", "three\n")
 	gitT(t, dir, "add", "c.txt")
-	for mode, args := range map[string][]string{"range": {"--range", "HEAD~1..HEAD"}, "history": nil, "staged": {"--staged"}} {
+	for mode, args := range map[string][]string{"range": {"--range", "HEAD~1..HEAD"}, "ref": {"--ref", "HEAD~1"}, "history": nil, "staged": {"--staged"}} {
 		code, errb, _, env := recordRunEnv(t, dir, args...)
 		if code != 0 {
 			t.Errorf("%s: exit %d, want green:\n%s", mode, code, errb)
