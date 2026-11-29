@@ -69,6 +69,7 @@ The first command is also a Go example test in this repository, so it is checked
 | `hatch tools` | Fetches the release programs you pin by sha256, the tools that are not Go, and checks with no network that each one in place is the pinned program and runs. |
 | `hatch hook` | Runs a git hook's task with an allowlisted environment, bounded in time and output. At a push it runs only on the clean checkout of what is pushed, and refuses a commit whose hook files differ from the ones that run. |
 | `hatch fuzz` | Finds every Fuzz target with `go test -list`, so build tags count, and runs each alone for a bounded time, a few at once. A failure names its target and the command that replays its input. Never part of a push tier: run it by hand or on a schedule. |
+| `hatch layers` | Writes a module's layer document and its depguard rules from `layers.yaml`, and with `--check` is red when either has drifted from the table. |
 
 Every flag, exit code and rule is in the [command reference](docs/commands.md). Run a command with no flag to see its usage.
 
@@ -110,6 +111,8 @@ Linux, macOS and Windows, on amd64 and arm64. On Windows there is no load averag
 v0: the API may change between minor versions.
 
 `github.com/birdtable/hatch/layers` is hatch's one public Go package: it reads a module's layer table, holds it to itself, and answers what may import what. Everything else is internal. The package's exported surface is held to the files in `api/` by the api gate (`task api`, a member of the release tier): the same on Linux, macOS and Windows, and each break since the last tag written down. A change to an exported name is a line of the changelog.
+
+The package also writes from a table what holds a module to it: `Lint` the depguard rules between a lint file's markers, `Join` a lint file whole from a shared base with named slots and the project's own text, and `Doc` the layer document. `hatch layers` writes the files a table names, and `hatch layers --check` in a tier keeps them from drifting.
 
 ## Contributing
 
