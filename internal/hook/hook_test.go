@@ -388,40 +388,53 @@ func TestAPushOfATreeThatIsNotTheCleanCheckoutIsRefused(t *testing.T) {
 	}
 }
 
-// TestAFileGitIgnoresReachesThePushTaskButAGoWorkDoesNot: the clean check
+// TestAFileGitIgnoresReachesThePushTaskButNotWhatGoBuilds: the clean check
 // reads no file git ignores, so an ignored file beside the clean HEAD passes
 // and reaches the task (the gap a later --isolated closes). An ignored
-// go.work would have go build against code the push does not carry, so the
-// task gets GOWORK=off, and the caller's is dropped, unless go.work is
-// tracked at the top, when it gets no GOWORK.
-func TestAFileGitIgnoresReachesThePushTaskButAGoWorkDoesNot(t *testing.T) {
+// go.work or vendor folder would have go build against code the push does
+// not carry, so the task gets GOWORK=off, and the caller's is dropped, unless
+// go.work is tracked at the top; and -mod=readonly at the end of GOFLAGS,
+// after a GOFLAGS --keep hands on, unless vendor/modules.txt is tracked.
+func TestAFileGitIgnoresReachesThePushTaskButNotWhatGoBuilds(t *testing.T) {
 	t.Parallel()
+	commit := func(t *testing.T, tr tree, name, body string) string {
+		put(t, tr.top, name, body)
+		gitT(t, tr.top, "add", name)
+		gitT(t, tr.top, "commit", "-q", "-m", name)
+		return gitOut(t, tr.top, "rev-parse", "HEAD")
+	}
 	cases := []struct {
 		name  string
 		plant func(t *testing.T, tr tree) string
+		keep  []string
 		want  string
 	}{
-		{"an ignored go.work and file", func(t *testing.T, tr tree) string {
-			put(t, tr.top, ".git/info/exclude", ".tools\ngo.work\nextra.txt\n")
-			put(t, tr.top, "go.work", "go 1.27.4\n\nuse .\n")
+		{"an ignored go.work, vendor folder and file", func(t *testing.T, tr tree) string {
+			put(t, tr.top, ".git/info/exclude", ".tools\ngo.work\nvendor/\nextra.txt\n")
+			put(t, tr.top, "go.work", "go 1.21\n\nuse .\n")
+			put(t, tr.top, "vendor/modules.txt", "# example.com/dep v0.0.0\n")
 			put(t, tr.top, "extra.txt", "not pushed\n")
 			return tr.second
-		}, "pre-push GOWORK=off @top"},
+		}, nil, "pre-push GOWORK=off GOFLAGS=-mod=readonly @top"},
 		{"a tracked go.work", func(t *testing.T, tr tree) string {
-			put(t, tr.top, "go.work", "go 1.27.4\n\nuse .\n")
-			gitT(t, tr.top, "add", "go.work")
-			gitT(t, tr.top, "commit", "-q", "-m", "work")
-			return gitOut(t, tr.top, "rev-parse", "HEAD")
-		}, "pre-push GOWORK= @top"},
+			return commit(t, tr, "go.work", "go 1.21\n\nuse .\n")
+		}, nil, "pre-push GOWORK= GOFLAGS=-mod=readonly @top"},
+		{"a tracked vendor folder", func(t *testing.T, tr tree) string {
+			return commit(t, tr, "vendor/modules.txt", "# example.com/dep v0.0.0\n")
+		}, nil, "pre-push GOWORK=off GOFLAGS= @top"},
+		{"the caller's GOFLAGS, kept", func(_ *testing.T, tr tree) string {
+			return tr.second
+		}, []string{"--keep", "GOFLAGS"}, "pre-push GOWORK=off GOFLAGS=-mod=mod -mod=readonly @top"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			tr := newTree(t, standinCfg{show: []string{"GOWORK"}})
+			tr := newTree(t, standinCfg{show: []string{"GOWORK", "GOFLAGS"}})
 			sha := c.plant(t, tr)
 			stdin := "refs/heads/x " + sha + " refs/heads/topic " + zero + "\n"
-			args := append([]string{"pre-push", "--sources", "tools.mod", "--"}, tr.task(t, "pre-push")...)
-			code, out := hookRun(t, tr.top, append(baseEnv(), "GOWORK=/planted/go.work"), stdin, args...)
+			args := append(append(append([]string{"pre-push", "--sources", "tools.mod"}, c.keep...), "--"), tr.task(t, "pre-push")...)
+			env := append(withoutVars(baseEnv(), []string{"GOFLAGS"}), "GOWORK=/planted/go.work", "GOFLAGS=-mod=mod")
+			code, out := hookRun(t, tr.top, env, stdin, args...)
 			if code != 0 {
 				t.Fatalf("exit %d, want 0:\n%s", code, out)
 			}
@@ -430,6 +443,30 @@ func TestAFileGitIgnoresReachesThePushTaskButAGoWorkDoesNot(t *testing.T) {
 			}
 		})
 	}
+	t.Run("go builds the pushed copy, not an ignored vendored one", func(t *testing.T) {
+		t.Parallel()
+		tr := newTree(t, standinCfg{})
+		put(t, tr.top, "dep/go.mod", "module example.com/dep\n\ngo 1.21\n")
+		put(t, tr.top, "dep/dep.go", "package dep\n\nfunc Name() string { return \"pushed\" }\n")
+		put(t, tr.top, "go.mod", "module example.com/m\n\ngo 1.21\n\nrequire example.com/dep v0.0.0\n\nreplace example.com/dep => ./dep\n")
+		put(t, tr.top, "main.go", "package main\n\nimport (\n\t\"fmt\"\n\n\t\"example.com/dep\"\n)\n\nfunc main() { fmt.Println(\"dep is \" + dep.Name()) }\n")
+		gitT(t, tr.top, "add", "-A")
+		gitT(t, tr.top, "commit", "-q", "-m", "a module")
+		sha := gitOut(t, tr.top, "rev-parse", "HEAD")
+		put(t, tr.top, ".git/info/exclude", ".tools\nvendor/\n")
+		put(t, tr.top, "vendor/modules.txt", "# example.com/dep v0.0.0 => ./dep\n## explicit; go 1.21\nexample.com/dep\n# example.com/dep => ./dep\n")
+		put(t, tr.top, "vendor/example.com/dep/dep.go", "package dep\n\nfunc Name() string { return \"vendored\" }\n")
+		goPath, err := exec.LookPath("go")
+		if err != nil {
+			t.Fatal(err)
+		}
+		stdin := "refs/heads/x " + sha + " refs/heads/topic " + zero + "\n"
+		env := append(withoutVars(baseEnv(), []string{"GOFLAGS", "GOTOOLCHAIN"}), "GOTOOLCHAIN=local")
+		code, out := hookRun(t, tr.top, env, stdin, "pre-push", "--sources", "tools.mod", "--keep", "GOTOOLCHAIN", "--", goPath, "run", ".")
+		if code != 0 || !strings.Contains(out, "dep is pushed") {
+			t.Errorf("exit %d, want 0 and the pushed copy built:\n%s", code, out)
+		}
+	})
 }
 
 // TestFullWhenSaysWhetherItsRefIsPushed: with --full-when, the task gets
@@ -639,7 +676,11 @@ func TestTheHookGivesTheTaskOnlyTheAllowlist(t *testing.T) {
 		env := strings.Split(string(b), "\n")
 		for _, kv := range plantedLeaks() {
 			k, _, _ := strings.Cut(kv, "=")
-			if v := valueOf(env, k); v != "" && !(strings.EqualFold(k, "GOENV") && v == "off") {
+			// hatch's own values pass: GOENV=off, and at a push -mod=readonly
+			// alone, which holds that the planted -planted was dropped.
+			own := (strings.EqualFold(k, "GOENV") && valueOf(env, k) == "off") ||
+				(args[0] == "pre-push" && strings.EqualFold(k, "GOFLAGS") && valueOf(env, k) == "-mod=readonly")
+			if v := valueOf(env, k); v != "" && !own {
 				t.Errorf("%s: %s reached the task as %q", args[0], k, v)
 			}
 		}

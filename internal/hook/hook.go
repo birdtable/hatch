@@ -85,7 +85,8 @@ over a line that is not one. A push that only deletes runs no task. Every pushed
 the --sources as the work tree holds them, and its tree must be the clean checkout's: HEAD's tree,
 with no change, no untracked file git does not ignore, and no index entry marked assume-unchanged
 or skip-worktree; anything else is refused, and no task runs. A file git ignores is not read, and
-does reach the task; so pre-push's task gets GOWORK=off unless the top of the tree tracks go.work.
+does reach the task; so pre-push's task gets GOWORK=off unless the top of the tree tracks go.work,
+and -mod=readonly at the end of GOFLAGS unless it tracks vendor/modules.txt.
 
 exit codes of hatch hook:
   the task's own, when it ran to its end
@@ -434,12 +435,11 @@ func (h *hook) prePush(ctx context.Context, stdin io.Reader) int {
 		fmt.Fprintf(h.stderr, "hatch hook pre-push: refused: %s\n", h.notHere(ctx, p.away[0]))
 		return exitRefused
 	}
-	work, err := h.goWork(ctx)
+	env, err := h.goBuild(ctx, h.env)
 	if err != nil {
 		fmt.Fprintf(h.stderr, "hatch hook pre-push: refused: %v\n", err)
 		return exitRefused
 	}
-	env := append(slices.Clone(h.env), work...)
 	if h.c.fullWhen != "" {
 		env = append(env, FullVar+"="+p.full)
 	}
@@ -541,18 +541,40 @@ func (h *hook) hidden(ctx context.Context) (string, error) {
 	return "", nil
 }
 
-// goWork is GOWORK=off, unless the top of the tree tracks a go.work: an
-// untracked go.work, there or in a folder above, is one git may ignore, so
-// the push would not carry what go builds against.
-func (h *hook) goWork(ctx context.Context) ([]string, error) {
-	out, err := h.out(ctx, "ls-files", "--", "go.work")
+// goBuild is a copy of env that keeps go off the two files git may ignore
+// that change what go builds, so the push would not carry them: GOWORK=off
+// unless the top of the tree tracks go.work (an untracked one there or in a
+// folder above), and -mod=readonly at the end of GOFLAGS unless it tracks
+// vendor/modules.txt (an untracked vendor folder, which go would otherwise
+// build from). readonly is appended to the GOFLAGS env holds, never in its
+// place, and go takes the last -mod it is given.
+func (h *hook) goBuild(ctx context.Context, env []string) ([]string, error) {
+	out, err := h.out(ctx, "ls-files", "-z", "--", "go.work", "vendor/modules.txt")
 	if err != nil {
-		return nil, fmt.Errorf("git cannot say whether go.work is tracked: %w", err)
+		return nil, fmt.Errorf("git cannot say whether go.work and vendor/modules.txt are tracked: %w", err)
 	}
-	if strings.TrimSpace(out) != "" {
-		return nil, nil
+	tracked := strings.Split(out, "\x00")
+	env = slices.Clone(env)
+	if !slices.Contains(tracked, "go.work") {
+		env = append(env, "GOWORK=off")
 	}
-	return []string{"GOWORK=off"}, nil
+	if !slices.Contains(tracked, "vendor/modules.txt") {
+		env = withGoFlag(env, "-mod=readonly")
+	}
+	return env, nil
+}
+
+// withGoFlag is env with flag at the end of its GOFLAGS, matched in any
+// case as the allowlist is, or with GOFLAGS=flag when it has none.
+func withGoFlag(env []string, flag string) []string {
+	for i, kv := range env {
+		k, v, ok := strings.Cut(kv, "=")
+		if ok && strings.EqualFold(k, "GOFLAGS") {
+			env[i] = k + "=" + strings.TrimSpace(v+" "+flag)
+			return env
+		}
+	}
+	return append(env, "GOFLAGS="+flag)
 }
 
 // fullSha is whether s is a full object name: 40 hex digits, or 64.
