@@ -10,12 +10,12 @@ import (
 )
 
 // A member is one step of a tier: run writes what it prints on the two streams and returns an exit code. A
-// member that is one go command also holds that command and its deadline, which a row holds to the Taskfile's
-// task of the same name.
+// member that is one go command also holds that command and its deadline on each system, which a row holds
+// to the Taskfile's task of the same name.
 type member struct {
-	run     func(ctx context.Context, stdout, stderr io.Writer) int
-	goArgs  []string
-	timeout time.Duration
+	run      func(ctx context.Context, stdout, stderr io.Writer) int
+	goArgs   []string
+	deadline func(system string) time.Duration
 }
 
 // step is a member that runs f.
@@ -23,15 +23,32 @@ func step(f func(ctx context.Context, stdout, stderr io.Writer) int) member {
 	return member{run: f}
 }
 
-// goStep is a member that runs `go` with args, under a deadline.
+// goStep is a member that runs `go` with args, under the same deadline on every system.
 func goStep(timeout time.Duration, args ...string) member {
 	return member{
 		run: func(ctx context.Context, stdout, stderr io.Writer) int {
 			code, err := start(ctx, "go", "", nil, timeout, stdout, stderr, args...)
 			return finish(code, err, stderr)
 		},
-		goArgs:  args,
-		timeout: timeout,
+		goArgs:   args,
+		deadline: func(string) time.Duration { return timeout },
+	}
+}
+
+// goStepBySystem is a member that runs `go` with args, under the deadline of the host's system, read from
+// `go env GOHOSTOS` as hostKind reads it.
+func goStepBySystem(deadline func(system string) time.Duration, args ...string) member {
+	return member{
+		run: func(ctx context.Context, stdout, stderr io.Writer) int {
+			_, system, err := hostKind(ctx)
+			if err != nil {
+				return finish(exitRed, err, stderr)
+			}
+			code, err := start(ctx, "go", "", nil, deadline(system), stdout, stderr, args...)
+			return finish(code, err, stderr)
+		},
+		goArgs:   args,
+		deadline: deadline,
 	}
 }
 
@@ -43,7 +60,7 @@ var members = map[string]member{
 	"build":           step(func(ctx context.Context, o, e io.Writer) int { return eachSystem(ctx, "build", o, e) }),
 	"test":            step(races),
 	"test-push":       step(pushRaces),
-	"lint":            goStep(lintTimeout, lintArgs...),
+	"lint":            goStepBySystem(lintDeadline, lintArgs...),
 	"taskfile":        goStep(5*time.Minute, taskfileArgs...),
 	"second-consumer": goStep(5*time.Minute, secondConsumerArgs...),
 }
@@ -53,9 +70,21 @@ var members = map[string]member{
 var (
 	lintArgs           = []string{"tool", "-modfile=tools/golangci-lint.mod", "golangci-lint", "run", "./..."}
 	lintTimeout        = 10 * time.Minute
+	lintTimeoutWindows = 15 * time.Minute
 	taskfileArgs       = []string{"test", "-count=1", "-run", "^TestTheTaskfileCallsGo$", "./internal/gates/"}
 	secondConsumerArgs = []string{"test", "-count=1", "-run", "^TestSecondConsumer", "./..."}
 )
+
+// lintDeadline is lint's deadline on a host of the system: the Taskfile's lint task holds one command for each
+// system, and Windows has the longer one. On a hosted windows-latest runner, with the release tier's members
+// beside it, lint took 9m57s in one run and was ended at 10m in another (hatch#90); 15m is half as much again,
+// and a release tier that starts lint 3m23s into its job, as those two did, still ends inside the job's 20.
+func lintDeadline(system string) time.Duration {
+	if system == "windows" {
+		return lintTimeoutWindows
+	}
+	return lintTimeout
+}
 
 // tiers are the members each tier runs, together.
 var tiers = map[string][]string{

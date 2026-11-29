@@ -1,0 +1,3 @@
+kind: Fixed
+body: "`task lint` has 15 minutes on Windows, where it had 10, and 10 on Linux and macOS as before (#90). On a hosted windows-latest runner, with the release tier's members running beside it, golangci-lint took 9m57s in one run and was ended at 10m in another at the same commit. The lint task holds its command once for each system, and the push tier's lint has the same deadline as the task on each; a row holds the two equal and refuses a system with no command."
+time: 2026-11-29T04:30:00.000000+01:00
