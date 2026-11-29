@@ -189,3 +189,50 @@ func TestACleanRunPrintsItsCounts(t *testing.T) {
 		t.Errorf("a finding: exit %d, want 1 and no clean line:\n%s", code, out)
 	}
 }
+
+// A gap, pinned as it is, not a rule: a list outside the tree, reached
+// through a link outside the tree to a link inside it that leads back out, is
+// read today. The link in the tree is one a commit can change, so it should
+// be refused, and is not yet: go-files' confine.Resolve hands out only the
+// folder it ends in, not the folders it passes. The follow-up asks go-files
+// for every folder it passes and holds each to the tree's top; it turns these
+// two rows to exit 2 and renames this test. Spelled through the tree itself,
+// the same link is refused already, and that row is held here too.
+//
+// What it costs while this holds: a commit that rewrites the link in the tree
+// picks which file is read as the list, so an empty one passes every scan of
+// a caller that names the list by such a path.
+func TestALinkInTheTreeReachedFromOutsideIsNotYetRefused(t *testing.T) {
+	dir := repo(t)
+	ls, _ := HashLines(wordOne, false)
+	out := t.TempDir()
+	write(t, out, "list", strings.Join(ls, "\n")+"\n")
+	sub := filepath.Join(dir, "sub2")
+	if err := os.Mkdir(sub, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	links := [][2]string{
+		{filepath.Join(sub, "back"), out},
+		{filepath.Join(outside, "l2"), sub},
+		{filepath.Join(outside, "l3"), filepath.Join(sub, "back")},
+	}
+	for _, l := range links {
+		if err := os.Symlink(l[1], l[0]); err != nil {
+			t.Skipf("no link can be made here (%v): the gap is not pinned", err)
+		}
+	}
+	code, out2 := runNames(t, "", "--list", filepath.Join(sub, "back", "list"), "--dir", dir, "--tree")
+	if code != 2 || !strings.Contains(out2, "the list lies inside the work tree") {
+		t.Errorf("the link in the tree spelled through the tree: exit %d, want 2 and the list inside the tree:\n%s", code, out2)
+	}
+	for name, p := range map[string]string{
+		"through a link to the folder in the tree": filepath.Join(outside, "l2", "back", "list"),
+		"through a link to the link in the tree":   filepath.Join(outside, "l3", "list"),
+	} {
+		code, out2 := runNames(t, "", "--list", p, "--dir", dir, "--tree")
+		if code != 0 || !strings.Contains(out2, "no name found") {
+			t.Errorf("%s: exit %d, want 0 as today, read past the gap:\n%s", name, code, out2)
+		}
+	}
+}

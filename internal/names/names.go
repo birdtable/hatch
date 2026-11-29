@@ -201,8 +201,16 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 // confine.Resolve answers it, with every link on it followed one hop at a
 // time, on Windows a junction too, which filepath.EvalSymlinks has not
 // followed since Go 1.23. So a link or a junction outside the tree to a folder
-// inside it is refused, and so is a link in the tree to a list outside it,
-// since a commit can change that link. A path Resolve refuses, or a folder
+// inside it is refused, and so is a link in the tree to a list outside it when
+// the path spells the tree, since a commit can change that link.
+//
+// Not held yet: the folders a link passes between the path and Resolve's
+// answer. A path that reaches a link in the tree through a link outside it,
+// and so leads back out of the tree, is read, though a commit can change that
+// link too. Resolve hands out only its answer; the follow-up asks go-files
+// for every folder it passes, each link's own folder included, and holds each
+// to the tree's top. TestALinkInTheTreeReachedFromOutsideIsNotYetRefused pins
+// what this reads now. A path Resolve refuses, or a folder
 // above the list that cannot be read, refuses the run, as every guard here
 // fails closed; a folder that is not there is stepped over, and the read of
 // --list refuses a list in none. A list git does not track is refused all the
