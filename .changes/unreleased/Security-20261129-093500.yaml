@@ -1,3 +1,3 @@
 kind: Security
-body: 'hatch tools prints a url, the pin''s or a redirect''s, in a refusal or an error, as its scheme, host and path alone: its query and fragment are dropped as its userinfo was, so the token of a signed storage url a release redirects to never reaches a log.'
+body: 'hatch tools prints a url, the pin''s or a redirect''s, in a refusal or an error, as its scheme, host and path alone: its query and fragment are dropped as its userinfo was, so the token of a signed storage url a release redirects to never reaches a log. An error once an answer has arrived, a Location that does not parse or a header net/http cannot read, is one fixed line, since net/http''s own error quotes the raw header.'
 time: 2026-11-29T09:35:00.000000+01:00
