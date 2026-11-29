@@ -60,7 +60,7 @@ The first command is also a Go example test in this repository, so it is checked
 |---|---|
 | `hatch tests` | Runs `go test` and judges the counts by the rule you name. A run that hangs is killed, tree and all. |
 | `hatch budget` | Holds a tier to its time. An overrun is noted, not failed, when the machine was loaded. |
-| `hatch secrets` | Runs your pinned gitleaks over the history and is green only when it scanned a commit and found nothing. |
+| `hatch secrets` | Runs your pinned gitleaks over the one mode you name (`--all`, `--range`, `--ref`, `--staged` or `--tree`, the work tree with unstaged edits), once per `--config`, and is green only when gitleaks scanned what git counts and found nothing. Nothing in the repository silences it: a `.gitleaksignore`, a `gitleaks:allow` comment, a path holding `gitleaks.toml`, a root `.gitleaks.toml` when no `--config` is named, a shallow clone and a grafts file are each refused. |
 | `hatch names` | Checks a hashed list of forbidden names against the tree, the branch and the text you give it. |
 | `hatch runs` | Finds which package starts which outside program, and judges that against a rules file. |
 | `hatch age` | Refuses a Go module version younger than the window you set. |

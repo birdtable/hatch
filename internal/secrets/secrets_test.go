@@ -172,7 +172,7 @@ func TestOnlyACountedCleanRunIsGreen(t *testing.T) {
 		{"finding", 1, "gitleaks exited 1"},
 	}
 	for _, r := range rows {
-		code, out, errb := runSecrets(t, "--gitleaks", self(t), "--config", config(t, r.mode), "--dir", dir)
+		code, out, errb := runSecrets(t, "--gitleaks", self(t), "--config", config(t, r.mode), "--all", "--dir", dir)
 		if code != r.code || !strings.Contains(out+errb, r.want) {
 			t.Errorf("%s: exit %d, want %d with %q:\n%s%s", r.mode, code, r.code, r.want, out, errb)
 		}
@@ -187,7 +187,7 @@ func TestAPlantedSecretIsRedAndNotInTheOutput(t *testing.T) {
 	t.Parallel()
 	secret := plant(t)
 	dir := repo(t, map[string]string{"a.txt": "key = " + secret + "\n"})
-	code, out, errb := runSecrets(t, "--gitleaks", self(t), "--config", config(t, "finding"), "--dir", dir)
+	code, out, errb := runSecrets(t, "--gitleaks", self(t), "--config", config(t, "finding"), "--all", "--dir", dir)
 	if code != 1 || strings.Contains(out+errb, secret) {
 		t.Fatalf("exit %d, and the output holds the secret: %v", code, strings.Contains(out+errb, secret))
 	}
@@ -214,18 +214,18 @@ func TestNoCommitAndFormatPrettyAreRed(t *testing.T) {
 	t.Parallel()
 	cfg := config(t, "clean")
 	empty := repo(t)
-	code, _, errb := runSecrets(t, "--gitleaks", self(t), "--config", cfg, "--dir", empty)
+	code, _, errb := runSecrets(t, "--gitleaks", self(t), "--config", cfg, "--all", "--dir", empty)
 	if code != 1 || !strings.Contains(errb, "no commit") {
 		t.Errorf("an empty history: exit %d: %s", code, errb)
 	}
 	pretty := repo(t, map[string]string{"a.txt": "one\n"})
 	gitT(t, pretty, "config", "format.pretty", "oneline")
-	code, _, errb = runSecrets(t, "--gitleaks", self(t), "--config", cfg, "--dir", pretty)
+	code, _, errb = runSecrets(t, "--gitleaks", self(t), "--config", cfg, "--all", "--dir", pretty)
 	if code != 1 || !strings.Contains(errb, "format.pretty") {
 		t.Errorf("format.pretty: exit %d: %s", code, errb)
 	}
 	gitT(t, pretty, "config", "--unset", "format.pretty")
-	if code, _, errb = runSecrets(t, "--gitleaks", self(t), "--config", cfg, "--dir", pretty); code != 0 {
+	if code, _, errb = runSecrets(t, "--gitleaks", self(t), "--config", cfg, "--all", "--dir", pretty); code != 0 {
 		t.Errorf("the same repository with it unset: exit %d: %s", code, errb)
 	}
 }
@@ -237,20 +237,20 @@ func TestNoCommitAndFormatPrettyAreRed(t *testing.T) {
 func TestAMissingGitleaksAndOtherFailuresAreNotGreen(t *testing.T) {
 	dir := repo(t, map[string]string{"a.txt": "one\n"})
 	none := filepath.Join(t.TempDir(), "no-such-gitleaks")
-	if code, _, errb := runSecrets(t, "--gitleaks", none, "--dir", dir); code != 1 {
+	if code, _, errb := runSecrets(t, "--gitleaks", none, "--all", "--dir", dir); code != 1 {
 		t.Errorf("a path with no file: exit %d: %s", code, errb)
 	}
 	notExec := filepath.Join(t.TempDir(), "gitleaks")
 	if err := os.WriteFile(notExec, []byte("not a program"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, errb := runSecrets(t, "--gitleaks", notExec, "--dir", dir); code != 1 {
+	if code, _, errb := runSecrets(t, "--gitleaks", notExec, "--all", "--dir", dir); code != 1 {
 		t.Errorf("a file that does not start: exit %d: %s", code, errb)
 	}
-	if code, _, errb := runSecrets(t, "--gitleaks", "no-such-gitleaks-on-path", "--dir", dir); code != 1 || !strings.Contains(errb, "not found") {
+	if code, _, errb := runSecrets(t, "--gitleaks", "no-such-gitleaks-on-path", "--all", "--dir", dir); code != 1 || !strings.Contains(errb, "not found") {
 		t.Errorf("a name not on PATH: exit %d: %s", code, errb)
 	}
-	if code, _, errb := runSecrets(t, "--gitleaks", self(t), "--dir", t.TempDir()); code != 1 {
+	if code, _, errb := runSecrets(t, "--gitleaks", self(t), "--all", "--dir", t.TempDir()); code != 1 {
 		t.Errorf("a folder in no repository: exit %d: %s", code, errb)
 	}
 	for name, args := range map[string][]string{
@@ -264,7 +264,7 @@ func TestAMissingGitleaksAndOtherFailuresAreNotGreen(t *testing.T) {
 		}
 	}
 	t.Setenv("PATH", "")
-	if code, _, _ := runSecrets(t, "--gitleaks", self(t), "--dir", dir); code != 3 {
+	if code, _, _ := runSecrets(t, "--gitleaks", self(t), "--all", "--dir", dir); code != 3 {
 		t.Errorf("no git: exit %d, want 3", code)
 	}
 }
@@ -281,17 +281,17 @@ func TestTheRealGitleaks(t *testing.T) {
 	t.Parallel()
 	bin := realGitleaks(t)
 	clean := repo(t, map[string]string{"a.txt": "nothing here\n"})
-	code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", clean)
+	code, out, errb := runSecrets(t, "--gitleaks", bin, "--all", "--dir", clean)
 	if code != 0 || !strings.Contains(out, "green, 1 commits scanned") {
 		t.Fatalf("a clean history: exit %d:\n%s%s", code, out, errb)
 	}
 	secret := "ghp_" + plant(t) + plant(t)[:12]
 	leak := repo(t, map[string]string{"a.txt": "token = " + secret + "\n"})
-	code, out, errb = runSecrets(t, "--gitleaks", bin, "--dir", leak)
+	code, out, errb = runSecrets(t, "--gitleaks", bin, "--all", "--dir", leak)
 	if code != 1 || strings.Contains(out+errb, secret) {
 		t.Fatalf("a planted secret: exit %d, in the output: %v\n%s%s", code, strings.Contains(out+errb, secret), out, errb)
 	}
-	if code, _, errb := runSecrets(t, "--gitleaks", bin, "--dir", repo(t)); code != 1 {
+	if code, _, errb := runSecrets(t, "--gitleaks", bin, "--all", "--dir", repo(t)); code != 1 {
 		t.Errorf("an empty history: exit %d: %s", code, errb)
 	}
 }
@@ -367,7 +367,8 @@ func commit(t *testing.T, dir, msg string, files map[string]string) {
 }
 
 // A range is green only when gitleaks's count of commits equals git's count of
-// the commits that add text in the range, and an empty range is red.
+// the commits that add text in the range: an empty range is green only when
+// gitleaks counts 0 too.
 //
 // What it costs when this fails: a gitleaks that read fewer commits than the
 // range holds, or none, passes a range it did not scan.
@@ -383,7 +384,8 @@ func TestARangeIsGreenOnlyWhenGitleaksCountsAsGitDoes(t *testing.T) {
 		{"over-reported", "clean", "HEAD~2..HEAD", "git counts 2", 1},
 		{"no count", "nocount", "HEAD~2..HEAD", "holds 0 counts", 1},
 		{"zero counted", "none", "HEAD~2..HEAD", "scanned 0 commits", 1},
-		{"empty range", "clean", "HEAD..HEAD", "holds no commit", 1},
+		{"empty range, both 0", "none", "HEAD..HEAD", "green, 0 commits add text: nothing to scan", 0},
+		{"empty range, gitleaks 3", "clean", "HEAD..HEAD", "git counts 0", 1},
 		{"unknown base", "two", "no-such-rev..HEAD", "could not read the range", 1},
 	}
 	for _, r := range rows {
@@ -417,8 +419,12 @@ func TestMergesAreInTheCountAndEmptyCommitsAreNot(t *testing.T) {
 		t.Errorf("a range with a merge and two empty commits: exit %d:\n%s%s", code, out, errb)
 	}
 	code, _, errb = runSecrets(t, "--gitleaks", self(t), "--config", config(t, "two"), "--dir", dir, "--range", "HEAD~1..HEAD")
-	if code != 1 || !strings.Contains(errb, "holds no commit") {
+	if code != 1 || !strings.Contains(errb, "git counts 0") {
 		t.Errorf("a range of one empty commit: exit %d: %s", code, errb)
+	}
+	code, out, errb = runSecrets(t, "--gitleaks", self(t), "--config", config(t, "none"), "--dir", dir, "--range", "HEAD~1..HEAD")
+	if code != 0 || !strings.Contains(out, "green, 0 commits add text: nothing to scan") {
+		t.Errorf("a range of one empty commit, gitleaks 0: exit %d:\n%s%s", code, out, errb)
 	}
 }
 
@@ -507,8 +513,8 @@ func TestTheRealGitleaksOnARangeAndStaged(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "green, 3 commits scanned") {
 		t.Fatalf("a clean range with a merge and an empty commit: exit %d:\n%s%s", code, out, errb)
 	}
-	if code, _, errb = runSecrets(t, "--gitleaks", bin, "--dir", dir, "--range", "HEAD~2..HEAD~1"); code != 1 {
-		t.Errorf("a range of one empty commit: exit %d: %s", code, errb)
+	if code, out, errb = runSecrets(t, "--gitleaks", bin, "--dir", dir, "--range", "HEAD~2..HEAD~1"); code != 0 || !strings.Contains(out, "green, 0 commits add text: nothing to scan") {
+		t.Errorf("a range of one empty commit, both counts 0: exit %d:\n%s%s", code, out, errb)
 	}
 	base := strings.TrimSpace(revParse(t, dir))
 	commit(t, dir, "leak", map[string]string{"k.txt": "token = " + secret + "\n"})
@@ -532,8 +538,8 @@ func TestTheRealGitleaksOnARangeAndStaged(t *testing.T) {
 		t.Errorf("a staged secret: exit %d, in the output: %v\n%s%s", code, strings.Contains(out+errb, secret), out, errb)
 	}
 	gitT(t, dir, "reset", "-q")
-	if code, _, errb = runSecrets(t, "--gitleaks", bin, "--dir", dir, "--staged"); code != 1 || !strings.Contains(errb, "nothing is staged") {
-		t.Errorf("nothing staged: exit %d: %s", code, errb)
+	if code, out, errb = runSecrets(t, "--gitleaks", bin, "--dir", dir, "--staged"); code != 0 || !strings.Contains(out, "green, 0 commits add text: nothing to scan") {
+		t.Errorf("nothing staged: exit %d:\n%s%s", code, out, errb)
 	}
 }
 
@@ -594,8 +600,9 @@ func TestCommitsThatAddNoTextAreInNeitherCount(t *testing.T) {
 		if st.green && (code != 0 || !strings.Contains(out, "green, 1 commits scanned")) {
 			t.Errorf("%s: exit %d, want green with 1 commit:\n%s%s", st.name, code, out, errb)
 		}
-		if !st.green && (code != 1 || !strings.Contains(errb, "holds no commit that adds text")) {
-			t.Errorf("%s: exit %d, want red by name:\n%s%s", st.name, code, out, errb)
+		// A commit that adds no text is 0 in gitleaks's count and in git's: green, in one line.
+		if !st.green && (code != 0 || !strings.Contains(out, "green, 0 commits add text: nothing to scan")) {
+			t.Errorf("%s: exit %d, want green with both counts 0:\n%s%s", st.name, code, out, errb)
 		}
 	}
 	// A symlink is a commit the range holds whatever gitleaks makes of it: the
@@ -654,7 +661,7 @@ func TestAnAttributeAndAMergeHideNoSecret(t *testing.T) {
 		dir := hidden(t, row.file, row.attrs, row.secret)
 		name := row.file + " " + strings.ReplaceAll(strings.TrimSpace(row.attrs), "\n", "; ")
 		red(t, "range with "+name, dir, "--range", "HEAD~1..HEAD")
-		red(t, "history with "+name, dir)
+		red(t, "history with "+name, dir, "--all")
 	}
 	// Staged: the attribute is in the work tree and the index, and the secret
 	// is staged beside it.
@@ -680,7 +687,7 @@ func TestAnAttributeAndAMergeHideNoSecret(t *testing.T) {
 	gitT(t, m, "add", "-A")
 	gitT(t, m, "commit", "-q", "-m", "merge")
 	red(t, "a secret only in a merge, in a range", m, "--range", "HEAD~2..HEAD")
-	red(t, "a secret only in a merge, in the history", m)
+	red(t, "a secret only in a merge, in the history", m, "--all")
 	// The control: the same files with no attribute are red, and a clean merge is green.
 	plain := repo(t, map[string]string{"a.txt": "nothing here\n"})
 	commit(t, plain, "plain", map[string]string{"k.txt": "token = " + secret + "\n"})
@@ -694,7 +701,7 @@ func TestAnAttributeAndAMergeHideNoSecret(t *testing.T) {
 	if code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", clean, "--range", "HEAD~2..HEAD"); code != 0 || !strings.Contains(out, "green, 3 commits scanned") {
 		t.Errorf("a clean merge in a range: exit %d:\n%s%s", code, out, errb)
 	}
-	if code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", clean); code != 0 {
+	if code, out, errb := runSecrets(t, "--gitleaks", bin, "--all", "--dir", clean); code != 0 {
 		t.Errorf("a clean merge in the history: exit %d:\n%s%s", code, out, errb)
 	}
 }
@@ -788,7 +795,7 @@ func TestABinaryFileIsReadAsText(t *testing.T) {
 	for name, files := range leaks {
 		dir := base(t)
 		commit(t, dir, "leak", files)
-		for mode, args := range map[string][]string{"range": {"--range", "HEAD~1..HEAD"}, "history": nil} {
+		for mode, args := range map[string][]string{"range": {"--range", "HEAD~1..HEAD"}, "history": {"--all"}} {
 			if code, got := run(t, dir, args...); code != 1 || strings.Contains(got, secret) {
 				t.Errorf("%s, %s: exit %d, want 1, and in the output: %v\n%s", name, mode, code, strings.Contains(got, secret), got)
 			}
@@ -804,7 +811,7 @@ func TestABinaryFileIsReadAsText(t *testing.T) {
 	if code, got := run(t, clean, "--range", "HEAD~1..HEAD"); code != 0 || !strings.Contains(got, "green, 1 commits scanned") {
 		t.Errorf("a clean PNG in a range: exit %d:\n%s", code, got)
 	}
-	if code, got := run(t, clean); code != 0 {
+	if code, got := run(t, clean, "--all"); code != 0 {
 		t.Errorf("a clean PNG in the history: exit %d:\n%s", code, got)
 	}
 	staged := base(t)

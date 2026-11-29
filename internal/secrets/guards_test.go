@@ -88,7 +88,7 @@ func TestTheLogOptionsKeepEachGuard(t *testing.T) {
 	commit(t, dir, "two", map[string]string{"b.txt": "two\n"})
 	write(t, dir, "c.txt", "three\n")
 	gitT(t, dir, "add", "c.txt")
-	for mode, args := range map[string][]string{"range": {"--range", "HEAD~1..HEAD"}, "ref": {"--ref", "HEAD~1"}, "history": nil, "staged": {"--staged"}} {
+	for mode, args := range map[string][]string{"range": {"--range", "HEAD~1..HEAD"}, "ref": {"--ref", "HEAD~1"}, "history": {"--all"}, "staged": {"--staged"}} {
 		code, errb, argv := recordRun(t, dir, args...)
 		if code != 0 {
 			t.Errorf("%s: exit %d, want green:\n%s", mode, code, errb)
@@ -116,7 +116,7 @@ func TestGitleaksIsStartedWithNoReplaceObjects(t *testing.T) {
 	commit(t, dir, "two", map[string]string{"b.txt": "two\n"})
 	write(t, dir, "c.txt", "three\n")
 	gitT(t, dir, "add", "c.txt")
-	for mode, args := range map[string][]string{"range": {"--range", "HEAD~1..HEAD"}, "ref": {"--ref", "HEAD~1"}, "history": nil, "staged": {"--staged"}} {
+	for mode, args := range map[string][]string{"range": {"--range", "HEAD~1..HEAD"}, "ref": {"--ref", "HEAD~1"}, "history": {"--all"}, "staged": {"--staged"}} {
 		code, errb, _, env := recordRunEnv(t, dir, args...)
 		if code != 0 {
 			t.Errorf("%s: exit %d, want green:\n%s", mode, code, errb)
@@ -266,7 +266,7 @@ func TestTheRealGitleaksReadsARangeAndTheHistoryInThePushTier(t *testing.T) {
 	for _, p := range probes {
 		red(p.name+", in a range", p.secret, "--range", p.rng)
 	}
-	red("the history", probes[0].secret)
+	red("the history", probes[0].secret, "--all")
 	clean := repo(t, map[string]string{"a.txt": "one\n"})
 	commit(t, clean, "two", map[string]string{"b.txt": "two\n"})
 	if code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", clean, "--range", "HEAD~1..HEAD"); code != 0 || !strings.Contains(out, "green, 1 commits scanned") {
@@ -349,7 +349,7 @@ func TestTheRealGitleaksReadsACommitAReplaceRefHides(t *testing.T) {
 	t.Parallel()
 	bin := realGitleaks(t)
 	dir, secret, rng := replaced(t)
-	for name, args := range map[string][]string{"a range": {"--range", rng}, "the history": nil} {
+	for name, args := range map[string][]string{"a range": {"--range", rng}, "the history": {"--all"}} {
 		code, out, errb := runSecrets(t, append([]string{"--gitleaks", bin, "--dir", dir}, args...)...)
 		if code != 1 || strings.Contains(out+errb, secret) || !strings.Contains(out+errb, "gitleaks exited 1") {
 			t.Errorf("%s of a replaced commit: exit %d, want 1 with gitleaks's reason, and the token in the output: %v\n%s%s", name, code, strings.Contains(out+errb, secret), out, errb)

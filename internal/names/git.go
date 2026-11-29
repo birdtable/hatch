@@ -4,9 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -184,28 +181,11 @@ func (s scanner) rewrites(ctx context.Context, dir string) ([]string, error) {
 		}
 		found = append(found, ref+": git shows another commit in place of the one it names, and the scan refuses it: delete it with git replace -d")
 	}
-	grafts, err := s.git.Out(ctx, dir, "rev-parse", "--git-path", "info/grafts")
+	cut, err := s.git.Cut(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	file := filepath.FromSlash(strings.TrimRight(grafts, "\r\n"))
-	if !filepath.IsAbs(file) {
-		file = filepath.Join(dir, file)
-	}
-	switch _, err := os.Lstat(file); {
-	case err == nil:
-		found = append(found, "info/grafts in the git folder: git gives a commit other parents than it has, and the scan refuses it: delete the file")
-	case !errors.Is(err, fs.ErrNotExist):
-		return nil, fmt.Errorf("the git folder's info/grafts cannot be looked for: %w", gitrun.Bare(err))
-	}
-	shallow, err := s.git.Out(ctx, dir, "rev-parse", "--is-shallow-repository")
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(shallow) != "false" {
-		found = append(found, "the clone is shallow: git shows its oldest commits without their parents, and the scan refuses it: run git fetch --unshallow")
-	}
-	return found, nil
+	return append(found, cut...), nil
 }
 
 // patchArgs are git's arguments for the patch of the commit id: what it
