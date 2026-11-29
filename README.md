@@ -67,6 +67,7 @@ The first command is also a Go example test in this repository, so it is checked
 | `hatch writes` | Holds a command to writing nothing under a root, and lists what it wrote. |
 | `hatch tag` | Holds a tree to what a release built from it must be, before the tag and after. |
 | `hatch tools` | Fetches the release programs you pin by sha256, the tools that are not Go, and checks with no network that each one in place is the pinned program and runs. |
+| `hatch release check` | Holds a release folder to its checksum file both ways, and each `.tar.gz` and `.zip` in it to entries every system unpacks the same way and inside their folder, read as any unpacker reads them. A green is self-consistency and safe entries, not provenance: anything that can write the folder can write its checksum file, so it prints the checksum file's sha256 for you to hold to the one you publish. |
 | `hatch hook` | Runs a git hook's task with an allowlisted environment, bounded in time and output. At a push it runs only on the clean checkout of what is pushed, and refuses a commit whose hook files differ from the ones that run. |
 | `hatch fuzz` | Finds every Fuzz target with `go test -list`, so build tags count, and runs each alone for a bounded time, a few at once. A failure names its target and the command that replays its input. Never part of a push tier: run it by hand or on a schedule. |
 
