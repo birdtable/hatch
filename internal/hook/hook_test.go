@@ -1,0 +1,924 @@
+package hook
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/birdtable/go-proc/gitenv"
+	"github.com/birdtable/go-proc/proc"
+
+	"github.com/birdtable/hatch/internal/gitrun"
+)
+
+const zero = "0000000000000000000000000000000000000000"
+
+// TestMain makes the test binary the stand-in task when its first argument is
+// standin-task, as a hook runs it.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 2 && os.Args[1] == "standin-task" {
+		os.Exit(standin(os.Args[2], os.Args[3:]))
+	}
+	code := m.Run()
+	if hatchDir != "" {
+		os.RemoveAll(hatchDir)
+	}
+	os.Exit(code)
+}
+
+// standin is the task a test's hook runs: it reads its config, a file of
+// key=value lines, and acts on the tier, its first argument. It logs one line
+// a call, "<tier> NAME=value... @top" (or @elsewhere when the folder it runs
+// in is not the config's root), and writes its whole environment to envlog.
+// A tier named in kill ends itself, hang waits an hour, big writes past the
+// hook's output cap, all before it logs; a tier named in fail, or any tier
+// while the file red names holds "red", exits with exit's code (1 by default).
+func standin(cfgPath string, args []string) int {
+	b, err := os.ReadFile(cfgPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "stand-in: no config:", err)
+		return 97
+	}
+	cfg := map[string]string{}
+	for _, line := range strings.Split(string(b), "\n") {
+		if k, v, ok := strings.Cut(line, "="); ok {
+			cfg[k] = v
+		}
+	}
+	tier := strings.Join(args, " ")
+	in := func(key string) bool { return slices.Contains(strings.Fields(cfg[key]), tier) }
+	switch {
+	case in("kill"):
+		p, err := os.FindProcess(os.Getpid())
+		if err == nil {
+			_ = p.Kill()
+		}
+		return 96
+	case in("hang"):
+		<-time.After(time.Hour)
+		return 95
+	case in("big"):
+		chunk := bytes.Repeat([]byte("x"), 1<<20)
+		for written := 0; written <= maxOutput; written += len(chunk) {
+			if _, err := os.Stdout.Write(chunk); err != nil {
+				return 94
+			}
+		}
+		return 0
+	}
+	line := tier
+	for _, name := range strings.Fields(cfg["show"]) {
+		v, _ := os.LookupEnv(name)
+		line += " " + name + "=" + v
+	}
+	where := "@elsewhere"
+	if wd, err := os.Getwd(); err == nil {
+		a, errA := os.Stat(wd)
+		r, errR := os.Stat(cfg["root"])
+		if errA == nil && errR == nil && os.SameFile(a, r) {
+			where = "@top"
+		}
+	}
+	f, err := os.OpenFile(cfg["log"], os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 93
+	}
+	fmt.Fprintln(f, line+" "+where)
+	f.Close()
+	if cfg["envlog"] != "" {
+		if err := os.WriteFile(cfg["envlog"], []byte(strings.Join(os.Environ(), "\n")), 0o600); err != nil {
+			return 92
+		}
+	}
+	code := 1
+	if cfg["exit"] != "" {
+		code, _ = strconv.Atoi(cfg["exit"])
+	}
+	if in("fail") {
+		fmt.Println("stand-in: " + tier + " fails")
+		return code
+	}
+	if cfg["red"] != "" {
+		if b, err := os.ReadFile(filepath.Join(cfg["root"], cfg["red"])); err == nil && strings.TrimSpace(string(b)) == "red" {
+			fmt.Println("stand-in: " + tier + " is red: planted red")
+			return code
+		}
+	}
+	fmt.Println("stand-in: " + tier + " is green")
+	return 0
+}
+
+// standinCfg is what a test asks of the stand-in.
+type standinCfg struct {
+	show   []string // the variables each call logs, in order
+	envlog bool     // the whole environment is written to a file
+	fail   []string // the tiers that fail
+	exit   int      // their code, 1 when 0
+	hang   []string
+	kill   []string
+	big    []string
+	red    string // a file of the tree that, holding "red", fails every tier
+}
+
+// tree is a test's repository: its top, the stand-in's config and log, and the
+// commits made.
+type tree struct {
+	top, cfg, log, envlog string
+	first, second         string
+}
+
+// newTree is a repository on branch topic with the hook sources hooks/pre-push
+// and tools.mod committed, core.hooksPath at hooks, and two commits: first,
+// which refs/heads/main names, and second, HEAD. The stand-in's config is cfg.
+func newTree(t *testing.T, cfg standinCfg) tree {
+	t.Helper()
+	tr := tree{top: t.TempDir()}
+	gitT(t, tr.top, "init", "-q", "-b", "topic")
+	put(t, tr.top, "hooks/pre-push", "the hook\n")
+	put(t, tr.top, "tools.mod", "the pin\n")
+	put(t, tr.top, "a.txt", "one\n")
+	gitT(t, tr.top, "add", "-A")
+	gitT(t, tr.top, "commit", "-q", "-m", "one")
+	tr.first = gitOut(t, tr.top, "rev-parse", "HEAD")
+	gitT(t, tr.top, "update-ref", "refs/heads/main", tr.first)
+	put(t, tr.top, "a.txt", "two\n")
+	gitT(t, tr.top, "commit", "-q", "-am", "two")
+	tr.second = gitOut(t, tr.top, "rev-parse", "HEAD")
+	gitT(t, tr.top, "config", "core.hooksPath", "hooks")
+	put(t, tr.top, ".git/info/exclude", ".tools\n")
+	tr.writeCfg(t, cfg)
+	return tr
+}
+
+// writeCfg writes the stand-in's config outside the tree, so git sees none of it.
+func (tr *tree) writeCfg(t *testing.T, cfg standinCfg) {
+	t.Helper()
+	side := t.TempDir()
+	tr.cfg = filepath.Join(side, "cfg")
+	tr.log = filepath.Join(side, "calls")
+	body := "log=" + tr.log + "\nroot=" + tr.top + "\nshow=" + strings.Join(cfg.show, " ") +
+		"\nfail=" + strings.Join(cfg.fail, " ") + "\nhang=" + strings.Join(cfg.hang, " ") +
+		"\nkill=" + strings.Join(cfg.kill, " ") + "\nbig=" + strings.Join(cfg.big, " ") + "\nred=" + cfg.red + "\n"
+	if cfg.exit != 0 {
+		body += "exit=" + strconv.Itoa(cfg.exit) + "\n"
+	}
+	if cfg.envlog {
+		tr.envlog = filepath.Join(side, "env")
+		body += "envlog=" + tr.envlog + "\n"
+	}
+	if err := os.WriteFile(tr.cfg, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// task is the stand-in's argv for tier, the test binary by its absolute path.
+func (tr tree) task(t *testing.T, tier string) []string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []string{exe, "standin-task", tr.cfg, tier}
+}
+
+// calls is the stand-in's log, one call a line, or nil when it never ran.
+func (tr tree) calls(t *testing.T) []string {
+	t.Helper()
+	b, err := os.ReadFile(tr.log)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSpace(string(b)), "\n")
+}
+
+// baseEnv is the test's environment less every variable that names a repository.
+func baseEnv() []string { return gitenv.Repo(os.Environ()) }
+
+// hookRun runs hatch hook in dir with environ and stdin, as git would, and is its code and what it printed.
+func hookRun(t *testing.T, dir string, environ []string, stdin string, args ...string) (int, string) {
+	t.Helper()
+	var out bytes.Buffer
+	code := Run(t.Context(), dir, environ, args, strings.NewReader(stdin), &out, &out)
+	return code, out.String()
+}
+
+// prePush runs pre-push in tr for a push of sha to each of refs, with --sources tools.mod and flags.
+func (tr tree) prePush(t *testing.T, sha string, refs []string, flags ...string) (int, string) {
+	t.Helper()
+	var stdin strings.Builder
+	for _, ref := range refs {
+		stdin.WriteString("refs/heads/x " + sha + " " + ref + " " + zero + "\n")
+	}
+	args := append(append([]string{"pre-push", "origin", "https://example.invalid/r.git", "--sources", "tools.mod"}, flags...), "--")
+	return hookRun(t, tr.top, baseEnv(), stdin.String(), append(args, tr.task(t, "pre-push")...)...)
+}
+
+// TestTheHookCommandRefusesWhatItDoesNotUnderstand: a hook it does not know,
+// git's arguments past what git gives, a flag of the other hook's or of none,
+// no task, and a flag value outside its rule are each the usage, exit 2, and
+// run nothing.
+func TestTheHookCommandRefusesWhatItDoesNotUnderstand(t *testing.T) {
+	t.Parallel()
+	tr := newTree(t, standinCfg{})
+	task := tr.task(t, "x")
+	with := func(head ...string) []string { return append(append(head, "--"), task...) }
+	cases := map[string][]string{
+		"nothing":                       nil,
+		"another hook":                  with("post-commit"),
+		"pre-commit with an argument":   with("pre-commit", "x"),
+		"pre-push with three arguments": with("pre-push", "--sources", "tools.mod", "a", "b", "c"),
+		"no --":                         {"pre-commit"},
+		"no task":                       {"pre-commit", "--"},
+		"pre-push with no --sources":    with("pre-push"),
+		"pre-commit with --sources":     with("pre-commit", "--sources", "tools.mod"),
+		"pre-commit with --full-when":   with("pre-commit", "--full-when", "refs/heads/main"),
+		"a flag of none":                with("pre-push", "--sources", "tools.mod", "--merges-into", "origin/main"),
+		"an empty --sources item":       with("pre-push", "--sources", "tools.mod,"),
+		"a --sources out of the tree":   with("pre-push", "--sources", "../tools.mod"),
+		"an absolute --sources":         with("pre-push", "--sources", filepath.ToSlash(tr.top)+"/tools.mod"),
+		"an unclean --sources":          with("pre-push", "--sources", "./tools.mod"),
+		"a --tools out of the tree":     with("pre-commit", "--tools", "../.tools"),
+		"--keep of a git name":          with("pre-commit", "--keep", "git_dir"),
+		"--keep of a name hatch sets":   with("pre-commit", "--keep", "goenv"),
+		"--keep of the full switch":     with("pre-commit", "--keep", "HATCH_HOOK_FULL"),
+		"--keep of no name":             with("pre-commit", "--keep", "A=B"),
+		"--keep of an empty item":       with("pre-commit", "--keep", "HOME,"),
+		"--full-when of a short ref":    with("pre-push", "--sources", "tools.mod", "--full-when", "main"),
+		"--timeout of zero":             with("pre-commit", "--timeout", "0s"),
+	}
+	for name, args := range cases {
+		code, out := hookRun(t, tr.top, baseEnv(), "", args...)
+		if code != exitUsage || !strings.Contains(out, "usage: hatch hook pre-commit") {
+			t.Errorf("%s: exit %d, want %d and the usage:\n%s", name, code, exitUsage, out)
+		}
+	}
+	if got := tr.calls(t); got != nil {
+		t.Errorf("a refused call ran the task: %q", got)
+	}
+}
+
+// TestThePreCommitHookRunsTheTaskAtTheTopOfTheTree: pre-commit, run from a
+// folder below the top, runs the task once at the top, and answers its own
+// exit code, a red one included.
+func TestThePreCommitHookRunsTheTaskAtTheTopOfTheTree(t *testing.T) {
+	t.Parallel()
+	tr := newTree(t, standinCfg{fail: []string{"red"}, exit: 7})
+	below := filepath.Join(tr.top, "hooks")
+	if code, out := hookRun(t, below, baseEnv(), "", append([]string{"pre-commit", "--"}, tr.task(t, "pre-commit")...)...); code != 0 {
+		t.Fatalf("pre-commit: exit %d, want 0:\n%s", code, out)
+	}
+	if code, out := hookRun(t, below, baseEnv(), "", append([]string{"pre-commit", "--"}, tr.task(t, "red")...)...); code != 7 || !strings.Contains(out, "red fails") {
+		t.Errorf("a red task: exit %d, want its own 7 and its output:\n%s", code, out)
+	}
+	if got, want := tr.calls(t), []string{"pre-commit @top", "red @top"}; !slices.Equal(got, want) {
+		t.Errorf("the task ran as %q, want %q", got, want)
+	}
+}
+
+// TestThePrePushHookRunsTheTaskOnceForTheCleanHead: a push of the clean HEAD
+// runs the task at the top once, however many refs carry its tree, and so
+// does a push git gives no line for, and a line that is not git's four fields
+// with a full sha is passed over. It says what runs, and how a person skips it.
+func TestThePrePushHookRunsTheTaskOnceForTheCleanHead(t *testing.T) {
+	t.Parallel()
+	tr := newTree(t, standinCfg{})
+	cases := []struct {
+		name  string
+		stdin string
+	}{
+		{"one ref", "refs/heads/topic " + tr.second + " refs/heads/topic " + zero + "\n"},
+		{"two refs, one tree", "refs/heads/topic " + tr.second + " refs/heads/topic " + zero + "\nrefs/heads/topic " + tr.second + " refs/heads/also " + zero + "\n"},
+		{"no line", ""},
+		{"lines that are not ref lines", "garbage\nrefs/heads/topic " + tr.second + " refs/heads/topic\nrefs/heads/topic " + tr.second[:12] + " refs/heads/topic " + zero + "\n" +
+			"refs/heads/topic " + strings.ToUpper(tr.second) + " refs/heads/topic " + zero + "\nrefs/heads/topic " + tr.second + " refs/heads/topic " + zero + "\n"},
+	}
+	for _, c := range cases {
+		before := len(tr.calls(t))
+		args := append([]string{"pre-push", "origin", "url", "--sources", "tools.mod", "--"}, tr.task(t, "pre-push")...)
+		code, out := hookRun(t, tr.top, baseEnv(), c.stdin, args...)
+		if code != 0 || !strings.Contains(out, "hatch hook pre-push: running ") || !strings.Contains(out, "(git push --no-verify skips it)") {
+			t.Errorf("%s: exit %d, want 0 and the words of what runs:\n%s", c.name, code, out)
+		}
+		if got := tr.calls(t)[before:]; !slices.Equal(got, []string{"pre-push @top"}) {
+			t.Errorf("%s: the task ran as %q, want once at the top", c.name, got)
+		}
+	}
+}
+
+// TestAPushThatOnlyDeletesRunsNoTask: a push whose every line deletes a ref
+// passes, names the refs, and runs no task.
+func TestAPushThatOnlyDeletesRunsNoTask(t *testing.T) {
+	t.Parallel()
+	tr := newTree(t, standinCfg{})
+	code, out := tr.prePush(t, zero, []string{"refs/heads/gone", "refs/heads/also-gone"})
+	if code != 0 || !strings.Contains(out, "only deletes refs/heads/gone refs/heads/also-gone; no code to check") {
+		t.Errorf("a push that only deletes: exit %d, want 0 and the refs named:\n%s", code, out)
+	}
+	if got := tr.calls(t); got != nil {
+		t.Errorf("a push that only deletes ran the task: %q", got)
+	}
+}
+
+// TestAPushOfATreeThatIsNotTheCleanCheckoutIsRefused: the task runs on the
+// work tree, so a push of another commit, of HEAD with a change in the work
+// tree, or of HEAD beside a file git does not track, is refused with exit 2
+// and the fix, before the task runs; a push of HEAD beside another commit too.
+func TestAPushOfATreeThatIsNotTheCleanCheckoutIsRefused(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		plant func(tr tree)
+		sha   func(tr tree) []string
+		say   string
+	}{
+		{"another commit", func(tree) {}, func(tr tree) []string { return []string{tr.first} }, "is pushed and is not the clean HEAD"},
+		{"HEAD and another commit", func(tree) {}, func(tr tree) []string { return []string{tr.second, tr.first} }, "is pushed and is not the clean HEAD"},
+		{"HEAD with a change", func(tr tree) { put(t, tr.top, "a.txt", "three\n") }, func(tr tree) []string { return []string{tr.second} }, "the work tree has changes or files git does not track"},
+		{"HEAD with a staged change", func(tr tree) { put(t, tr.top, "a.txt", "three\n"); gitT(t, tr.top, "add", "a.txt") }, func(tr tree) []string { return []string{tr.second} }, "the work tree has changes"},
+		{"HEAD with an untracked file", func(tr tree) { put(t, tr.top, "deep/new.txt", "new\n") }, func(tr tree) []string { return []string{tr.second} }, "files git does not track"},
+		{"HEAD with a change git is told to assume unchanged", func(tr tree) {
+			put(t, tr.top, "a.txt", "three\n")
+			gitT(t, tr.top, "update-index", "--assume-unchanged", "a.txt")
+		}, func(tr tree) []string { return []string{tr.second} }, "the index marks a.txt assume-unchanged or skip-worktree"},
+		{"HEAD with a change git is told to skip", func(tr tree) {
+			put(t, tr.top, "a.txt", "three\n")
+			gitT(t, tr.top, "update-index", "--skip-worktree", "a.txt")
+		}, func(tr tree) []string { return []string{tr.second} }, "the index marks a.txt assume-unchanged or skip-worktree"},
+		{"HEAD with a hook source git is told to assume unchanged", func(tr tree) {
+			put(t, tr.top, "tools.mod", "another pin\n")
+			gitT(t, tr.top, "update-index", "--assume-unchanged", "tools.mod")
+		}, func(tr tree) []string { return []string{tr.second} }, "the index marks tools.mod assume-unchanged or skip-worktree"},
+		{"HEAD with a hook source git is told to skip", func(tr tree) {
+			put(t, tr.top, "tools.mod", "another pin\n")
+			gitT(t, tr.top, "update-index", "--skip-worktree", "tools.mod")
+		}, func(tr tree) []string { return []string{tr.second} }, "the index marks tools.mod assume-unchanged or skip-worktree"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			tr := newTree(t, standinCfg{})
+			c.plant(tr)
+			var stdin strings.Builder
+			for i, sha := range c.sha(tr) {
+				fmt.Fprintf(&stdin, "refs/heads/x %s refs/heads/r%d %s\n", sha, i, zero)
+			}
+			args := append([]string{"pre-push", "--sources", "tools.mod", "--"}, tr.task(t, "pre-push")...)
+			code, out := hookRun(t, tr.top, baseEnv(), stdin.String(), args...)
+			if code != exitRefused || !strings.Contains(out, c.say) || !strings.Contains(out, "refused") {
+				t.Errorf("exit %d, want %d and %q:\n%s", code, exitRefused, c.say, out)
+			}
+			if got := tr.calls(t); got != nil {
+				t.Errorf("a refused push ran the task: %q", got)
+			}
+		})
+	}
+}
+
+// TestAFileGitIgnoresReachesThePushTaskButNotWhatGoBuilds: the clean check
+// reads no file git ignores, so an ignored file beside the clean HEAD passes
+// and reaches the task (the gap a later --isolated closes). An ignored
+// go.work or vendor folder would have go build against code the push does
+// not carry, so the task gets GOWORK=off, and the caller's is dropped, unless
+// go.work is tracked at the top; and -mod=readonly at the end of GOFLAGS,
+// after a GOFLAGS --keep hands on, unless vendor/modules.txt is tracked.
+func TestAFileGitIgnoresReachesThePushTaskButNotWhatGoBuilds(t *testing.T) {
+	t.Parallel()
+	commit := func(t *testing.T, tr tree, name, body string) string {
+		put(t, tr.top, name, body)
+		gitT(t, tr.top, "add", name)
+		gitT(t, tr.top, "commit", "-q", "-m", name)
+		return gitOut(t, tr.top, "rev-parse", "HEAD")
+	}
+	cases := []struct {
+		name  string
+		plant func(t *testing.T, tr tree) string
+		keep  []string
+		want  string
+	}{
+		{"an ignored go.work, vendor folder and file", func(t *testing.T, tr tree) string {
+			put(t, tr.top, ".git/info/exclude", ".tools\ngo.work\nvendor/\nextra.txt\n")
+			put(t, tr.top, "go.work", "go 1.21\n\nuse .\n")
+			put(t, tr.top, "vendor/modules.txt", "# example.com/dep v0.0.0\n")
+			put(t, tr.top, "extra.txt", "not pushed\n")
+			return tr.second
+		}, nil, "pre-push GOWORK=off GOFLAGS=-mod=readonly @top"},
+		{"a tracked go.work", func(t *testing.T, tr tree) string {
+			return commit(t, tr, "go.work", "go 1.21\n\nuse .\n")
+		}, nil, "pre-push GOWORK= GOFLAGS=-mod=readonly @top"},
+		{"a tracked vendor folder", func(t *testing.T, tr tree) string {
+			return commit(t, tr, "vendor/modules.txt", "# example.com/dep v0.0.0\n")
+		}, nil, "pre-push GOWORK=off GOFLAGS= @top"},
+		{"the caller's GOFLAGS, kept", func(_ *testing.T, tr tree) string {
+			return tr.second
+		}, []string{"--keep", "GOFLAGS"}, "pre-push GOWORK=off GOFLAGS=-mod=mod -mod=readonly @top"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			tr := newTree(t, standinCfg{show: []string{"GOWORK", "GOFLAGS"}})
+			sha := c.plant(t, tr)
+			stdin := "refs/heads/x " + sha + " refs/heads/topic " + zero + "\n"
+			args := append(append(append([]string{"pre-push", "--sources", "tools.mod"}, c.keep...), "--"), tr.task(t, "pre-push")...)
+			env := append(withoutVars(baseEnv(), []string{"GOFLAGS"}), "GOWORK=/planted/go.work", "GOFLAGS=-mod=mod")
+			code, out := hookRun(t, tr.top, env, stdin, args...)
+			if code != 0 {
+				t.Fatalf("exit %d, want 0:\n%s", code, out)
+			}
+			if got := tr.calls(t); !slices.Equal(got, []string{c.want}) {
+				t.Errorf("the task ran as %q, want %q", got, c.want)
+			}
+		})
+	}
+	t.Run("go builds the pushed copy, not an ignored vendored one", func(t *testing.T) {
+		t.Parallel()
+		tr := newTree(t, standinCfg{})
+		put(t, tr.top, "dep/go.mod", "module example.com/dep\n\ngo 1.21\n")
+		put(t, tr.top, "dep/dep.go", "package dep\n\nfunc Name() string { return \"pushed\" }\n")
+		put(t, tr.top, "go.mod", "module example.com/m\n\ngo 1.21\n\nrequire example.com/dep v0.0.0\n\nreplace example.com/dep => ./dep\n")
+		put(t, tr.top, "main.go", "package main\n\nimport (\n\t\"fmt\"\n\n\t\"example.com/dep\"\n)\n\nfunc main() { fmt.Println(\"dep is \" + dep.Name()) }\n")
+		gitT(t, tr.top, "add", "-A")
+		gitT(t, tr.top, "commit", "-q", "-m", "a module")
+		sha := gitOut(t, tr.top, "rev-parse", "HEAD")
+		put(t, tr.top, ".git/info/exclude", ".tools\nvendor/\n")
+		put(t, tr.top, "vendor/modules.txt", "# example.com/dep v0.0.0 => ./dep\n## explicit; go 1.21\nexample.com/dep\n# example.com/dep => ./dep\n")
+		put(t, tr.top, "vendor/example.com/dep/dep.go", "package dep\n\nfunc Name() string { return \"vendored\" }\n")
+		goPath, err := exec.LookPath("go")
+		if err != nil {
+			t.Fatal(err)
+		}
+		stdin := "refs/heads/x " + sha + " refs/heads/topic " + zero + "\n"
+		env := append(withoutVars(baseEnv(), []string{"GOFLAGS", "GOTOOLCHAIN"}), "GOTOOLCHAIN=local")
+		code, out := hookRun(t, tr.top, env, stdin, "pre-push", "--sources", "tools.mod", "--keep", "GOTOOLCHAIN", "--", goPath, "run", ".")
+		if code != 0 || !strings.Contains(out, "dep is pushed") {
+			t.Errorf("exit %d, want 0 and the pushed copy built:\n%s", code, out)
+		}
+	})
+}
+
+// TestFullWhenSaysWhetherItsRefIsPushed: with --full-when, the task gets
+// HATCH_HOOK_FULL=1 when that ref is among the pushed, and 0 when it is not;
+// with none, it gets no HATCH_HOOK_FULL, the caller's included.
+func TestFullWhenSaysWhetherItsRefIsPushed(t *testing.T) {
+	t.Parallel()
+	tr := newTree(t, standinCfg{show: []string{FullVar}})
+	full := []string{"--full-when", "refs/heads/main"}
+	cases := []struct {
+		name  string
+		refs  []string
+		flags []string
+		want  string
+	}{
+		{"a branch", []string{"refs/heads/topic"}, full, "0"},
+		{"main", []string{"refs/heads/main"}, full, "1"},
+		{"a branch and main", []string{"refs/heads/topic", "refs/heads/main"}, full, "1"},
+		{"a ref that only ends as main", []string{"refs/heads/not/refs/heads/main"}, full, "0"},
+		{"no flag, the caller's dropped", []string{"refs/heads/main"}, nil, ""},
+	}
+	for _, c := range cases {
+		before := len(tr.calls(t))
+		var stdin strings.Builder
+		for _, ref := range c.refs {
+			stdin.WriteString("refs/heads/x " + tr.second + " " + ref + " " + zero + "\n")
+		}
+		args := append(append([]string{"pre-push", "--sources", "tools.mod"}, c.flags...), "--")
+		code, out := hookRun(t, tr.top, append(baseEnv(), FullVar+"=planted"), stdin.String(), append(args, tr.task(t, "pre-push")...)...)
+		if code != 0 {
+			t.Fatalf("%s: exit %d:\n%s", c.name, code, out)
+		}
+		want := "pre-push " + FullVar + "=" + c.want + " @top"
+		if got := tr.calls(t)[before:]; !slices.Equal(got, []string{want}) {
+			t.Errorf("%s: the task ran as %q, want %q", c.name, got, want)
+		}
+	}
+}
+
+// TestThePrePushHookRefusesACommitWhoseHookDiffersFromItsOwn: a pushed commit
+// must carry each of --sources as the work tree holds them, and the hook file
+// that runs (hooks/pre-push, under core.hooksPath) named or not; a branch whose
+// source differs, pushed from another checkout, is refused and runs no task,
+// and the same branch from its own checkout passes. A source the work tree
+// lacks is refused before any push is read.
+func TestThePrePushHookRefusesACommitWhoseHookDiffersFromItsOwn(t *testing.T) {
+	t.Parallel()
+	for _, src := range []string{"tools.mod", "hooks/pre-push"} {
+		t.Run(src, func(t *testing.T) {
+			t.Parallel()
+			tr := newTree(t, standinCfg{})
+			gitT(t, tr.top, "switch", "-q", "-c", "other")
+			put(t, tr.top, src, "another hook\n")
+			gitT(t, tr.top, "commit", "-q", "-am", "another hook")
+			other := gitOut(t, tr.top, "rev-parse", "HEAD")
+			gitT(t, tr.top, "switch", "-q", "topic")
+			code, out := tr.prePush(t, other, []string{"refs/heads/other"})
+			if code != exitRefused || !strings.Contains(out, "(its hook differs)") {
+				t.Fatalf("a branch whose %s differs: exit %d, want %d and the reason:\n%s", src, code, exitRefused, out)
+			}
+			if got := tr.calls(t); got != nil {
+				t.Errorf("a refused push ran the task: %q", got)
+			}
+			gitT(t, tr.top, "switch", "-q", "other")
+			if code, out := tr.prePush(t, other, []string{"refs/heads/other"}); code != 0 {
+				t.Errorf("the same branch from its own checkout: exit %d, want 0:\n%s", code, out)
+			}
+		})
+	}
+	t.Run("hooks/pre-push, under a hooks path through a link", func(t *testing.T) {
+		t.Parallel()
+		tr := newTree(t, standinCfg{})
+		link := filepath.Join(t.TempDir(), "link")
+		if err := os.Symlink(tr.top, link); err != nil {
+			t.Fatal(err)
+		}
+		gitT(t, tr.top, "config", "core.hooksPath", filepath.Join(link, "hooks"))
+		gitT(t, tr.top, "switch", "-q", "-c", "other")
+		put(t, tr.top, "hooks/pre-push", "another hook\n")
+		gitT(t, tr.top, "commit", "-q", "-am", "another hook")
+		other := gitOut(t, tr.top, "rev-parse", "HEAD")
+		gitT(t, tr.top, "switch", "-q", "topic")
+		code, out := tr.prePush(t, other, []string{"refs/heads/other"})
+		if code != exitRefused || !strings.Contains(out, "(its hook differs)") {
+			t.Fatalf("a branch whose linked hook differs: exit %d, want %d and the reason:\n%s", code, exitRefused, out)
+		}
+	})
+	t.Run("a source the work tree lacks", func(t *testing.T) {
+		t.Parallel()
+		tr := newTree(t, standinCfg{})
+		args := append([]string{"pre-push", "--sources", "tools.mod,missing.sum", "--"}, tr.task(t, "pre-push")...)
+		code, out := hookRun(t, tr.top, baseEnv(), "refs/heads/x "+tr.second+" refs/heads/topic "+zero+"\n", args...)
+		if code != exitRefused || !strings.Contains(out, "missing.sum is not in the work tree") {
+			t.Errorf("exit %d, want %d and the source named:\n%s", code, exitRefused, out)
+		}
+		if got := tr.calls(t); got != nil {
+			t.Errorf("a refused push ran the task: %q", got)
+		}
+	})
+}
+
+// installAs puts this test binary into dir as name, under the file name a
+// program named so has here (proc.LocalFileName): a hard link where the disk
+// makes one, else a copy.
+func installAs(t *testing.T, dir, name string) string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, proc.LocalFileName(name))
+	if os.Link(exe, p) == nil {
+		return p
+	}
+	b, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, b, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// TestTheTasksProgramIsFoundOrRefusedByName: a task named by a path is read
+// from the top of the tree, and one not there is refused with the fix; a bare
+// name is found in --tools' bin folder first, which leads the task's PATH, and
+// a bare name on no folder of the PATH is refused. Nothing runs on a refusal.
+func TestTheTasksProgramIsFoundOrRefusedByName(t *testing.T) {
+	t.Parallel()
+	tr := newTree(t, standinCfg{show: []string{"PATH"}})
+	bin := filepath.Join(tr.top, ".tools", "bin")
+	installAs(t, bin, "hatchtask")
+	code, out := hookRun(t, tr.top, baseEnv(), "", "pre-commit", "--tools", ".tools", "--", "hatchtask", "standin-task", tr.cfg, "pre-commit")
+	if code != 0 {
+		t.Fatalf("a bare name in --tools: exit %d, want 0:\n%s", code, out)
+	}
+	got := tr.calls(t)
+	first := ""
+	if len(got) == 1 {
+		first, _, _ = strings.Cut(strings.TrimPrefix(got[0], "pre-commit PATH="), string(os.PathListSeparator))
+	}
+	// The top as the hook names it and as the test does may differ by a link (/var and /private/var
+	// on macOS): the folder is what is held.
+	a, errA := os.Stat(first)
+	b, errB := os.Stat(bin)
+	if errA != nil || errB != nil || !os.SameFile(a, b) {
+		t.Errorf("the task ran as %q, want once with %s first on its PATH", got, bin)
+	}
+	code, out = hookRun(t, tr.top, baseEnv(), "", "pre-commit", "--tools", ".tools", "--", ".tools/bin/hatchtask", "standin-task", tr.cfg, "by-path")
+	if code != 0 || len(tr.calls(t)) != 2 {
+		t.Errorf("a path from the top: exit %d, want 0 and a run:\n%s", code, out)
+	}
+	refused := map[string][]string{
+		"is not there: build it":      {"pre-commit", "--", ".tools/bin/missing", "standin-task", tr.cfg, "x"},
+		"is on no folder of the PATH": {"pre-commit", "--", "hatch-no-such-task", "standin-task", tr.cfg, "x"},
+	}
+	for say, args := range refused {
+		code, out := hookRun(t, tr.top, baseEnv(), "", args...)
+		if code != exitRefused || !strings.Contains(out, say) {
+			t.Errorf("%q: exit %d, want %d and %q:\n%s", args[2], code, exitRefused, say, out)
+		}
+	}
+	if n := len(tr.calls(t)); n != 2 {
+		t.Errorf("a refused program ran: %d calls, want 2", n)
+	}
+}
+
+// plantedLeaks are variables a caller could set for a commit or a push to
+// change what a task checks: a tool's switch, git's config from the
+// environment, go's flags, caches, experiments, a file of go variables, and
+// cgo, some in another case than their tool's. The allowlist drops each.
+func plantedLeaks() []string {
+	return []string{
+		"TASK_DRY=true", "task_silent=true", "GOLANGCI_DIFF_PROCESSOR_PATCH=none", "NODE_OPTIONS=--require=x",
+		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.pager", "GIT_CONFIG_VALUE_0=planted", "GIT_CONFIG_PARAMETERS='core.pager'='planted'",
+		"GIT_DIR=planted", "GIT_WORK_TREE=planted", "GIT_OBJECT_DIRECTORY=planted",
+		"GOFLAGS=-planted", "GOMODCACHE=planted", "GOCACHE=planted", "gocache=planted", "GOCACHEPROG=x",
+		"GOEXPERIMENT=planted", "GODEBUG=planted=1", "CGO_ENABLED=planted", "GOENV=planted", "GOTOOLCHAIN=planted",
+	}
+}
+
+// TestTheHookGivesTheTaskOnlyTheAllowlist: none of plantedLeaks, in any case,
+// reaches the task of either hook; what --keep names does, in the case the
+// caller wrote it; and the task gets GOENV=off and GIT_OPTIONAL_LOCKS=0, and
+// its PATH.
+func TestTheHookGivesTheTaskOnlyTheAllowlist(t *testing.T) {
+	t.Parallel()
+	tr := newTree(t, standinCfg{envlog: true})
+	environ := append(append(baseEnv(), plantedLeaks()...), "Hatch_Kept_Name=kept")
+	for _, args := range [][]string{
+		{"pre-commit", "--keep", "HATCH_KEPT_NAME", "--"},
+		{"pre-push", "--sources", "tools.mod", "--keep", "hatch_kept_name", "--"},
+	} {
+		stdin := "refs/heads/x " + tr.second + " refs/heads/topic " + zero + "\n"
+		code, out := hookRun(t, tr.top, environ, stdin, append(args, tr.task(t, args[0])...)...)
+		if code != 0 {
+			t.Fatalf("%s: exit %d:\n%s", args[0], code, out)
+		}
+		b, err := os.ReadFile(tr.envlog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := strings.Split(string(b), "\n")
+		for _, kv := range plantedLeaks() {
+			k, _, _ := strings.Cut(kv, "=")
+			// hatch's own values pass: GOENV=off, and at a push -mod=readonly
+			// alone, which holds that the planted -planted was dropped.
+			own := (strings.EqualFold(k, "GOENV") && valueOf(env, k) == "off") ||
+				(args[0] == "pre-push" && strings.EqualFold(k, "GOFLAGS") && valueOf(env, k) == "-mod=readonly")
+			if v := valueOf(env, k); v != "" && !own {
+				t.Errorf("%s: %s reached the task as %q", args[0], k, v)
+			}
+		}
+		for _, want := range []string{"Hatch_Kept_Name=kept", "GOENV=off", "GIT_OPTIONAL_LOCKS=0"} {
+			if !slices.Contains(env, want) {
+				t.Errorf("%s: the task has no %s", args[0], want)
+			}
+		}
+		if valueOf(env, "PATH") == "" {
+			t.Errorf("%s: the task has no PATH", args[0])
+		}
+	}
+}
+
+// TestThePreCommitHookGivesTaskTheIndexGitNames: git commit -a or with paths
+// names a temporary index in GIT_INDEX_FILE, relative to the top, and
+// pre-commit's task gets it made absolute; pre-push's task never gets one, nor
+// do hatch's own git reads, which then find the clean checkout clean.
+func TestThePreCommitHookGivesTaskTheIndexGitNames(t *testing.T) {
+	t.Parallel()
+	tr := newTree(t, standinCfg{show: []string{"GIT_INDEX_FILE"}})
+	code, out := hookRun(t, tr.top, append(baseEnv(), "GIT_INDEX_FILE=.git/next-index-1.lock"), "", append([]string{"pre-commit", "--"}, tr.task(t, "pre-commit")...)...)
+	if code != 0 {
+		t.Fatalf("pre-commit: exit %d:\n%s", code, out)
+	}
+	callers := "GIT_INDEX_FILE=" + filepath.Join(t.TempDir(), "callers-index")
+	args := append([]string{"pre-push", "--sources", "tools.mod", "--"}, tr.task(t, "pre-push")...)
+	code, out = hookRun(t, tr.top, append(baseEnv(), callers), "refs/heads/x "+tr.second+" refs/heads/topic "+zero+"\n", args...)
+	if code != 0 {
+		t.Fatalf("pre-push with a caller's index: exit %d, want 0 (the caller's index reached a git):\n%s", code, out)
+	}
+	want := []string{"pre-commit GIT_INDEX_FILE=" + filepath.Join(tr.top, ".git", "next-index-1.lock") + " @top", "pre-push GIT_INDEX_FILE= @top"}
+	got := tr.calls(t)
+	if len(got) == 2 {
+		// The top as the test spells it and as the hook makes it absolute may differ by a link
+		// (/var and /private/var on macOS): the name below it is what is held.
+		if p, ok := strings.CutPrefix(got[0], "pre-commit GIT_INDEX_FILE="); ok {
+			got[0] = "pre-commit GIT_INDEX_FILE=" + sameTop(t, tr.top, strings.TrimSuffix(p, " @top")) + " @top"
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the task ran as %q, want %q", got, want)
+	}
+}
+
+// sameTop is p with its folder as top spells it, when that folder is the same as top's.
+func sameTop(t *testing.T, top, p string) string {
+	t.Helper()
+	dir := filepath.Dir(filepath.Dir(p))
+	a, errA := os.Stat(dir)
+	b, errB := os.Stat(top)
+	if errA == nil && errB == nil && os.SameFile(a, b) {
+		return filepath.Join(top, filepath.Base(filepath.Dir(p)), filepath.Base(p))
+	}
+	return p
+}
+
+// goRun runs go with args and env through proc.Run, and is its stdout.
+func goRun(t *testing.T, env []string, args ...string) string {
+	t.Helper()
+	goPath, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("go is not on PATH")
+	}
+	res, err := proc.Run(t.Context(), proc.Cmd{Path: goPath, Args: args, Env: env, Dir: proc.NeutralDir(), Timeout: time.Minute, MaxOutput: 1 << 20, Drain: proc.DefaultDrain})
+	if err != nil || res.Code != 0 {
+		t.Fatalf("go %v: %v, exit %d\n%s", args, err, res.Code, res.Stderr)
+	}
+	return strings.TrimSpace(string(res.Stdout))
+}
+
+// TestTheHookReadsGoPrivateFromThePersonsOwnFileAlone: GOPRIVATE, GONOPROXY
+// and GONOSUMDB reach the task as go reads them from the person's own go env
+// -w file at its default place under the home; a GOENV the caller sets names
+// no file they are read from, and the task's go has GOENV off.
+func TestTheHookReadsGoPrivateFromThePersonsOwnFileAlone(t *testing.T) {
+	t.Parallel()
+	home := proc.HomeEnv(t.TempDir())
+	var names []string
+	for _, kv := range home {
+		k, v, _ := strings.Cut(kv, "=")
+		names = append(names, k)
+		if err := os.MkdirAll(v, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := append(withoutVars(baseEnv(), append(append(names, "GOENV", "GOFLAGS"), goPrivateNames()...)), home...)
+	goenv := goRun(t, env, "env", "GOENV")
+	if err := os.MkdirAll(filepath.Dir(goenv), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(goenv, []byte("GOPRIVATE=person.example/*\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	callers := filepath.Join(t.TempDir(), "env")
+	if err := os.WriteFile(callers, []byte("GONOSUMDB=planted.example/*\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tr := newTree(t, standinCfg{show: append(goPrivateNames(), "GOENV")})
+	code, out := hookRun(t, tr.top, append(env, "GOENV="+callers), "", append([]string{"pre-commit", "--"}, tr.task(t, "pre-commit")...)...)
+	if code != 0 {
+		t.Fatalf("pre-commit: exit %d:\n%s", code, out)
+	}
+	want := []string{"pre-commit GOPRIVATE=person.example/* GONOPROXY=person.example/* GONOSUMDB=person.example/* GOENV=off @top"}
+	if got := tr.calls(t); !slices.Equal(got, want) {
+		t.Errorf("the task ran as %q, want %q", got, want)
+	}
+}
+
+// countWriter counts what is written, and keeps none of it.
+type countWriter struct{ n int }
+
+func (w *countWriter) Write(p []byte) (int, error) { w.n += len(p); return len(p), nil }
+
+// TestATaskThatDoesNotRunToItsEndIsRefusedAndSaysSo: a task that reaches
+// --timeout, or writes past the output cap, is ended, tree and all, and the
+// hook exits 2 and says it did not run to its end; a task that a kill ends
+// fails the hook and logs nothing. On Unix that kill is a signal, which the
+// hook names; on Windows it is TerminateProcess with code 1, which is the
+// task's code. taskEnd's own row holds the words of each end.
+func TestATaskThatDoesNotRunToItsEndIsRefusedAndSaysSo(t *testing.T) {
+	t.Parallel()
+	tr := newTree(t, standinCfg{hang: []string{"hang"}, kill: []string{"kill"}, big: []string{"big"}})
+	code, out := hookRun(t, tr.top, baseEnv(), "", append([]string{"pre-commit", "--timeout", "3s", "--"}, tr.task(t, "hang")...)...)
+	if code != exitRefused || !strings.Contains(out, "did not run to its end") || !strings.Contains(out, "timeout") {
+		t.Errorf("a task past its timeout: exit %d, want %d and its end named:\n%s", code, exitRefused, out)
+	}
+	var big countWriter
+	var errs bytes.Buffer
+	code = Run(t.Context(), tr.top, baseEnv(), append([]string{"pre-commit", "--"}, tr.task(t, "big")...), strings.NewReader(""), &big, &errs)
+	if code != exitRefused || !strings.Contains(errs.String(), "did not run to its end") || !strings.Contains(errs.String(), "output cap") || big.n > maxOutput {
+		t.Errorf("a task past the output cap: exit %d, %d bytes relayed, want %d and its end named:\n%s", code, big.n, exitRefused, errs.String())
+	}
+	code, out = hookRun(t, tr.top, baseEnv(), "", append([]string{"pre-commit", "--"}, tr.task(t, "kill")...)...)
+	if code == 0 || (code == exitRefused) != strings.Contains(out, "was ended by a signal") {
+		t.Errorf("a task a kill ended: exit %d, want a failure, and words of a signal with exit 2 alone:\n%s", code, out)
+	}
+	if got := tr.calls(t); got != nil {
+		t.Errorf("a task that did not run to its end logged %q", got)
+	}
+}
+
+// TestTaskEndNamesEachEnd holds the code and words of each way a task ends.
+func TestTaskEndNamesEachEnd(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		res  proc.Result
+		err  error
+		code int
+		say  string
+	}{
+		{"green", proc.Result{End: proc.EndExited, Code: 0}, nil, 0, ""},
+		{"its own red", proc.Result{End: proc.EndExited, Code: 1}, nil, 1, ""},
+		{"its own code", proc.Result{End: proc.EndExited, Code: 7}, nil, 7, ""},
+		{"a signal", proc.Result{End: proc.EndSignal, Code: -1}, nil, exitRefused, "was ended by a signal"},
+		{"no code", proc.Result{Code: -1}, nil, exitRefused, "was ended by a signal"},
+		{"an NTSTATUS", proc.Result{End: proc.EndAbnormal, Code: 5, Status: 0xC0000005}, nil, exitRefused, "ended abnormally (status 0xc0000005)"},
+		{"its timeout", proc.Result{}, proc.Ended{Why: proc.WhyDeadline}, exitRefused, "did not run to its end: proc: the run reached its timeout"},
+		{"the cap", proc.Result{}, proc.Ended{Why: proc.WhyCap}, exitRefused, "did not run to its end: proc: the program wrote more than the output cap"},
+		{"a refusal", proc.Result{}, proc.ErrRefused, exitRefused, "did not run to its end"},
+	}
+	for _, c := range cases {
+		code, why := taskEnd(c.res, c.err)
+		if code != c.code || !strings.HasPrefix(why, c.say) || (c.say == "") != (why == "") {
+			t.Errorf("%s: %d %q, want %d %q", c.name, code, why, c.code, c.say)
+		}
+	}
+}
+
+// FuzzParseGoPrivate holds parseGoPrivate over any bytes: it never panics, an
+// error answers no variable, each answered is a set name of goPrivateNames,
+// once and in order, and it answers the same twice.
+func FuzzParseGoPrivate(f *testing.F) {
+	for _, seed := range []string{
+		`{"GOPRIVATE":"example.com/*","GONOPROXY":"","GONOSUMDB":"example.com/*"}`,
+		`{}`, `null`, `[]`, `{"GOPRIVATE": 5}`, `{"goprivate":"x"}`, `{"GOPRIVATE":"a=b"}`, "{",
+	} {
+		f.Add([]byte(seed))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		set, err := parseGoPrivate(data)
+		if err != nil && set != nil {
+			t.Fatalf("parseGoPrivate(%q) = %q with error %v: an error answers no variables", data, set, err)
+		}
+		names, next := goPrivateNames(), 0
+		for _, kv := range set {
+			k, v, _ := strings.Cut(kv, "=")
+			j := slices.Index(names[next:], k)
+			if j < 0 || v == "" {
+				t.Fatalf("parseGoPrivate(%q) = %q: %q is not a set name, once and in order", data, set, kv)
+			}
+			next += j + 1
+		}
+		if again, err2 := parseGoPrivate(data); !slices.Equal(again, set) || (err2 == nil) != (err == nil) {
+			t.Fatalf("parseGoPrivate(%q) answered %q, %v and then %q, %v", data, set, err, again, err2)
+		}
+	})
+}
+
+// put writes body to name, with / between its parts, under dir, making its folders.
+func put(t *testing.T, dir, name, body string) {
+	t.Helper()
+	p := filepath.Join(dir, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// gitArgs are the settings every test git call gets: an author, no signing, no
+// background work, and no hook of the test repository's own.
+func gitArgs(args []string) []string {
+	return append([]string{"-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+		"-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "core.hooksPath=/dev/null"}, args...)
+}
+
+// gitOut runs git in dir through gitrun, with no hook, and is its stdout, trimmed.
+func gitOut(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	p, err := gitrun.Find()
+	if err != nil {
+		t.Skip("git is not on PATH")
+	}
+	g := gitrun.Git{Path: p, Timeout: time.Minute, MaxOutput: 1 << 20}
+	res, err := g.Run(context.Background(), dir, gitArgs(args)...)
+	if err != nil || res.Code != 0 {
+		t.Fatalf("git %s failed: %v\n%s", args[0], err, res.Stderr)
+	}
+	return strings.TrimSpace(string(res.Stdout))
+}
+
+// gitT runs git in dir as gitOut does, and drops what it prints.
+func gitT(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	gitOut(t, dir, args...)
+}
+
+var _ io.Writer = (*countWriter)(nil)

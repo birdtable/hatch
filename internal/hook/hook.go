@@ -1,0 +1,767 @@
+// Package hook is a git hook runner: git's pre-commit and pre-push hooks are
+// each one committed line that runs hatch hook, which runs the caller's task
+// with an environment cut to an allowlist, bounded in time and output, and,
+// at a push, only on the clean checkout of what is pushed.
+//
+// Built on: the standard library, go-proc's proc.Run (the task and go env,
+// each killed tree and all at its bounds), and internal/gitrun (every git
+// read, with gitenv.Env over proc.Bare and gitenv.ReadArgs).
+// Adds: git's pre-push ref lines read, a push that only deletes passed, the
+// hook sources a pushed commit must carry, the refusal of a pushed tree that
+// is not the clean checkout, the allowlist, GOENV off with the go-private
+// values from the person's own go env, and the exit code of a task that did
+// not run to its end.
+// Configured by: the caller, in the flags of the committed hook line, which
+// is itself one of the hook sources a pushed commit is held to; no other file
+// is read for what runs.
+package hook
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/birdtable/go-proc/proc"
+
+	"github.com/birdtable/hatch/internal/gitrun"
+)
+
+// FullVar is the variable the task gets at a push when --full-when is given:
+// 1 when that ref is pushed, else 0.
+const FullVar = "HATCH_HOOK_FULL"
+
+const (
+	exitDone    = 0
+	exitRefused = 2
+	exitUsage   = 2
+	exitNoGit   = 3
+
+	// defaultTimeout ends a task that hangs. It is a backstop, not a budget.
+	defaultTimeout = 30 * time.Minute
+	// maxOutput is the most of each stream of the task that is kept: a task
+	// that writes more is ended, and the hook says so.
+	maxOutput = 64 << 20
+
+	readTimeout  = 2 * time.Minute
+	readMaxBytes = 64 << 20
+)
+
+const usage = `usage: hatch hook pre-commit [--keep <names>] [--tools <folder>] [--timeout <duration>] -- <task> [args]
+       hatch hook pre-push [remote [url]] --sources <paths> [--keep <names>] [--tools <folder>] [--full-when <ref>] [--timeout <duration>] -- <task> [args]
+
+A hook is one committed line: exec <hatch> hook pre-push "$@" --sources ... -- <task> [args].
+The task runs at the top of the work tree, with no stdin.
+
+--sources    pre-push: the files, from the top of the tree and separated by commas, that a pushed
+             commit must carry as the work tree holds them: the hook files and what they run (the
+             module files that pin hatch among them). A commit that carries others is refused, and
+             each must be in the work tree. The hook file that runs, when core.hooksPath puts it in
+             the tree and git tracks it, is held too, named or not
+--keep       names of variables, separated by commas, the task gets besides the allowlist, in any case;
+             a GIT_ name and a name hatch sets are refused
+--tools      a folder, from the top of the tree, whose bin folder goes first on the task's PATH
+--full-when  pre-push: the task gets HATCH_HOOK_FULL=1 when this ref (refs/...) is pushed, else 0
+--timeout    the task is killed, tree and all, at this time (default 30m)
+
+The allowlist is the variables a program needs to run on this system and the home-folder ones, as
+go-proc names them, GOPRIVATE, GONOPROXY and GONOSUMDB (the caller's, else the person's own go env
+file), and --keep's. The task also gets GOENV=off and GIT_OPTIONAL_LOCKS=0; pre-commit's task gets
+the GIT_INDEX_FILE git names, made absolute, and pre-push's never does. Each stream of the task is
+kept up to 64 MiB, and a task that writes more is ended.
+
+pre-push reads git's lines on stdin, <local ref> <local sha> <remote ref> <remote sha>, and passes
+over a line that is not one. A push that only deletes runs no task. Every pushed commit must carry
+the --sources as the work tree holds them, and its tree must be the clean checkout's: HEAD's tree,
+with no change, no untracked file git does not ignore, and no index entry marked assume-unchanged
+or skip-worktree; anything else is refused, and no task runs. A file git ignores is not read, and
+does reach the task; so pre-push's task gets GOWORK=off unless the top of the tree tracks go.work,
+and -mod=readonly at the end of GOFLAGS unless it tracks vendor/modules.txt.
+
+exit codes of hatch hook:
+  the task's own, when it ran to its end
+  0  a push that only deletes
+  2  a usage error; a refusal; a task that did not run to its end (its timeout, its output cap, a
+     signal) or could not be found
+  3  git not found on PATH
+`
+
+// Run runs the hook args names in the work tree dir is in, with environ, the
+// environment git gave the hook, and stdin, git's ref lines at a push. It
+// returns the exit code.
+func Run(ctx context.Context, dir string, environ, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	c, err := parse(args)
+	if err != nil {
+		if err != errUsage {
+			fmt.Fprintf(stderr, "hatch hook: %v\n", err)
+		}
+		fmt.Fprint(stderr, usage)
+		return exitUsage
+	}
+	h, code := newHook(ctx, c, dir, environ, stdout, stderr)
+	if h == nil {
+		return code
+	}
+	if c.name == "pre-commit" {
+		return h.preCommit(ctx)
+	}
+	return h.prePush(ctx, stdin)
+}
+
+// errUsage is a call that is only the usage.
+var errUsage = errors.New("usage")
+
+// call is what the hook line asks for.
+type call struct {
+	name      string
+	task      []string
+	sources   []string
+	keep      []string
+	tools     string
+	fullWhen  string
+	timeout   time.Duration
+	remoteArg []string
+}
+
+// parse reads the hook line: the hook's name, its flags and git's arguments
+// in any order, then -- and the task. git passes pre-push the remote's name
+// and url, which it does not read, and pre-commit nothing.
+func parse(args []string) (call, error) {
+	var c call
+	if len(args) == 0 || (args[0] != "pre-commit" && args[0] != "pre-push") {
+		return c, errUsage
+	}
+	c.name = args[0]
+	sep := slices.Index(args, "--")
+	if sep < 0 || sep == len(args)-1 {
+		return c, errors.New("the task is given after --, and none is")
+	}
+	c.task = args[sep+1:]
+	fl := flag.NewFlagSet("hook", flag.ContinueOnError)
+	fl.SetOutput(io.Discard)
+	var sources, keep string
+	fl.StringVar(&sources, "sources", "", "")
+	fl.StringVar(&keep, "keep", "", "")
+	fl.StringVar(&c.tools, "tools", "", "")
+	fl.StringVar(&c.fullWhen, "full-when", "", "")
+	fl.DurationVar(&c.timeout, "timeout", defaultTimeout, "")
+	for rest := args[1:sep]; ; {
+		if err := fl.Parse(rest); err != nil {
+			return c, errUsage
+		}
+		if fl.NArg() == 0 {
+			break
+		}
+		c.remoteArg = append(c.remoteArg, fl.Arg(0))
+		rest = fl.Args()[1:]
+	}
+	switch {
+	case c.name == "pre-commit" && len(c.remoteArg) > 0:
+		return c, errors.New("pre-commit takes no argument")
+	case c.name == "pre-push" && len(c.remoteArg) > 2:
+		return c, errors.New("pre-push takes git's remote and url, and nothing more")
+	case c.name == "pre-commit" && (sources != "" || c.fullWhen != ""):
+		return c, errors.New("--sources and --full-when are pre-push's")
+	case c.name == "pre-push" && sources == "":
+		return c, errors.New("pre-push needs --sources: the files a pushed commit must carry as the work tree holds them")
+	case c.timeout <= 0:
+		return c, errors.New("--timeout must be more than zero")
+	case c.fullWhen != "" && !strings.HasPrefix(c.fullWhen, "refs/"):
+		return c, errors.New("--full-when names a full ref, refs/...")
+	case c.tools != "" && !local(c.tools):
+		return c, errors.New("--tools is a folder from the top of the tree: relative, clean, with no ..")
+	}
+	var err error
+	if sources != "" {
+		if c.sources, err = list("--sources", sources); err != nil {
+			return c, err
+		}
+		for _, s := range c.sources {
+			if !local(s) {
+				return c, fmt.Errorf("--sources: %q is not a path from the top of the tree: relative, clean, with / and no ..", s)
+			}
+		}
+	}
+	if keep != "" {
+		if c.keep, err = list("--keep", keep); err != nil {
+			return c, err
+		}
+		for _, k := range c.keep {
+			if err := keepable(k); err != nil {
+				return c, err
+			}
+		}
+	}
+	return c, nil
+}
+
+// list is s split at its commas, none empty.
+func list(flagName, s string) ([]string, error) {
+	items := strings.Split(s, ",")
+	if slices.Contains(items, "") {
+		return nil, fmt.Errorf("%s holds an empty item", flagName)
+	}
+	return items, nil
+}
+
+// local is whether p, with / between its parts, names a path inside the tree
+// as written: relative, clean, and with no .. part.
+func local(p string) bool {
+	return path.Clean(p) == p && !strings.Contains(p, `\`) && filepath.IsLocal(filepath.FromSlash(p))
+}
+
+// set are the names hatch sets for the task, which --keep cannot hand on.
+func set() []string {
+	return []string{"GOENV", "GOWORK", "GIT_OPTIONAL_LOCKS", "GIT_INDEX_FILE", FullVar}
+}
+
+// keepable is nil for a name --keep may hand on.
+func keepable(k string) error {
+	switch {
+	case strings.ContainsAny(k, "= \t"):
+		return fmt.Errorf("--keep: %q is not a variable's name", k)
+	case slices.ContainsFunc(set(), func(n string) bool { return strings.EqualFold(n, k) }):
+		return fmt.Errorf("--keep: %s is set by hatch, not kept", k)
+	case len(k) >= 4 && strings.EqualFold(k[:4], "GIT_"):
+		return fmt.Errorf("--keep: %s is git's, which no hook hands on", k)
+	}
+	return nil
+}
+
+// hook is a run of a hook in the work tree at top.
+type hook struct {
+	c              call
+	top            string
+	git            gitrun.Git
+	program        string   // the task's program, found
+	env            []string // the allowlist, GOENV=off and the PATH, for every task
+	index          string   // pre-commit's GIT_INDEX_FILE, absolute, or ""
+	stdout, stderr io.Writer
+}
+
+// newHook finds git, the top of the work tree, the allowlisted environment and
+// the task's program. A nil hook comes with the exit code, its reason printed.
+func newHook(ctx context.Context, c call, dir string, environ []string, stdout, stderr io.Writer) (*hook, int) {
+	refuse := func(err error) (*hook, int) {
+		fmt.Fprintf(stderr, "hatch hook %s: refused: %v\n", c.name, err)
+		if errors.Is(err, gitrun.ErrNoGit) {
+			return nil, exitNoGit
+		}
+		return nil, exitRefused
+	}
+	gp, err := gitrun.Find()
+	if err != nil {
+		return refuse(err)
+	}
+	h := &hook{c: c, git: gitrun.Git{Path: gp, Timeout: readTimeout, MaxOutput: readMaxBytes}, stdout: stdout, stderr: stderr}
+	if h.top, err = h.git.Top(ctx, dir); err != nil {
+		return refuse(fmt.Errorf("no work tree: %w", err))
+	}
+	if c.name == "pre-commit" {
+		if h.index, err = absIndex(dir, environ); err != nil {
+			return refuse(err)
+		}
+	}
+	if c.name == "pre-push" {
+		own, err := h.ownFile(ctx)
+		if err != nil {
+			return refuse(err)
+		}
+		if own != "" && !slices.Contains(h.c.sources, own) {
+			h.c.sources = append(slices.Clone(h.c.sources), own)
+		}
+	}
+	for _, s := range h.c.sources {
+		if _, err := os.Lstat(filepath.Join(h.top, filepath.FromSlash(s))); err != nil {
+			return refuse(fmt.Errorf("--sources: %s is not in the work tree, so no pushed commit can be held to it: %w", s, gitrun.Bare(err)))
+		}
+	}
+	if h.env, err = allowed(ctx, environ, c.keep); err != nil {
+		return refuse(err)
+	}
+	if c.tools != "" {
+		h.env = pathFirst(h.env, filepath.Join(h.top, filepath.FromSlash(c.tools), "bin"))
+	}
+	if h.program, err = find(h.top, c.task[0], h.env); err != nil {
+		return refuse(err)
+	}
+	return h, exitDone
+}
+
+// ownFile is the file git runs for this hook, from the top of the tree with /
+// between its parts, when core.hooksPath puts it in the tree and git tracks it,
+// else "": a pushed commit is always held to the hook file that runs, besides
+// what --sources names.
+//
+// hatch's own git reads set core.hooksPath to /dev/null on the command line,
+// so git's answer for its hooks folder there is that: the value read is the
+// last one of the files git reads, past that command-line one. A relative
+// value is from the top of the tree; one that leads out of it, or names the
+// home with ~, holds no file the tree can carry.
+func (h *hook) ownFile(ctx context.Context) (string, error) {
+	res, err := h.git.Run(ctx, h.top, "config", "--show-scope", "--get-all", "core.hooksPath")
+	if err != nil {
+		return "", fmt.Errorf("git cannot name its hooks folder: %w", err)
+	}
+	if res.Code != 0 && res.Code != 1 {
+		return "", fmt.Errorf("git config of core.hooksPath exited %d: %s", res.Code, strings.TrimSpace(string(res.Stderr)))
+	}
+	dir := ""
+	for _, line := range strings.Split(strings.TrimRight(string(res.Stdout), "\r\n"), "\n") {
+		if scope, v, ok := strings.Cut(strings.TrimRight(line, "\r"), "\t"); ok && scope != "command" {
+			dir = v
+		}
+	}
+	if dir == "" || strings.HasPrefix(dir, "~") {
+		return "", nil
+	}
+	if filepath.IsAbs(dir) {
+		// git gives the top with its links resolved, so a hooks path written
+		// through a link (/var for /private/var on macOS) is resolved too,
+		// or it would lead out of the tree and its hook file go unheld.
+		top := h.top
+		if real, err := filepath.EvalSymlinks(top); err == nil {
+			top = real
+		}
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = real
+		}
+		r, err := filepath.Rel(top, dir)
+		if err != nil {
+			return "", nil
+		}
+		dir = r
+	}
+	rel := path.Join(filepath.ToSlash(dir), h.c.name)
+	if !local(rel) {
+		return "", nil
+	}
+	tracked, err := h.out(ctx, "ls-files", "--", rel)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(tracked) == "" {
+		return "", nil
+	}
+	return rel, nil
+}
+
+// absIndex is the GIT_INDEX_FILE of environ, found in any case, made absolute
+// against dir, or "" when it names none. git names an index to pre-commit, a
+// temporary one under git commit -a or with paths, and the staged checks read
+// the stage the commit is built from.
+func absIndex(dir string, environ []string) (string, error) {
+	index := valueOf(environ, "GIT_INDEX_FILE")
+	if index == "" || filepath.IsAbs(index) {
+		return index, nil
+	}
+	abs, err := filepath.Abs(filepath.Join(dir, index))
+	if err != nil {
+		return "", fmt.Errorf("GIT_INDEX_FILE cannot be made absolute: %w", err)
+	}
+	return abs, nil
+}
+
+// find is the task's program: a path with a separator is read from the top of
+// the tree (an absolute one as it is), and a bare name is looked for in each
+// absolute folder of env's PATH in turn, which --tools puts first. exec.LookPath
+// of a path finds the program with the system's own suffix where there is one.
+func find(top, name string, env []string) (string, error) {
+	if strings.ContainsAny(name, `/\`) {
+		p := name
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(top, filepath.FromSlash(name))
+		}
+		found, err := exec.LookPath(p)
+		if err != nil {
+			return "", fmt.Errorf("the task's program %s is not there: build it, then run git again (%w)", name, err)
+		}
+		return found, nil
+	}
+	for _, d := range filepath.SplitList(valueOf(env, "PATH")) {
+		if !filepath.IsAbs(d) {
+			continue
+		}
+		if found, err := exec.LookPath(filepath.Join(d, name)); err == nil {
+			return found, nil
+		}
+	}
+	return "", fmt.Errorf("the task's program %s is on no folder of the PATH", name)
+}
+
+// preCommit runs the task at the top of the tree, with the index git names.
+func (h *hook) preCommit(ctx context.Context) int {
+	env := h.env
+	if h.index != "" {
+		env = append(slices.Clone(env), "GIT_INDEX_FILE="+h.index)
+	}
+	return h.runTask(ctx, env)
+}
+
+// pushed is what pre-push makes of git's ref lines.
+type pushed struct {
+	seen    int      // the trees pushed, each once
+	here    bool     // a pushed tree is the clean checkout's
+	away    []string // a commit whose tree is not, one a tree
+	deleted []string // the refs that are only deleted
+	full    string   // FullVar's value: "1" when --full-when's ref is pushed
+}
+
+// prePush reads the ref lines, and runs the task once when every pushed tree
+// is the clean checkout's. A push that only deletes runs none. Any other tree
+// is refused before the task runs: this hatch runs no tier on a tree that is
+// not the checkout's.
+func (h *hook) prePush(ctx context.Context, stdin io.Reader) int {
+	p, err := h.read(ctx, stdin)
+	if err != nil {
+		fmt.Fprintf(h.stderr, "hatch hook pre-push: refused: %v\n", err)
+		return exitRefused
+	}
+	if p.seen == 0 && len(p.deleted) > 0 {
+		fmt.Fprintf(h.stdout, "hatch hook pre-push: only deletes %s; no code to check\n", strings.Join(p.deleted, " "))
+		return exitDone
+	}
+	if len(p.away) > 0 {
+		fmt.Fprintf(h.stderr, "hatch hook pre-push: refused: %s\n", h.notHere(ctx, p.away[0]))
+		return exitRefused
+	}
+	env, err := h.goBuild(ctx, h.env)
+	if err != nil {
+		fmt.Fprintf(h.stderr, "hatch hook pre-push: refused: %v\n", err)
+		return exitRefused
+	}
+	if h.c.fullWhen != "" {
+		env = append(env, FullVar+"="+p.full)
+	}
+	return h.runTask(ctx, env)
+}
+
+// notHere says why sha's tree is not the clean checkout's, and what to do.
+func (h *hook) notHere(ctx context.Context, sha string) string {
+	short := h.short(ctx, sha)
+	if head, err := h.out(ctx, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"); err == nil && strings.TrimSpace(head) == sha {
+		return short + " is pushed, and the work tree has changes or files git does not track, so the task would not run on what is pushed: commit or remove them, then push again"
+	}
+	return short + " is pushed and is not the clean HEAD, so the task would not run on what is pushed: push from a clean checkout of " + short
+}
+
+// read reads git's ref lines, one a ref: <local ref> <local sha> <remote
+// ref> <remote sha>. A line that is not four fields with a full sha is passed
+// over. A commit whose hook sources differ from the work tree's is refused,
+// whatever else is pushed.
+func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
+	p := pushed{full: "0"}
+	head, err := h.out(ctx, "rev-parse", "--verify", "--quiet", "HEAD^{tree}")
+	if err != nil {
+		head = ""
+	}
+	head = strings.TrimSpace(head)
+	status, err := h.out(ctx, "status", "--porcelain", "--untracked-files=all")
+	if err != nil {
+		return p, err
+	}
+	clean := strings.TrimSpace(status) == ""
+	hidden, err := h.hidden(ctx)
+	if err != nil {
+		return p, err
+	}
+	seen := map[string]bool{}
+	lines := bufio.NewScanner(stdin)
+	for lines.Scan() {
+		f := strings.Fields(lines.Text())
+		if len(f) != 4 || !fullSha(f[1]) {
+			continue
+		}
+		sha, ref := f[1], f[2]
+		if strings.Trim(sha, "0") == "" {
+			p.deleted = append(p.deleted, ref)
+			continue
+		}
+		if hidden != "" {
+			return p, fmt.Errorf("the index marks %s assume-unchanged or skip-worktree, so git reads neither its change nor whether the hook sources differ, and the task would not run on what is pushed: clear the flag (git update-index --no-assume-unchanged --no-skip-worktree), or push from a checkout with none", hidden)
+		}
+		if err := h.sameSources(ctx, sha); err != nil {
+			return p, err
+		}
+		tree, err := h.out(ctx, "rev-parse", "--verify", sha+"^{tree}")
+		if err != nil {
+			return p, err
+		}
+		tree = strings.TrimSpace(tree)
+		if h.c.fullWhen != "" && ref == h.c.fullWhen {
+			p.full = "1"
+		}
+		if seen[tree] {
+			continue
+		}
+		seen[tree] = true
+		p.seen++
+		if tree == head && clean {
+			p.here = true
+		} else {
+			p.away = append(p.away, sha)
+		}
+	}
+	if err := lines.Err(); err != nil {
+		return p, fmt.Errorf("git's ref lines cannot be read: %w", err)
+	}
+	return p, nil
+}
+
+// hidden is the first path the index marks assume-unchanged or skip-worktree,
+// or "" when it marks none. git status and git diff trust both flags and do
+// not read such a file, so a change to it is seen by neither the clean check
+// nor sameSources. git ls-files -v tags an assume-unchanged entry in lower
+// case and a skip-worktree one S (s for both). A sparse checkout sets
+// skip-worktree too, and its work tree is not the pushed tree either.
+func (h *hook) hidden(ctx context.Context) (string, error) {
+	out, err := h.out(ctx, "ls-files", "-v", "-z")
+	if err != nil {
+		return "", fmt.Errorf("git cannot list the index's flags: %w", err)
+	}
+	for _, entry := range strings.Split(out, "\x00") {
+		tag, name, ok := strings.Cut(entry, " ")
+		if !ok || len(tag) != 1 {
+			continue
+		}
+		if c := tag[0]; c == 'S' || (c >= 'a' && c <= 'z') {
+			return name, nil
+		}
+	}
+	return "", nil
+}
+
+// goBuild is a copy of env that keeps go off the two files git may ignore
+// that change what go builds, so the push would not carry them: GOWORK=off
+// unless the top of the tree tracks go.work (an untracked one there or in a
+// folder above), and -mod=readonly at the end of GOFLAGS unless it tracks
+// vendor/modules.txt (an untracked vendor folder, which go would otherwise
+// build from). readonly is appended to the GOFLAGS env holds, never in its
+// place, and go takes the last -mod it is given.
+func (h *hook) goBuild(ctx context.Context, env []string) ([]string, error) {
+	out, err := h.out(ctx, "ls-files", "-z", "--", "go.work", "vendor/modules.txt")
+	if err != nil {
+		return nil, fmt.Errorf("git cannot say whether go.work and vendor/modules.txt are tracked: %w", err)
+	}
+	tracked := strings.Split(out, "\x00")
+	env = slices.Clone(env)
+	if !slices.Contains(tracked, "go.work") {
+		env = append(env, "GOWORK=off")
+	}
+	if !slices.Contains(tracked, "vendor/modules.txt") {
+		env = withGoFlag(env, "-mod=readonly")
+	}
+	return env, nil
+}
+
+// withGoFlag is env with flag at the end of its GOFLAGS, matched in any
+// case as the allowlist is, or with GOFLAGS=flag when it has none.
+func withGoFlag(env []string, flag string) []string {
+	for i, kv := range env {
+		k, v, ok := strings.Cut(kv, "=")
+		if ok && strings.EqualFold(k, "GOFLAGS") {
+			env[i] = k + "=" + strings.TrimSpace(v+" "+flag)
+			return env
+		}
+	}
+	return append(env, "GOFLAGS="+flag)
+}
+
+// fullSha is whether s is a full object name: 40 hex digits, or 64.
+func fullSha(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	return strings.Trim(s, "0123456789abcdef") == ""
+}
+
+// sameSources is nil when sha carries the hook sources as the work tree holds
+// them, which is what runs: git diff --quiet exits 1 on a difference, and any
+// other code but 0 is refused too.
+func (h *hook) sameSources(ctx context.Context, sha string) error {
+	res, err := h.git.Run(ctx, h.top, append([]string{"diff", "--quiet", "--no-ext-diff", "--no-textconv", sha, "--"}, h.c.sources...)...)
+	switch {
+	case err != nil:
+		return fmt.Errorf("git diff of the hook sources: %w", err)
+	case res.Code == 1:
+		return fmt.Errorf("%s carries hook sources (%s) that differ from the ones that run here, so push from a checkout of it (its hook differs)",
+			h.short(ctx, sha), strings.Join(h.c.sources, ", "))
+	case res.Code != 0:
+		return fmt.Errorf("git diff of the hook sources exited %d, so whether %s carries them is unknown", res.Code, h.short(ctx, sha))
+	}
+	return nil
+}
+
+// short is sha's short name, or sha when git gives none.
+func (h *hook) short(ctx context.Context, sha string) string {
+	out, err := h.out(ctx, "rev-parse", "--short", sha)
+	if err != nil {
+		return sha
+	}
+	return strings.TrimSpace(out)
+}
+
+// out is gitrun's Out at the top of the tree.
+func (h *hook) out(ctx context.Context, args ...string) (string, error) {
+	return h.git.Out(ctx, h.top, args...)
+}
+
+// runTask runs the task at the top of the tree with env and GIT_OPTIONAL_LOCKS=0,
+// its output on the hook's streams, through proc.Run: its tree is killed whole
+// at the timeout, past the output cap, and when ctx ends. It reads no stdin.
+// pre-push says first what runs, and how a person skips it.
+func (h *hook) runTask(ctx context.Context, env []string) int {
+	if h.c.name == "pre-push" {
+		fmt.Fprintf(h.stdout, "hatch hook pre-push: running %s (git push --no-verify skips it)\n", strings.Join(h.c.task, " "))
+	}
+	res, err := proc.Run(ctx, proc.Cmd{
+		Path:      h.program,
+		Args:      h.c.task[1:],
+		Dir:       h.top,
+		Env:       append(slices.Clone(env), "GIT_OPTIONAL_LOCKS=0"),
+		Stdout:    h.stdout,
+		Stderr:    h.stderr,
+		Timeout:   h.c.timeout,
+		MaxOutput: maxOutput,
+		Drain:     proc.DefaultDrain,
+	})
+	code, why := taskEnd(res, err)
+	if why != "" {
+		fmt.Fprintf(h.stderr, "hatch hook %s: the task %s\n", h.c.name, why)
+	}
+	return code
+}
+
+// taskEnd is the code the hook answers for a run of the task, and what it says
+// of it: the task's own code when it ran to its end; exitRefused, with why, for
+// a run that did not (its timeout, its output cap, ctx) and for a task that gave
+// no code of its own, as one a signal ended does.
+func taskEnd(res proc.Result, err error) (int, string) {
+	var ended proc.Ended
+	switch {
+	case errors.As(err, &ended):
+		return exitRefused, "did not run to its end: " + err.Error()
+	case res.End == proc.EndSignal:
+		return exitRefused, "was ended by a signal, and gave no exit code of its own"
+	case err != nil:
+		return exitRefused, "did not run to its end: " + err.Error()
+	case res.Code < 0:
+		return exitRefused, "was ended by a signal, and gave no exit code of its own"
+	case res.End == proc.EndAbnormal:
+		return exitRefused, fmt.Sprintf("ended abnormally (status %#x), and gave no exit code of its own", res.Status)
+	}
+	return res.Code, ""
+}
+
+// goPrivateNames are the variables goPrivate reads.
+func goPrivateNames() []string { return []string{"GOPRIVATE", "GONOPROXY", "GONOSUMDB"} }
+
+// allowedNames is the allowlist: the variables a program needs to run on this
+// system (proc.Needed), each variable a program reads for the person's home,
+// configuration, cache, state or temp folder (proc.HomeEnv's names), which hold
+// go's caches and each tool's own settings, goPrivateNames, and keep. go-proc
+// names the system's variables, so hatch holds no list of them.
+func allowedNames(keep []string) []string {
+	names := proc.Needed()
+	for _, kv := range proc.HomeEnv(proc.NeutralDir()) {
+		k, _, _ := strings.Cut(kv, "=")
+		names = append(names, k)
+	}
+	return append(append(names, goPrivateNames()...), keep...)
+}
+
+// allowed is environ cut to allowedNames, matched in any case, with goPrivate's
+// values in place of the caller's and GOENV off: go reads no file of variables
+// for the task, the person's or one a caller names.
+func allowed(ctx context.Context, environ, keep []string) ([]string, error) {
+	names := allowedNames(keep)
+	env := slices.DeleteFunc(slices.Clone(environ), func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+		return !slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, k) })
+	})
+	private, err := goPrivate(ctx, env)
+	if err != nil {
+		return nil, err
+	}
+	return append(withoutVars(env, goPrivateNames()), append(private, "GOENV=off")...), nil
+}
+
+// goPrivate is goPrivateNames as go reads them under env, the allowlist, which
+// holds no GOENV: the caller's own values, else the person's go env -w file at
+// its default place under the home, never a file a caller names. go runs in
+// proc.NeutralDir with GOTOOLCHAIN=local, so no go.mod there and no line of
+// that file starts another toolchain.
+func goPrivate(ctx context.Context, env []string) ([]string, error) {
+	goPath, err := exec.LookPath("go")
+	if err != nil {
+		return nil, fmt.Errorf("go is not on PATH, and the hook reads %s from it", strings.Join(goPrivateNames(), ", "))
+	}
+	res, err := proc.Run(ctx, proc.Cmd{
+		Path:      goPath,
+		Args:      append([]string{"env", "-json"}, goPrivateNames()...),
+		Dir:       proc.NeutralDir(),
+		Env:       append(slices.Clone(env), "GOTOOLCHAIN=local"),
+		Timeout:   readTimeout,
+		MaxOutput: 1 << 20,
+		Drain:     proc.DefaultDrain,
+	})
+	if err != nil || res.Code != 0 {
+		return nil, fmt.Errorf("go env %s did not answer (%v, exit %d): %s", strings.Join(goPrivateNames(), " "), err, res.Code, strings.TrimSpace(string(res.Stderr)))
+	}
+	return parseGoPrivate(res.Stdout)
+}
+
+// parseGoPrivate is go env -json's answer for goPrivateNames: each name that is
+// set, as NAME=value, in goPrivateNames' order. Anything but a JSON object of
+// strings is an error.
+func parseGoPrivate(out []byte) ([]string, error) {
+	var got map[string]string
+	if err := json.Unmarshal(out, &got); err != nil {
+		return nil, fmt.Errorf("go env %s: %w", strings.Join(goPrivateNames(), " "), err)
+	}
+	var vars []string
+	for _, k := range goPrivateNames() {
+		if v := got[k]; v != "" {
+			vars = append(vars, k+"="+v)
+		}
+	}
+	return vars, nil
+}
+
+// pathFirst is env with dir first on its PATH, joined with the system's own
+// list separator. The PATH is found in any case and set once.
+func pathFirst(env []string, dir string) []string {
+	parts := []string{dir}
+	if v := valueOf(env, "PATH"); v != "" {
+		parts = append(parts, v)
+	}
+	return append(withoutVars(env, []string{"PATH"}), "PATH="+strings.Join(parts, string(os.PathListSeparator)))
+}
+
+// valueOf is the value of name in env, found in any case, or "".
+func valueOf(env []string, name string) string {
+	for _, kv := range env {
+		if k, v, _ := strings.Cut(kv, "="); strings.EqualFold(k, name) {
+			return v
+		}
+	}
+	return ""
+}
+
+// withoutVars is env less each of names, in any case.
+func withoutVars(env, names []string) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+		return slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, k) })
+	})
+}
