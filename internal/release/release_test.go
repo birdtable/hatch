@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -326,6 +327,24 @@ func TestEntries(t *testing.T) {
 	t.Run("zip outside the wrap folder", func(t *testing.T) {
 		code, _, stderr := one(t, "app.zip", zipOf(t, "", "", "app/x", "appx"), nil, "--wrapped")
 		wantRed(t, code, stderr, "outside the folder app/")
+	})
+	t.Run("zip link", func(t *testing.T) {
+		var b bytes.Buffer
+		zw := zip.NewWriter(&b)
+		h := &zip.FileHeader{Name: "l", Method: zip.Store}
+		h.SetMode(fs.ModeSymlink | 0o777)
+		w, err := zw.CreateHeader(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte("target")); err != nil {
+			t.Fatal(err)
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		code, _, stderr := one(t, "a.zip", b.Bytes(), nil)
+		wantRed(t, code, stderr, "not a regular file or a folder")
 	})
 	t.Run("zip climbs out", func(t *testing.T) {
 		code, _, stderr := one(t, "a.zip", zipOf(t, "", "", "../x"), nil)
