@@ -125,6 +125,16 @@ jobs:
           if [ "$TEST_OUTCOME" != success ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || [ "$passed" -eq 0 ]; then
             exit 1
           fi
+      # Temporary, removed before this pull request lands: the void rows twenty times on Windows.
+      - name: void rows x20
+        if: ${{ runner.os == 'Windows' }}
+        run: |
+          go test -json -count=20 -run '^(TestOverBudgetAboveTheCPUCountIsVoidAndPasses|TestOverBudgetAtOrUnderTheCPUCountIsRed|TestRedMembersAreRedAtAnyLoad|TestNoLoadFigureIsJudgedAsBefore|TestTheVoidReadsTheOneMinuteLoad|TestALoadHighOnlyAfterTheStartDoesNotVoid)$' ./internal/budget/ > void20.json || true
+          for a in pass fail skip; do
+            echo "void rows x20: $a $(jq -R -n --arg a "$a" '[inputs | fromjson? | select(.Test != null and .Action == $a)] | length' void20.json | tr -d '\r')"
+          done
+          jq -R -n -r '[inputs | fromjson? | select(.Test != null and .Action == "fail")] | .[] | .Test' void20.json | tr -d '\r'
+          jq -R -n -e '[inputs | fromjson? | select(.Test != null and .Action == "fail")] | length == 0' void20.json > /dev/null
 
   # By hand only (workflow_dispatch; a pull request's and a push's CI never run it): hatch's full release
   # tier, task release, ten times at once on hosted Windows runners, the proof of a Windows-only
