@@ -58,15 +58,15 @@ func TestARefIsGreenOnlyWhenGitleaksCountsItsWholeHistory(t *testing.T) {
 }
 
 // The ruling's four cases on the real gitleaks, in the push tier: a secret on a
-// side branch HEAD does not reach is green under --ref HEAD and red with no
-// flag, which still reads every ref; the same secret brought into HEAD's
+// side branch HEAD does not reach is green under --ref HEAD and red with --all,
+// which reads every ref; the same secret brought into HEAD's
 // history is red under --ref HEAD; and a history of two roots is read whole,
 // a secret in the second root's own commit red, a clean one green on the count
 // git gives.
 //
 // What it costs when this fails: --ref reads less than the ref's history, a
 // root commit above all, which a range cannot name, and a pipeline that scans
-// its tip passes a secret in it; or no flag stops reading every ref.
+// its tip passes a secret in it; or --all stops reading every ref.
 func TestTheRealGitleaksReadsTheHistoryOfOneRef(t *testing.T) {
 	t.Parallel()
 	bin := realGitleaksInPush(t)
@@ -84,7 +84,7 @@ func TestTheRealGitleaksReadsTheHistoryOfOneRef(t *testing.T) {
 	if code, out := scan(dir, "--ref", "HEAD"); code != 0 || !strings.Contains(out, "green, 2 commits scanned") {
 		t.Errorf("a secret on a side branch HEAD does not reach, --ref HEAD: exit %d, want green on 2 commits:\n%s", code, out)
 	}
-	if code, out := scan(dir); code != 1 || strings.Contains(out, secret) || !strings.Contains(out, "gitleaks exited 1") {
+	if code, out := scan(dir, "--all"); code != 1 || strings.Contains(out, secret) || !strings.Contains(out, "gitleaks exited 1") {
 		t.Errorf("the same, with no flag: exit %d, want gitleaks's red, and the token in the output: %v\n%s", code, strings.Contains(out, secret), out)
 	}
 	gitT(t, dir, "merge", "-q", "--no-ff", "side", "-m", "merge")

@@ -186,7 +186,7 @@ func TestADiffDriverHidesNoSecret(t *testing.T) {
 	dir := repo(t, map[string]string{"a.txt": "nothing here\n"})
 	driver(t, dir)
 	commit(t, dir, "leak", map[string]string{"k.txt": "token = " + secret + "\n"})
-	for mode, args := range map[string][]string{"range": {"--range", "HEAD~1..HEAD"}, "history": nil} {
+	for mode, args := range map[string][]string{"range": {"--range", "HEAD~1..HEAD"}, "history": {"--all"}} {
 		code, out, errb := runSecrets(t, append([]string{"--gitleaks", gl, "--dir", dir}, args...)...)
 		// gitleaks's own finding, not the count's refusal of a commit it read as empty.
 		if code != 1 || strings.Contains(out+errb, secret) || !strings.Contains(out+errb, "gitleaks exited 1") {

@@ -139,6 +139,37 @@ func Verb(args []string) string {
 	return args[0]
 }
 
+// Cut is a finding for each way the repository in dir shows git a history cut
+// short or rejoined, which a scan of it cannot read whole: a grafts file, which
+// gives a commit other parents than it has, and a shallow clone, whose git shows
+// its oldest commits without their parents. hatch names and hatch secrets
+// refuse each in these words.
+func (g Git) Cut(ctx context.Context, dir string) ([]string, error) {
+	var found []string
+	grafts, err := g.Out(ctx, dir, "rev-parse", "--git-path", "info/grafts")
+	if err != nil {
+		return nil, err
+	}
+	file := filepath.FromSlash(strings.TrimRight(grafts, "\r\n"))
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(dir, file)
+	}
+	switch _, err := os.Lstat(file); {
+	case err == nil:
+		found = append(found, "info/grafts in the git folder: git gives a commit other parents than it has, and the scan refuses it: delete the file")
+	case !errors.Is(err, fs.ErrNotExist):
+		return nil, fmt.Errorf("the git folder's info/grafts cannot be looked for: %w", Bare(err))
+	}
+	shallow, err := g.Out(ctx, dir, "rev-parse", "--is-shallow-repository")
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(shallow) != "false" {
+		found = append(found, "the clone is shallow: git shows its oldest commits without their parents, and the scan refuses it: run git fetch --unshallow")
+	}
+	return found, nil
+}
+
 // Top is the root of the work tree dir lies in, absolute. A folder that is
 // in no work tree is an error.
 func (g Git) Top(ctx context.Context, dir string) (string, error) {

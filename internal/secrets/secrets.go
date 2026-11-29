@@ -1,6 +1,7 @@
-// Package secrets runs the caller's gitleaks over a repository's history, over
-// the commits of a range, or over the staged change, and is green only when
-// gitleaks ran, scanned what was asked and found nothing.
+// Package secrets runs the caller's gitleaks over every ref's history, over
+// the commits of a range or of one ref's history, over the staged change, or
+// over the work tree, and is green only when gitleaks ran, scanned what was
+// asked and found nothing. A run that names no mode is a usage error.
 //
 // Built on: the standard library, internal/gitrun (every git call, through
 // go-proc's proc.Run with gitenv.Env and gitenv.ReadArgs) and go-proc's
@@ -11,10 +12,20 @@
 // print, prints twice or prints as 0. For a range it holds gitleaks's count to
 // git's: gitleaks v8.30.1 counts the commits that add text, so the count to meet
 // is the commits of git log --text -p --diff-merges=first-parent <range> with a
-// line added, merges among them, and an empty range is red. The history of one
+// line added, merges among them. When both counts are 0 there is nothing to
+// scan, and that is green. hatch counts the commits that add a line rather
+// than those with a hunk, since gitleaks counts a commit that only deletes as
+// none, and a hunk count would be red on every delete. The history of one
 // ref is the log of its commit, every root included, held to the same count. A staged change
 // is that range of one temporary commit of the index on HEAD (an object, no ref,
-// index or work tree moved), so it has every guard of a range.
+// index or work tree moved), so it has every guard of a range. The work tree
+// (--tree) is the same: a root commit of the tree git stash create records, or
+// of HEAD's when nothing is changed, so an unstaged edit is read.
+// Nothing in the repository silences a finding: gitleaks runs with
+// --ignore-gitleaks-allow, and a .gitleaksignore in the work tree's root, which
+// gitleaks reads tracked or not, or at any path of what is scanned, and a path
+// holding gitleaks.toml, which its default allow-list skips, are refused. So
+// are a shallow clone and a grafts file, which cut the history both counts read.
 // Two things hid a secret from every mode, and are shut. The branch's own
 // .gitattributes could mark a file -diff or binary, and git then prints it as
 // binary and gitleaks reads nothing of it: every git call, gitleaks's own
@@ -30,7 +41,7 @@
 // no binary file. A clean image is green, as any file is.
 // Configured by: the caller. The gitleaks is the caller's pinned binary: the
 // one --gitleaks names, or "gitleaks" on PATH, with no other default and no
-// fetch. Its config is the caller's --config.
+// fetch. Each --config is a gitleaks pass of its own, and each must be green.
 package secrets
 
 import (
@@ -40,8 +51,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -63,20 +76,28 @@ const (
 	gitTimeout = 2 * time.Minute
 )
 
-const usage = `usage: hatch secrets [--range <base>..<head> | --ref <ref> | --staged] [--gitleaks <path>] [--config <file>] [--dir <folder>] [--timeout <duration>]
+const usage = `usage: hatch secrets (--all | --range <base>..<head> | --ref <ref> | --staged | --tree) [--gitleaks <path>] [--config <file>]... [--dir <folder>] [--timeout <duration>]
 
+One mode is named, and only one: a run with none is a usage error, so an empty variable in a
+caller's line cannot widen the scan.
+
+--all       scan the whole history of every ref
 --range     scan only the commits of <base>..<head>, and be red unless gitleaks scanned as many commits as
             git counts in it (a commit that adds no text is in neither count; a merge is, by its diff
-            against its first parent), or the range holds none
+            against its first parent)
 --ref       scan only the commits reachable from <ref> (a ref or a sha), every root included, under the
             count of --range; a name git knows as no commit is red
 --staged    scan only the staged change, as a range of one temporary commit of the index on HEAD (an
             object left for git gc; no ref, index or work tree moves), under the rules of --range
+--tree      scan the work tree's tracked files as they are on disk, unstaged edits included (git stash
+            create, or HEAD when nothing is changed), as one temporary root commit, under the rules of
+            --range; an untracked file is not read
 --gitleaks  the caller's pinned gitleaks: a path, or a name looked up on PATH (default gitleaks);
             hatch does not fetch it
---config    a gitleaks config, passed to it as --config
+--config    a gitleaks config, passed to it as --config; named again, each is a gitleaks pass of its
+            own over the same commits, and every pass must be green
 --dir       a folder of the repository to scan (default .)
---timeout   how long gitleaks may run (default 10m)
+--timeout   how long each gitleaks pass may run (default 10m)
 
 The attributes of the work tree and its branch are not read, so a .gitattributes cannot hide a file
 (git 2.42 or later is required: an older git is red by name). A merge is scanned by its own diff
@@ -85,21 +106,30 @@ against its first parent, so a secret written only in a merge's resolution is re
 A file git calls binary is read as text, as is any other, so a secret in an image or after a NUL
 byte is found.
 
-It runs gitleaks over the whole history of every ref (or what --range, --ref or --staged names), with
---redact, and is green only when gitleaks ran, scanned at least one commit (or the commits of the
-range or the ref, or the staged change's one) and found nothing. With --ref, a name git knows as no
-commit is red. Red, with its reason on stderr: git reports no commit; the
-repository's config sets format.pretty (gitleaks then reads no commit and exits 0); gitleaks is not
-found or does not start; gitleaks exits with anything but 0; gitleaks logs an error; its output does
-not hold one count of commits scanned; the count is 0, or for a range is not git's. Nothing a finding holds is printed beyond what
-gitleaks prints with --redact.
+Nothing silences a finding: gitleaks runs with --ignore-gitleaks-allow, so a gitleaks:allow comment
+is read as any line, and the scan is red on a .gitleaksignore in the work tree's root (gitleaks reads
+it, tracked or not) or at any path of what is scanned, and on any path of what is scanned that holds
+gitleaks.toml (gitleaks's default allow-list skips it unread). A shallow clone and a grafts file are
+red, since git then shows a history other than the one it holds.
+
+It runs gitleaks, with --redact, over what the mode names, and is green only when gitleaks ran,
+found nothing, and scanned what was asked: at least one commit with --all, and with any other mode
+as many commits as git counts. When both counts are 0 there is nothing to scan, and that is green,
+in one line. Red, with its reason on stderr: git reports no commit (--all); the repository's config
+sets format.pretty (gitleaks then reads no commit and exits 0); gitleaks is not found or does not
+start; gitleaks exits with anything but 0; gitleaks logs an error; its output does not hold one
+count of commits scanned; the count is 0 with --all, or is not git's. Nothing a finding holds is
+printed beyond what gitleaks prints with --redact.
 
 exit codes of hatch secrets:
-  0  green: gitleaks scanned at least one commit and found nothing
+  0  green: gitleaks found nothing in what it was asked to scan
   1  red, with its reason on stderr
-  2  a usage error (two of --range, --ref and --staged, a --range that is not <base>..<head>, or an empty --ref)
+  2  a usage error (no mode or two, a --range that is not <base>..<head>, or an empty --ref or --config)
   3  git not found on PATH
 `
+
+// modes is the line a run with no mode, or two, prints before the usage.
+const modes = "hatch secrets: name one mode: --all, --range <base>..<head>, --ref <ref>, --staged or --tree"
 
 var (
 	countLine = regexp.MustCompile(`(?m)\b([0-9]+) commits? scanned`)
@@ -107,20 +137,36 @@ var (
 	rangeForm = regexp.MustCompile(`^[^\s-][^\s]*\.\.[^\s.][^\s]*$`)
 )
 
+// configs is each --config the caller names, in order.
+type configs []string
+
+func (c *configs) String() string { return strings.Join(*c, " ") }
+
+func (c *configs) Set(s string) error {
+	if s == "" {
+		return errors.New("an empty --config")
+	}
+	*c = append(*c, s)
+	return nil
+}
+
 // Run runs hatch secrets and returns its exit code. It fails closed: a result
 // it cannot read is red, never green.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fl := flag.NewFlagSet("secrets", flag.ContinueOnError)
 	fl.SetOutput(io.Discard)
-	var gitleaks, config, dir, rng, ref string
-	var staged bool
+	var gitleaks, dir, rng, ref string
+	var cfgs configs
+	var all, staged, tree bool
 	timeout := 10 * time.Minute
 	fl.StringVar(&gitleaks, "gitleaks", "gitleaks", "")
-	fl.StringVar(&config, "config", "", "")
+	fl.Var(&cfgs, "config", "")
 	fl.StringVar(&dir, "dir", ".", "")
+	fl.BoolVar(&all, "all", false, "")
 	fl.StringVar(&rng, "range", "", "")
 	fl.StringVar(&ref, "ref", "", "")
 	fl.BoolVar(&staged, "staged", false, "")
+	fl.BoolVar(&tree, "tree", false, "")
 	fl.DurationVar(&timeout, "timeout", timeout, "")
 	if err := fl.Parse(args); err != nil || fl.NArg() > 0 || gitleaks == "" || timeout <= 0 {
 		fmt.Fprint(stderr, usage)
@@ -131,12 +177,20 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		ranged = ranged || f.Name == "range"
 		reffed = reffed || f.Name == "ref"
 	})
-	if ranged && (staged || strings.Contains(rng, "...") || !rangeForm.MatchString(rng)) {
+	named := 0
+	for _, on := range []bool{all, ranged, reffed, staged, tree} {
+		if on {
+			named++
+		}
+	}
+	// One mode, never none: v0.9.0 read every ref when none was named, so a
+	// caller's empty variable widened the scan without a word.
+	if named != 1 {
+		fmt.Fprintln(stderr, modes)
 		fmt.Fprint(stderr, usage)
 		return exitUsage
 	}
-	// --ref names one history, --range and --staged another: one is asked, never two.
-	if reffed && (ranged || staged || ref == "") {
+	if (ranged && (strings.Contains(rng, "...") || !rangeForm.MatchString(rng))) || (reffed && ref == "") {
 		fmt.Fprint(stderr, usage)
 		return exitUsage
 	}
@@ -154,19 +208,39 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return red("the folder is not in a git work tree, or git could not read it: %v", gitrun.Bare(err))
 	}
-	if staged || reffed {
-		// A staged change needs no commit, and a ref is checked by name below.
-		if reason := formatPretty(ctx, g, top); reason != "" {
+	// A history cut short or rejoined is not the one gitleaks would be asked
+	// to read: refused in names' words.
+	cut, err := g.Cut(ctx, top)
+	if err != nil {
+		return red("git could not say whether the clone is shallow or grafted: %v", gitrun.Bare(err))
+	}
+	if len(cut) > 0 {
+		return red("%s", strings.Join(cut, "; "))
+	}
+	// gitleaks reads a .gitleaksignore in the folder it scans whatever its
+	// mode, tracked or not, and with --config too, and drops each finding it
+	// names.
+	switch _, err := os.Lstat(filepath.Join(top, ".gitleaksignore")); {
+	case err == nil:
+		return red("a .gitleaksignore is in the work tree's root, and gitleaks v8.30.1 reads it, tracked or not, and drops each finding it names: delete it")
+	case !errors.Is(err, fs.ErrNotExist):
+		return red("the work tree's root cannot be looked at for a .gitleaksignore: %v", gitrun.Bare(err))
+	}
+	if all {
+		if reason := history(ctx, g, top); reason != "" {
 			return red("%s", reason)
 		}
-	} else if reason := history(ctx, g, top); reason != "" {
+	} else if reason := formatPretty(ctx, g, top); reason != "" {
+		// A staged change needs no commit, and a ref is checked by name below.
 		return red("%s", reason)
 	}
-	tree, err := attrTree(ctx, g, top)
+	attrs, err := attrTree(ctx, g, top)
 	if err != nil {
 		return red("%v", err)
 	}
-	if staged {
+	label := rng
+	switch {
+	case staged:
 		// The staged change is the diff of the index against HEAD: a commit
 		// of the index's tree on HEAD, made as an object and no more, is that
 		// diff as a range of one, which every guard of a range then holds.
@@ -174,10 +248,16 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		if rng, reason = stagedCommit(ctx, g, top); reason != "" {
 			return red("%s", reason)
 		}
-		ranged = true
-	}
-	label := rng
-	if reffed {
+		label = "the staged change"
+	case tree:
+		// The work tree as one root commit: its every tracked file is added
+		// text, held to the count of a range.
+		var reason string
+		if rng, reason = treeCommit(ctx, g, top); reason != "" {
+			return red("%s", reason)
+		}
+		label = "the work tree"
+	case reffed:
 		// The history of one ref is every commit reachable from it, every root
 		// included, which no <base>..<head> can name: the log of the commit
 		// alone. gitleaks and the count are given the commit's full name, never
@@ -186,85 +266,174 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		if reason != "" {
 			return red("%s", reason)
 		}
-		rng, label, ranged = c, ref, true
+		rng, label = c, ref
+	}
+	scope := []string{rng}
+	if all {
+		scope = []string{"--full-history", "--all"}
 	}
 	want := 0
-	if ranged {
-		n, err := rangeCount(ctx, g, top, tree, rng)
-		if err != nil {
+	if !all {
+		if want, err = rangeCount(ctx, g, top, attrs, rng); err != nil {
 			return red("%v", err)
 		}
-		if n < 1 && staged {
-			return red("nothing is staged that adds text, so there is nothing to scan")
-		}
-		if n < 1 && reffed {
-			return red("the history of %s holds no commit that adds text, so there is nothing to scan", label)
-		}
-		if n < 1 {
-			return red("the range %s holds no commit that adds text, so there is nothing to scan", rng)
-		}
-		want = n
+	}
+	if reason := ignoredPath(ctx, g, top, attrs, scope); reason != "" {
+		return red("%s", reason)
 	}
 	bin, err := find(gitleaks)
 	if err != nil {
 		return red("%v", err)
 	}
-	glArgs := []string{"git", "--no-banner", "--no-color", "--redact", "--verbose", "--exit-code", "1"}
+	passes := []string(cfgs)
+	if len(passes) == 0 {
+		passes = []string{""}
+	}
+	n := 0
+	for _, config := range passes {
+		pass := red
+		if len(passes) > 1 {
+			pass = func(format string, a ...any) int {
+				return red("with --config %s: "+format, append([]any{config}, a...)...)
+			}
+		}
+		var reason string
+		if n, reason = scan(ctx, bin, config, top, attrs, scope, timeout, stdout, stderr); reason != "" {
+			return pass("%s", reason)
+		}
+		if all && n < 1 {
+			return pass("gitleaks scanned 0 commits")
+		}
+		if !all && n != want {
+			return pass("gitleaks scanned %d commits of %s and git counts %d, so a commit went unread", n, label, want)
+		}
+	}
+	switch {
+	case !all && n == 0:
+		fmt.Fprintln(stdout, "hatch secrets: green, 0 commits add text: nothing to scan")
+	case staged || tree:
+		fmt.Fprintf(stdout, "hatch secrets: green, %s scanned, no secret found\n", label)
+	case len(passes) > 1:
+		fmt.Fprintf(stdout, "hatch secrets: green, %d commits scanned by each of %d configs, no secret found\n", n, len(passes))
+	default:
+		fmt.Fprintf(stdout, "hatch secrets: green, %d commits scanned, no secret found\n", n)
+	}
+	return exitGreen
+}
+
+// scan is one gitleaks pass over scope with config ("" for gitleaks's own) and
+// the count of commits it scanned, or the reason the pass is red. What gitleaks
+// printed goes through as it is: --redact is its own.
+func scan(ctx context.Context, bin, config, top, attrs string, scope []string, timeout time.Duration, stdout, stderr io.Writer) (int, string) {
+	args := []string{"git", "--no-banner", "--no-color", "--redact", "--verbose", "--exit-code", "1", "--ignore-gitleaks-allow"}
 	if config != "" {
 		abs, err := filepath.Abs(config)
 		if err != nil {
-			return red("the config path cannot be resolved: %v", gitrun.Bare(err))
+			return 0, "the config path cannot be resolved: " + gitrun.Bare(err).Error()
 		}
-		glArgs = append(glArgs, "--config", abs)
+		args = append(args, "--config", abs)
 	}
-	if ranged {
-		glArgs = append(glArgs, "--log-opts="+noFilters+" "+binaryAsText+" "+mergeDiffs+" "+rng, ".")
+	opts := []string{noFilters, binaryAsText, mergeDiffs}
+	if strings.HasPrefix(scope[0], "-") {
+		// --all: the log options of v0.9.0's run with no mode, in its order.
+		opts = append(scope, opts...)
 	} else {
-		glArgs = append(glArgs, "--log-opts=--full-history --all "+noFilters+" "+binaryAsText+" "+mergeDiffs, ".")
+		opts = append(opts, scope...)
 	}
+	args = append(args, "--log-opts="+strings.Join(opts, " "), ".")
 	res, err := proc.Run(ctx, proc.Cmd{
 		Path:      bin,
-		Args:      glArgs,
+		Args:      args,
 		Dir:       top,
-		Env:       gitenv.Env(proc.Bare(), "GIT_NO_REPLACE_OBJECTS=1", "GIT_ATTR_SOURCE="+tree),
+		Env:       gitenv.Env(proc.Bare(), "GIT_NO_REPLACE_OBJECTS=1", "GIT_ATTR_SOURCE="+attrs),
 		Timeout:   timeout,
 		MaxOutput: maxOutput,
 		// Windows refuses a run of no Drain: it bounds each read of the output
 		// after the kill, and gitleaks's own git is waited for.
 		Drain: 2 * time.Second,
 	})
-	// What gitleaks printed goes through as it is: --redact is its own.
 	_, _ = stdout.Write(res.Stdout)
 	_, _ = stderr.Write(res.Stderr)
 	if err != nil {
-		return red("gitleaks did not run to its end: %v", gitrun.Bare(err))
+		return 0, "gitleaks did not run to its end: " + gitrun.Bare(err).Error()
 	}
 	if res.Code != 0 {
-		return red("gitleaks exited %d: it found a secret, or failed", res.Code)
+		return 0, fmt.Sprintf("gitleaks exited %d: it found a secret, or failed", res.Code)
 	}
 	if errLine.Match(res.Stderr) || errLine.Match(res.Stdout) {
-		return red("gitleaks logged an error and exited 0, so what it read cannot be trusted")
+		return 0, "gitleaks logged an error and exited 0, so what it read cannot be trusted"
 	}
 	counts := countLine.FindAllSubmatch(append(append([]byte{}, res.Stderr...), res.Stdout...), -1)
 	if len(counts) != 1 {
-		return red("gitleaks's output holds %d counts of commits scanned, not one, so the count cannot be read", len(counts))
+		return 0, fmt.Sprintf("gitleaks's output holds %d counts of commits scanned, not one, so the count cannot be read", len(counts))
 	}
 	n, err := strconv.Atoi(string(counts[0][1]))
 	if err != nil {
-		return red("gitleaks's count of commits scanned cannot be read")
+		return 0, "gitleaks's count of commits scanned cannot be read"
 	}
-	if n < 1 {
-		return red("gitleaks scanned 0 commits")
+	return n, ""
+}
+
+// ignoredPath is why a path of what scope names would silence gitleaks, or "":
+// a .gitleaksignore at any path, and a path holding gitleaks.toml, which
+// gitleaks's default allow-list skips unread. Every path a commit of scope
+// adds, changes or deletes is read, a merge's against its first parent.
+func ignoredPath(ctx context.Context, g gitrun.Git, top, attrs string, scope []string) string {
+	g.MaxOutput = maxOutput
+	args := append([]string{"--attr-source=" + attrs, "log", mergeDiffs, "--no-renames", "--name-only", "-z", "--format="}, scope...)
+	res, err := g.Run(ctx, top, args...)
+	if err != nil {
+		return "git could not list the paths of what is scanned: " + gitrun.Bare(err).Error()
 	}
-	if ranged && n != want {
-		return red("gitleaks scanned %d commits of %s and git counts %d, so a commit went unread", n, label, want)
+	if res.Code != 0 {
+		return "git could not list the paths of what is scanned"
 	}
-	if staged {
-		fmt.Fprintln(stdout, "hatch secrets: green, the staged change scanned, no secret found")
-		return exitGreen
+	for _, p := range strings.Split(string(res.Stdout), "\x00") {
+		p = strings.Trim(p, "\n")
+		switch {
+		case p == "":
+		case path.Base(p) == ".gitleaksignore":
+			return fmt.Sprintf("%q is a .gitleaksignore in what is scanned, which gitleaks reads to drop findings, and the scan refuses one at any path: delete it", p)
+		case strings.Contains(p, "gitleaks.toml"):
+			return fmt.Sprintf("%q holds gitleaks.toml, which gitleaks's default allow-list skips unread, and the scan refuses it: rename it", p)
+		}
 	}
-	fmt.Fprintf(stdout, "hatch secrets: green, %d commits scanned, no secret found\n", n)
-	return exitGreen
+	return ""
+}
+
+// treeCommit is a root commit of the work tree's tracked files as they are on
+// disk, unstaged edits included: the tree of git stash create, or of HEAD when
+// nothing is changed. It is an object and no more: no ref, stash or work tree
+// moves. A reason is why it cannot be made.
+func treeCommit(ctx context.Context, g gitrun.Git, top string) (string, string) {
+	res, err := g.Run(ctx, top, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	if err != nil {
+		return "", "git could not read HEAD: " + gitrun.Bare(err).Error()
+	}
+	if res.Code != 0 {
+		return "", "git reports no commit in this repository, so there is no work tree to record"
+	}
+	ident := []string{"-c", "user.name=hatch", "-c", "user.email=hatch@localhost", "-c", "commit.gpgsign=false"}
+	res, err = g.Run(ctx, top, append(ident, "stash", "create")...)
+	if err != nil {
+		return "", "git could not record the work tree: " + gitrun.Bare(err).Error()
+	}
+	if res.Code != 0 {
+		return "", "git could not record the work tree (git stash create), so it cannot be scanned"
+	}
+	from := strings.TrimSpace(string(res.Stdout))
+	if from == "" {
+		from = "HEAD"
+	}
+	t, err := g.Out(ctx, top, "rev-parse", "--verify", "--end-of-options", from+"^{tree}")
+	if err != nil {
+		return "", "git could not read the work tree's tree: " + gitrun.Bare(err).Error()
+	}
+	c, err := g.Out(ctx, top, append(ident, "commit-tree", strings.TrimSpace(t), "-m", "hatch secrets: the work tree")...)
+	if err != nil {
+		return "", "git could not make the commit of the work tree: " + gitrun.Bare(err).Error()
+	}
+	return strings.TrimSpace(c), ""
 }
 
 // stagedCommit is the range of a commit of the index's tree on HEAD (alone,
