@@ -3,7 +3,8 @@
 // Built on: internal/budget and internal/tests, and through them the standard
 // library and go-proc.
 // Adds: the commands, budget, tests, names, runs, secrets, age, tag and writes, and their exit codes.
-// Configured by: the calling project, through the flags of each command.
+// Configured by: the calling project, through the flags of each command, and
+// for hatch names the trusted mounts in HATCH_MOUNTS.
 package main
 
 import (
@@ -80,7 +81,18 @@ func run(ctx context.Context, args []string) int {
 	case "age":
 		return age.Run(ctx, args[1:], time.Now(), os.Stdout, os.Stderr)
 	case "names":
-		return names.Run(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr)
+		// The trusted mounts are read here, from hatch's own variable, so a
+		// wrong one refuses a scan before any file is read. hatch names hash
+		// reads no file, and no mount.
+		if len(args) > 1 && args[1] == "hash" {
+			return names.Run(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr)
+		}
+		mounts, err := names.Mounts(os.Getenv(names.MountsVar))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "hatch names: %v\n", err)
+			return 2
+		}
+		return names.Run(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr, mounts...)
 	default:
 		fmt.Fprintf(os.Stderr, "hatch: unknown command %q\n", args[0])
 		return 2

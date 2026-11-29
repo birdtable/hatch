@@ -314,8 +314,8 @@ func TestOutsideTreeRefusesAListInTheTree(t *testing.T) {
 	if code != 2 || !strings.Contains(out, "inside the work tree") {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
-	if code, out := runNames(t, "", "--list", list, "--dir", dir, "--branch"); code != 0 {
-		t.Fatalf("a list in the tree without the flag: exit %d\n%s", code, out)
+	if code, out := runNames(t, "", "--list", list, "--dir", dir, "--branch"); code != 2 || !strings.Contains(out, "inside the work tree") {
+		t.Fatalf("a list in the tree without the flag: exit %d, want 2\n%s", code, out)
 	}
 	outside := listFile(t, wordOne)
 	if code, out := runNames(t, "", "--list", outside, "--outside-tree", "--dir", dir, "--branch"); code != 0 {
@@ -417,13 +417,6 @@ func TestAHistoryGitShowsOtherwiseIsRefused(t *testing.T) {
 			t.Errorf("exit %d: %s", code, out)
 		}
 	})
-	t.Run("a head on no branch", func(t *testing.T) {
-		dir, _ := two()
-		gitT(t, dir, "checkout", "-q", "--detach")
-		if code, out := runNames(t, "", "--list", list, "--dir", dir, "--branch"); code != 2 {
-			t.Errorf("exit %d, want 2: %s", code, out)
-		}
-	})
 	t.Run("a log that is not git's count", func(t *testing.T) {
 		if err := sameCount(2, 2); err != nil {
 			t.Errorf("equal counts: %v", err)
@@ -470,26 +463,5 @@ func TestAnEmptyFileWhosePathHoldsANameIsFoundInTheHistory(t *testing.T) {
 		if code != 1 || !strings.Contains(out, "in the path it writes") {
 			t.Errorf("%v: exit %d, want 1 and a path it writes\n%s", args, code, out)
 		}
-	}
-}
-
-// A tracked file that is gone from disk and still in git is a surface that cannot be read: exit 2, with its path
-// masked, never a pass for the body HEAD holds.
-//
-// What it costs when this fails: deleting a file from the work tree hides its committed name from --tree.
-func TestATrackedFileGoneFromDiskIsAnUnreadSurface(t *testing.T) {
-	list := listFile(t, wordOne)
-	dir := repo(t)
-	write(t, dir, wordOne+".md", "see "+wordOne+"\n")
-	commitAll(t, dir, "a body")
-	if code, _ := runNames(t, "", "--list", list, "--dir", dir, "--tree"); code != 1 {
-		t.Fatalf("the file on disk: exit %d, want 1", code)
-	}
-	if err := os.Remove(filepath.Join(dir, wordOne+".md")); err != nil {
-		t.Fatal(err)
-	}
-	code, out := runNames(t, "", "--list", list, "--dir", dir, "--tree")
-	if code != 2 || !strings.Contains(out, "gone from disk") || !strings.Contains(out, "<name>") {
-		t.Errorf("the file gone: exit %d, want 2 and its masked path\n%s", code, out)
 	}
 }

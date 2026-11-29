@@ -25,9 +25,12 @@ type want struct {
 
 // read reads the surfaces w names from the repository dir lies in. It fails
 // closed: a folder in no work tree, a tree of no tracked file, a file that
-// cannot be read, a HEAD on no branch when the branch is asked for, a base
-// that is no commit of the clone and a log git's own count does not match
-// are each an error, never an empty read.
+// cannot be read, a base that is no commit of the clone and a log git's own
+// count does not match are each an error, never an empty read. A tracked
+// file gone from disk is left out of the files read, as a scan of the tree
+// on disk reads it, and its path is still judged. A HEAD on no branch, as a
+// pull request's checkout is, has no branch name to read, and the branch is
+// left "".
 func (s scanner) read(ctx context.Context, dir string, w want) (taken, error) {
 	var t taken
 	top, err := s.git.Top(ctx, dir)
@@ -50,17 +53,12 @@ func (s scanner) read(ctx context.Context, dir string, w want) (taken, error) {
 			}
 			if ok {
 				t.files[p] = data
-			} else if gitrun.Gone(top, p) {
-				t.missing = append(t.missing, p)
 			}
 		}
 	}
 	if w.branch {
 		if t.branch, err = s.branch(ctx, top); err != nil {
 			return t, err
-		}
-		if t.branch == "" {
-			return t, errors.New("HEAD is on no branch, so --branch has nothing to read: give the branch's name on --stdin")
 		}
 	}
 	if w.base != "" {

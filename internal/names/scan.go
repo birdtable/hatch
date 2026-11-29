@@ -51,13 +51,11 @@ type commit struct {
 // taken is what a scan read of each surface it was asked for.
 type taken struct {
 	// tree is whether the tree was read; paths is every path git tracks, in
-	// git's order, and files the body of each that is a file on disk.
+	// git's order, and files the body of each that is a file on disk: a
+	// tracked path gone from disk has no body here.
 	tree  bool
 	paths []string
 	files map[string][]byte
-	// missing is each tracked path that is no longer on disk: git holds a
-	// body the scan cannot read, so the surface is unread.
-	missing []string
 	// branch is the branch HEAD is on, "" when the surface was not asked for.
 	branch string
 	// commits are the commits past the base, newest first: none when
