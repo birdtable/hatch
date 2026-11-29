@@ -9,25 +9,40 @@ import (
 	"time"
 )
 
-// A member is one step of a tier: it writes what it prints on the two streams and returns an exit code.
-type member func(ctx context.Context, stdout, stderr io.Writer) int
+// A member is one step of a tier: run writes what it prints on the two streams and returns an exit code. A
+// member that is one go command also holds that command and its deadline, which a row holds to the Taskfile's
+// task of the same name.
+type member struct {
+	run     func(ctx context.Context, stdout, stderr io.Writer) int
+	goArgs  []string
+	timeout time.Duration
+}
+
+// step is a member that runs f.
+func step(f func(ctx context.Context, stdout, stderr io.Writer) int) member {
+	return member{run: f}
+}
 
 // goStep is a member that runs `go` with args, under a deadline.
 func goStep(timeout time.Duration, args ...string) member {
-	return func(ctx context.Context, stdout, stderr io.Writer) int {
-		code, err := start(ctx, "go", "", nil, timeout, stdout, stderr, args...)
-		return finish(code, err, stderr)
+	return member{
+		run: func(ctx context.Context, stdout, stderr io.Writer) int {
+			code, err := start(ctx, "go", "", nil, timeout, stdout, stderr, args...)
+			return finish(code, err, stderr)
+		},
+		goArgs:  args,
+		timeout: timeout,
 	}
 }
 
 // The members of the tiers, each the step the Taskfile's task of the same name is. lint, taskfile and
-// second-consumer repeat the command their Taskfile task holds, and a row holds the two equal.
+// second-consumer repeat the command their Taskfile task holds, and a row holds the two equal, deadline and all.
 var members = map[string]member{
-	"fmt":             func(ctx context.Context, o, e io.Writer) int { return formatted(ctx, ".", o, e) },
-	"vet":             func(ctx context.Context, o, e io.Writer) int { return eachSystem(ctx, "vet", o, e) },
-	"build":           func(ctx context.Context, o, e io.Writer) int { return eachSystem(ctx, "build", o, e) },
-	"test":            races,
-	"test-push":       pushRaces,
+	"fmt":             step(func(ctx context.Context, o, e io.Writer) int { return formatted(ctx, ".", o, e) }),
+	"vet":             step(func(ctx context.Context, o, e io.Writer) int { return eachSystem(ctx, "vet", o, e) }),
+	"build":           step(func(ctx context.Context, o, e io.Writer) int { return eachSystem(ctx, "build", o, e) }),
+	"test":            step(races),
+	"test-push":       step(pushRaces),
 	"lint":            goStep(lintTimeout, lintArgs...),
 	"taskfile":        goStep(5*time.Minute, taskfileArgs...),
 	"second-consumer": goStep(5*time.Minute, secondConsumerArgs...),
@@ -80,7 +95,7 @@ func together(ctx context.Context, names []string, table map[string]member, stdo
 		go func() {
 			defer wg.Done()
 			fmt.Fprintf(out, "gates: %s\n", name)
-			if codes[i] = m(ctx, out, errs); codes[i] != 0 {
+			if codes[i] = m.run(ctx, out, errs); codes[i] != 0 {
 				cancel()
 			}
 		}()

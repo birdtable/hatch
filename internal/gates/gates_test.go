@@ -145,25 +145,25 @@ func TestTheMembersOfATierAreTheTaskfilesTasks(t *testing.T) {
 	if err := yaml.Unmarshal(data, &file); err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]struct {
-		args    []string
-		timeout time.Duration
-	}{
-		"lint":            {lintArgs, lintTimeout},
-		"taskfile":        {taskfileArgs, 5 * time.Minute},
-		"second-consumer": {secondConsumerArgs, 5 * time.Minute},
-	} {
+	// The command and the deadline are read from the member the tier runs, not from the values it was
+	// built from, so a member built with another deadline is red here.
+	for _, name := range []string{"lint", "taskfile", "second-consumer"} {
+		m := members[name]
+		if m.goArgs == nil {
+			t.Errorf("member %s is not one go command", name)
+			continue
+		}
 		task, ok := file.Tasks[name]
 		if !ok || len(task.Cmds) != 1 {
 			t.Errorf("task %s: want one command in Taskfile.yml", name)
 			continue
 		}
 		got := strings.ReplaceAll(task.Cmds[0].Cmd, "'", "")
-		if wantCmd := "go " + strings.Join(want.args, " "); got != wantCmd {
+		if wantCmd := "go " + strings.Join(m.goArgs, " "); got != wantCmd {
 			t.Errorf("task %s holds %q, the tier's member %q", name, got, wantCmd)
 		}
-		if d, err := time.ParseDuration(task.Cmds[0].Timeout); err != nil || d != want.timeout {
-			t.Errorf("task %s has timeout %q, the tier's member %v", name, task.Cmds[0].Timeout, want.timeout)
+		if d, err := time.ParseDuration(task.Cmds[0].Timeout); err != nil || d != m.timeout {
+			t.Errorf("task %s has timeout %q, the tier's member %v", name, task.Cmds[0].Timeout, m.timeout)
 		}
 	}
 	for tier, names := range tiers {
@@ -188,10 +188,10 @@ func TestTheMembersOfATierAreTheTaskfilesTasks(t *testing.T) {
 // one has already made pointless.
 func TestATierRunsItsMembersTogetherAndStopsAtAFailure(t *testing.T) {
 	t.Parallel()
-	pass := func(_ context.Context, o, _ io.Writer) int { fmt.Fprintln(o, "ran"); return 0 }
-	fail := func(context.Context, io.Writer, io.Writer) int { return 1 }
+	pass := step(func(_ context.Context, o, _ io.Writer) int { fmt.Fprintln(o, "ran"); return 0 })
+	fail := step(func(context.Context, io.Writer, io.Writer) int { return 1 })
 	var cancelled atomic.Bool
-	wait := func(ctx context.Context, _, _ io.Writer) int {
+	wait := step(func(ctx context.Context, _, _ io.Writer) int {
 		select {
 		case <-ctx.Done():
 			cancelled.Store(true)
@@ -199,7 +199,7 @@ func TestATierRunsItsMembersTogetherAndStopsAtAFailure(t *testing.T) {
 		case <-time.After(30 * time.Second):
 			return 0
 		}
-	}
+	})
 	var out, errb bytes.Buffer
 	if code := together(context.Background(), []string{"a", "b"}, map[string]member{"a": pass, "b": pass}, &out, &errb); code != 0 || strings.Count(out.String(), "ran") != 2 {
 		t.Errorf("two members that pass: exit %d\n%s", code, out.String())
