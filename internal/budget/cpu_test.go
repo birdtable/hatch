@@ -77,13 +77,17 @@ func TestHelperProcess(t *testing.T) {
 	case "mark":
 		os.WriteFile(args[1], []byte("ran"), 0o644)
 	case "orphan":
-		// A grandchild that this process does not wait for, and that outlives it.
+		// A grandchild that this process does not wait for, and that outlives it: it hangs, so it is still
+		// there when go-proc lists the tree, however slow the runner, and dies with the tree's kill.
 		// The grandchild must stay in this process group and go unwaited for, which proc.Run does not do.
-		p, err := os.StartProcess(os.Args[0], []string{os.Args[0], "-test.run=^TestHelperProcess$", "--", "sleep"}, &os.ProcAttr{}) //nolint:forbidigo // a row's own orphan, that no proc call makes
+		p, err := os.StartProcess(os.Args[0], []string{os.Args[0], "-test.run=^TestHelperProcess$", "--", "hang"}, &os.ProcAttr{}) //nolint:forbidigo // a row's own orphan, that no proc call makes
 		if err != nil {
 			os.Exit(4)
 		}
 		p.Release()
+		if len(args) > 1 && args[1] == "fail" {
+			os.Exit(7)
+		}
 	}
 }
 
