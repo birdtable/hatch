@@ -115,6 +115,21 @@ func archiveKind(name string) (kind, stem string) {
 	return "", name
 }
 
+// unread are the names, in any case, of archives of many entries this check does not read: a green
+// would leave their entries unchecked.
+var unread = []string{".tgz", ".tar", ".tar.xz", ".txz", ".tar.zst", ".tzst", ".tar.bz2", ".tbz2", ".tbz", ".7z", ".rar"}
+
+// unreadArchive is the kind of archive, of those not read, that name says, or "".
+func unreadArchive(name string) string {
+	low := fold(name)
+	for _, s := range unread {
+		if strings.HasSuffix(low, s) {
+			return s
+		}
+	}
+	return ""
+}
+
 // checkArchive holds the bytes of one archive to the entry rules, as kind reads it.
 func checkArchive(kind string, data []byte, lim limits, wrap string) (int, error) {
 	e := newEntries(lim, wrap)

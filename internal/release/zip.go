@@ -29,6 +29,19 @@ const (
 	flagDescriptor = 1 << 3
 )
 
+// The extra blocks a zip entry may hold: the ones Go's writer and the usual zip tools emit, each
+// only a file's times or owner (APPNOTE 4.5, and Info-ZIP's extra.fld). Any other id is red, and
+// the Info-ZIP Unicode Path and Unicode Comment by name: archive/zip never reads a Unicode Path,
+// while libarchive and 7-Zip unpack the entry under the name it holds, so the name held to the
+// entry rules would not be the one written.
+const (
+	extraNTFS           = 0x000a
+	extraTime           = 0x5455
+	extraUnix           = 0x7875
+	extraUnicodePath    = 0x7075
+	extraUnicodeComment = 0x6375
+)
+
 // central is what one central-directory record says of its entry.
 type central struct {
 	name         []byte
@@ -43,7 +56,8 @@ type central struct {
 // central directory only, so the file's layout is walked here first: one end record, at the very
 // end, with no comment; the central directory just before it (and before a zip64 end and its
 // locator, when the count needs them); each central record's local header at its offset, with
-// the same name, flags, method, CRC and sizes; and the local records, data and descriptors tiling
+// the same name, flags, method, CRC and sizes; each extra field, local and central, of allowed
+// blocks only; and the local records, data and descriptors tiling
 // the file from offset 0 to the central directory, with no gap and no overlap. Only then is each
 // entry read, through archive/zip, which holds its CRC-32.
 func checkZip(data []byte, e *entries) error {
@@ -167,6 +181,9 @@ func zipDirectory(data []byte, most int) ([]central, int, error) {
 		if c.csize == 0xffffffff || c.usize == 0xffffffff || c.offset == 0xffffffff {
 			return nil, 0, fmt.Errorf("the entry %q has zip64 sizes, which no entry under the caps needs", c.name)
 		}
+		if err := zipExtra(r[centralLen+nameLen : centralLen+nameLen+extraLen]); err != nil {
+			return nil, 0, fmt.Errorf("the central record of %q: %w", c.name, err)
+		}
 		if c.flags&flagEncrypted != 0 {
 			return nil, 0, fmt.Errorf("the entry %q is encrypted", c.name)
 		}
@@ -209,6 +226,9 @@ func zipTiles(data []byte, dir []central, cdStart int) error {
 		if body > cdStart || !bytes.Equal(data[at+localLen:at+localLen+nameLen], c.name) {
 			return fmt.Errorf("the local header at %d does not name %q", at, c.name)
 		}
+		if err := zipExtra(data[at+localLen+nameLen : body]); err != nil {
+			return fmt.Errorf("the local header of %q: %w", c.name, err)
+		}
 		if le16(r, 6) != c.flags || le16(r, 8) != c.method {
 			return fmt.Errorf("the local header of %q differs from its central record in flags or method", c.name)
 		}
@@ -229,6 +249,31 @@ func zipTiles(data []byte, dir []central, cdStart int) error {
 	}
 	if at != cdStart {
 		return fmt.Errorf("%d bytes lie between the last local record and the central directory", cdStart-at)
+	}
+	return nil
+}
+
+// zipExtra holds one extra field to a run of blocks, each a 2-byte id, a 2-byte length and that
+// many bytes, that tiles it exactly, each block of an allowed id.
+func zipExtra(extra []byte) error {
+	for p := 0; p < len(extra); {
+		if p+4 > len(extra) {
+			return fmt.Errorf("its extra field ends in %d bytes that are no block", len(extra)-p)
+		}
+		id, size := le16(extra, p), int(le16(extra, p+2))
+		if p+4+size > len(extra) {
+			return fmt.Errorf("its extra block 0x%04x runs past the extra field", id)
+		}
+		switch id {
+		case extraNTFS, extraTime, extraUnix:
+		case extraUnicodePath:
+			return errors.New("it holds an Info-ZIP Unicode Path extra block (0x7075), a second name an unpacker writes the entry under")
+		case extraUnicodeComment:
+			return errors.New("it holds an Info-ZIP Unicode Comment extra block (0x6375)")
+		default:
+			return fmt.Errorf("it holds the extra block 0x%04x, not one of 0x000a, 0x5455 and 0x7875", id)
+		}
+		p += 4 + size
 	}
 	return nil
 }

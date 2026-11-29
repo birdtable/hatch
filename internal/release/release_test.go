@@ -205,6 +205,26 @@ func TestTheFolderAgreesWithItsChecksumFile(t *testing.T) {
 		code, _, stderr := check(t, d, nil, "--held", "*.tar.gz", "a.tar.gz")
 		wantRed(t, code, stderr, "X.TAR.GZ matches --held and has no line")
 	})
+	t.Run("unlisted archive with no --held", func(t *testing.T) {
+		for _, name := range []string{"b.tar.gz", "B.ZIP"} {
+			d := dist(t, map[string][]byte{"a.tar.gz": a, name: b}, "a.tar.gz")
+			code, _, stderr := check(t, d, nil, "a.tar.gz")
+			wantRed(t, code, stderr, name+" matches --held and has no line")
+		}
+	})
+	t.Run("a --held replaces the default", func(t *testing.T) {
+		d := dist(t, map[string][]byte{"a.tar.gz": a, "b.tar.gz": b}, "a.tar.gz")
+		if code, _, stderr := check(t, d, nil, "--held", "*.none", "a.tar.gz"); code != exitGreen {
+			t.Fatalf("code %d:\n%s", code, stderr)
+		}
+	})
+	t.Run("an archive of a kind not read", func(t *testing.T) {
+		for _, name := range []string{"a.tgz", "a.TAR.XZ", "a.7z"} {
+			d := dist(t, map[string][]byte{name: a}, name)
+			code, _, stderr := check(t, d, nil, name)
+			wantRed(t, code, stderr, "which this check does not read")
+		}
+	})
 	t.Run("artifact named twice by case", func(t *testing.T) {
 		d := dist(t, map[string][]byte{"a.tar.gz": a}, "a.tar.gz")
 		code, _, stderr := check(t, d, nil, "a.tar.gz", "A.tar.gz")
@@ -422,6 +442,80 @@ func TestZipIsWalkedRecordByRecord(t *testing.T) {
 	t.Run("not a zip", func(t *testing.T) {
 		code, _, stderr := one(t, "a.zip", []byte("plain text, not an archive"), nil)
 		wantRed(t, code, stderr, "does not end in its end record")
+	})
+}
+
+// TestZipExtraFieldsHoldAllowedBlocksOnly: each extra field, local and central, is a run of
+// blocks that tiles it, each an NTFS time, an extended time or a Unix owner. A Unicode Path, the second
+// name bsdtar and 7-Zip unpack an entry under, is red in either place, as is a Unicode Comment, a block
+// of any other id, and a field a block runs past or a short tail is left in.
+func TestZipExtraFieldsHoldAllowedBlocksOnly(t *testing.T) {
+	// extraZip writes one entry, a, whose local and central extra fields each hold field.
+	extraZip := func(t *testing.T, field []byte) []byte {
+		t.Helper()
+		var b bytes.Buffer
+		zw := zip.NewWriter(&b)
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: "a", Method: zip.Store, Extra: field})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(w, "x"); err != nil {
+			t.Fatal(err)
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	block := func(id uint16, body string) []byte {
+		return append(binary.LittleEndian.AppendUint16(binary.LittleEndian.AppendUint16(nil, id), uint16(len(body))), body...)
+	}
+	// setID puts id as the first block's id in the local extra field, the central one, or both.
+	setID := func(data []byte, id uint16, local, central bool) []byte {
+		if local {
+			binary.LittleEndian.PutUint16(data[localLen+1:], id)
+		}
+		if central {
+			cd := int(le32(data, len(data)-endLen+16))
+			binary.LittleEndian.PutUint16(data[cd+centralLen+1:], id)
+		}
+		return data
+	}
+	for _, id := range []uint16{0x000a, 0x5455, 0x7875} {
+		data := extraZip(t, append(block(id, "abcde"), block(0x5455, "\x01wxyz")...))
+		if code, _, stderr := one(t, "a.zip", data, nil); code != exitGreen {
+			t.Errorf("extra block 0x%04x: code %d:\n%s", id, code, stderr)
+		}
+	}
+	for _, tc := range []struct {
+		name           string
+		id             uint16
+		local, central bool
+		place, has     string
+	}{
+		{"Unicode Path, local", 0x7075, true, false, "the local header", "Unicode Path"},
+		{"Unicode Path, central", 0x7075, false, true, "the central record", "Unicode Path"},
+		{"Unicode Comment, local", 0x6375, true, false, "the local header", "Unicode Comment"},
+		{"Unicode Comment, central", 0x6375, false, true, "the central record", "Unicode Comment"},
+		{"another id, local", 0x9901, true, false, "the local header", "extra block 0x9901"},
+		{"another id, central", 0x9901, false, true, "the central record", "extra block 0x9901"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := setID(extraZip(t, block(0x5455, "\x01wxyz")), tc.id, tc.local, tc.central)
+			code, _, stderr := one(t, "a.zip", data, nil)
+			wantRed(t, code, stderr, tc.place+` of "a": `)
+			wantRed(t, code, stderr, tc.has)
+		})
+	}
+	t.Run("a block runs past the field", func(t *testing.T) {
+		field := block(0x5455, "\x01wxyz")
+		field[2] = 9
+		code, _, stderr := one(t, "a.zip", extraZip(t, field), nil)
+		wantRed(t, code, stderr, "runs past the extra field")
+	})
+	t.Run("a tail that is no block", func(t *testing.T) {
+		code, _, stderr := one(t, "a.zip", extraZip(t, append(block(0x5455, "\x01wxyz"), 0x55, 0x54)), nil)
+		wantRed(t, code, stderr, "bytes that are no block")
 	})
 }
 

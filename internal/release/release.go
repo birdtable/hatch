@@ -39,8 +39,9 @@ const usage = `usage: hatch release check --dist <dir> [--sums <name>] [--held <
 
 Holds the artifacts in --dist to the checksum file there (default checksums.txt), both ways: every
 artifact named has a line, every line is an artifact named, and every file in --dist a --held
-pattern matches, in any case, has a line. Each artifact is read once from the file opened, never
-through a link, and held to its sha256; a .tar.gz or .zip is then read entry by entry:
+pattern matches, in any case, has a line (*.tar.gz and *.zip when no --held is given). Each
+artifact is read once from the file opened, never through a link, and held to its sha256; a
+.tar.gz or .zip is then read entry by entry:
   - every name, of an artifact and of each part of an entry, is ASCII letters, digits and ._+-
     only, not . or .., not ending in a dot, and no reserved Windows name (CON, NUL, COM1, ...);
     no two are the same in any case
@@ -50,6 +51,8 @@ through a link, and held to its sha256; a .tar.gz or .zip is then read entry by 
   - a .zip's local records tile it from its first byte to its central directory and agree with it,
     and its end record is its last bytes, with no comment
   - with --wrapped, every entry is under the folder named as the archive without .tar.gz or .zip
+An artifact named as an archive of another kind (.tgz, .tar.xz, .7z, ...) is red: its entries
+would go unread.
 A green says the folder is consistent and its entries safe; it is not provenance.
 
 Exit codes:
@@ -101,7 +104,7 @@ func parse(args []string, stderr io.Writer) (job, error) {
 	fl.Usage = func() {}
 	fl.StringVar(&j.dist, "dist", "", "the folder the release was built into")
 	fl.StringVar(&j.sums, "sums", "checksums.txt", "the checksum file's name in --dist")
-	fl.Var(&held, "held", "a pattern of names in --dist that must each have a line (repeatable)")
+	fl.Var(&held, "held", "a pattern of names in --dist that must each have a line (repeatable; *.tar.gz and *.zip when none is given)")
 	fl.BoolVar(&j.wrapped, "wrapped", false, "every entry is under the folder named as its archive")
 	words, err := interspersed(fl, args)
 	if err != nil {
@@ -120,6 +123,9 @@ func parse(args []string, stderr io.Writer) (job, error) {
 		if _, err := path.Match(p, ""); err != nil || strings.Contains(p, "/") {
 			return j, fmt.Errorf("--held %q is not a pattern of one name", p)
 		}
+	}
+	if len(held) == 0 {
+		held = patterns{"*.tar.gz", "*.zip"}
 	}
 	j.held = held
 	j.artifacts = words
@@ -232,6 +238,10 @@ func run(ctx context.Context, j job, stdout, stderr io.Writer) int {
 			continue
 		}
 		kind, stem := archiveKind(a)
+		if other := unreadArchive(a); kind == "" && other != "" {
+			fail("the artifact %s is a %s archive, which this check does not read: only .tar.gz and .zip", a, other)
+			continue
+		}
 		if kind == "" {
 			fmt.Fprintf(stdout, "release: %s sha256 %s, not an archive\n", a, got)
 			continue
