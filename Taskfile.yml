@@ -16,13 +16,13 @@ tasks:
       - go tool -modfile=tools/task.mod task --list
 
   hooks:
-    desc: arm this clone, once - core.hooksPath set to hooks/ and to nothing else; its worktrees inherit it
+    desc: arm this clone, and again after main moves - origin/main's hooks/ installed in the git dir, core.hooksPath there; its worktrees inherit it
     cmds:
       - cmd: go run ./cmd/hatch hook arm
         timeout: 5m
 
   armed:
-    desc: is this clone armed - core.hooksPath is exactly hooks, and both hooks are committed as programs
+    desc: is this clone armed - core.hooksPath is the install alone, and it holds origin/main's hooks exactly
     cmds:
       - cmd: go run ./cmd/hatch hook armed
         timeout: 5m

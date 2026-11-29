@@ -2,23 +2,62 @@ package hook
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/birdtable/go-proc/gitenv"
+	"github.com/birdtable/go-proc/proc"
 )
 
-// armTree is a clone with both hooks committed as programs and no
-// core.hooksPath: the top of its work tree.
+const (
+	mainPreCommit = "#!/bin/sh\nexit 0\n"
+	mainPrePush   = "#!/bin/sh\nexit 0\n# main's\n"
+)
+
+// armTree is a clone with both hooks committed as programs, origin/main at
+// its commit, and no core.hooksPath: the top of its work tree.
 func armTree(t *testing.T) string {
 	t.Helper()
 	top := t.TempDir()
 	gitT(t, top, "init", "-q", "-b", "main")
-	put(t, top, "hooks/pre-commit", "#!/bin/sh\n")
-	put(t, top, "hooks/pre-push", "#!/bin/sh\n")
+	putHook(t, top, "pre-commit", mainPreCommit)
+	putHook(t, top, "pre-push", mainPrePush)
 	gitT(t, top, "add", "-A")
 	gitT(t, top, "update-index", "--chmod=+x", "hooks/pre-commit", "hooks/pre-push")
 	gitT(t, top, "commit", "-q", "-m", "hooks")
+	fetched(t, top)
 	return top
+}
+
+// fetched moves origin/main to HEAD, as a fetch of a main at HEAD would.
+func fetched(t *testing.T, top string) {
+	t.Helper()
+	gitT(t, top, "update-ref", "refs/remotes/origin/main", "HEAD")
+}
+
+// putHook writes hooks/name in top as a program, as git would check it out,
+// so the work tree's mode is the index's.
+func putHook(t *testing.T, top, name, body string) {
+	t.Helper()
+	put(t, top, "hooks/"+name, body)
+	must(t, os.Chmod(filepath.Join(top, "hooks", name), 0o755))
+}
+
+// commitAll commits every change of top as it stands, with no hook.
+func commitAll(t *testing.T, top, msg string) {
+	t.Helper()
+	gitT(t, top, "add", "-A")
+	gitT(t, top, "commit", "-q", "-m", msg)
+}
+
+// installedOf is the folder arm installs into: hatch-hooks in the clone's
+// git dir, as git names it.
+func installedOf(t *testing.T, top string) string {
+	t.Helper()
+	return filepath.Join(filepath.FromSlash(gitOut(t, top, "rev-parse", "--path-format=absolute", "--git-common-dir")), "hatch-hooks")
 }
 
 // hooksPathOf is core.hooksPath as the clone's own config holds it, each
@@ -38,51 +77,192 @@ func hooksPathOf(t *testing.T, top string) string {
 	return strings.Join(vals, "\n")
 }
 
-// TestArmSetsTheHooksFolderAndArmedProvesIt: an unarmed clone is not armed,
-// exit 1, with the fix; arm sets core.hooksPath to hooks in the clone's own
-// config; armed then answers 0, and arm again changes nothing.
-func TestArmSetsTheHooksFolderAndArmedProvesIt(t *testing.T) {
-	t.Parallel()
-	top := armTree(t)
-	if code, out := hookRun(t, top, baseEnv(), "", "armed"); code != exitNotArmed || !strings.Contains(out, "core.hooksPath is unset") || !strings.Contains(out, "run hatch hook arm") {
-		t.Errorf("armed before arm: exit %d, want %d and the fix:\n%s", code, exitNotArmed, out)
+// hooked runs git in dir as a person would, the hooks core.hooksPath names
+// and all, with no config of the host's.
+func hooked(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git is not on PATH")
 	}
-	for i := range 2 {
-		if code, out := hookRun(t, top, baseEnv(), "", "arm"); code != exitDone || !strings.Contains(out, "armed:") {
-			t.Fatalf("arm, run %d: exit %d:\n%s", i+1, code, out)
-		}
-		if got := hooksPathOf(t, top); got != "hooks" {
-			t.Errorf("arm, run %d: core.hooksPath is %q, want hooks", i+1, got)
-		}
-	}
-	if code, out := hookRun(t, top, baseEnv(), "", "armed"); code != exitDone {
-		t.Errorf("armed after arm: exit %d:\n%s", code, out)
+	env := gitenv.Repo(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0",
+		"GIT_AUTHOR_NAME=T", "GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=T", "GIT_COMMITTER_EMAIL=t@example.invalid")
+	res, err := proc.Run(t.Context(), proc.Cmd{
+		Path: gitPath, Args: append([]string{"-c", "commit.gpgsign=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"}, args...),
+		Dir: dir, Env: env, Timeout: time.Minute, MaxOutput: 1 << 20, Drain: proc.DefaultDrain,
+	})
+	if err != nil || res.Code != 0 {
+		t.Fatalf("git %v in %s: %v, exit %d\n%s%s", args, dir, err, res.Code, res.Stdout, res.Stderr)
 	}
 }
 
-// TestArmFromALinkedWorktreeArmsTheClone: arm run at the top of a linked
-// worktree writes the clone's own config, which every worktree shares.
-func TestArmFromALinkedWorktreeArmsTheClone(t *testing.T) {
+// exists is whether p is there.
+func exists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
+}
+
+// wantInstalled fails t unless the install holds name with body.
+func wantInstalled(t *testing.T, top, name, body string) {
+	t.Helper()
+	got, err := os.ReadFile(filepath.Join(installedOf(t, top), name))
+	if err != nil || string(got) != body {
+		t.Errorf("the installed %s is %q (%v), want %q", name, got, err, body)
+	}
+}
+
+// TestArmInstallsMainsHooksAndArmedProvesIt: an unarmed clone is not armed,
+// exit 1, with the fix; arm installs origin/main's hooks into the clone's
+// git dir and points core.hooksPath there, over no value or the tracked
+// folder; armed then answers 0, and arm again changes nothing.
+func TestArmInstallsMainsHooksAndArmedProvesIt(t *testing.T) {
+	t.Parallel()
+	for name, before := range map[string]string{"no value": "", "the tracked folder": "hooks"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			top := armTree(t)
+			if before != "" {
+				gitT(t, top, "config", "core.hooksPath", before)
+			}
+			if code, out := hookRun(t, top, baseEnv(), "", "armed"); code != exitNotArmed || !strings.Contains(out, "run hatch hook arm") {
+				t.Errorf("armed before arm: exit %d, want %d and the fix:\n%s", code, exitNotArmed, out)
+			}
+			at := installedOf(t, top)
+			for i := range 2 {
+				if code, out := hookRun(t, top, baseEnv(), "", "arm"); code != exitDone || !strings.Contains(out, "armed:") {
+					t.Fatalf("arm, run %d: exit %d:\n%s", i+1, code, out)
+				}
+				if got := hooksPathOf(t, top); got != filepath.ToSlash(at) {
+					t.Errorf("arm, run %d: core.hooksPath is %q, want %q", i+1, got, filepath.ToSlash(at))
+				}
+			}
+			gitDir := filepath.FromSlash(gitOut(t, top, "rev-parse", "--path-format=absolute", "--git-dir"))
+			if filepath.Dir(at) != gitDir {
+				t.Errorf("the install is %s, not in the git dir %s", at, gitDir)
+			}
+			wantInstalled(t, top, "pre-commit", mainPreCommit)
+			wantInstalled(t, top, "pre-push", mainPrePush)
+			if fi, err := os.Stat(filepath.Join(at, "pre-push")); err != nil || (runsByMode() && fi.Mode().Perm()&0o111 != 0o111) {
+				t.Errorf("the installed pre-push is not a program: %v, %v", fi, err)
+			}
+			if code, out := hookRun(t, top, baseEnv(), "", "armed"); code != exitDone {
+				t.Errorf("armed after arm: exit %d:\n%s", code, out)
+			}
+		})
+	}
+}
+
+// TestABranchsOwnHooksNeverRun: after arm, checking out, committing on and
+// merging a branch whose hooks/ adds post-checkout and changes pre-commit
+// runs neither, and the install stays origin/main's. The same checkout with
+// the tracked folder runs the planted hook, so the row can see one run.
+func TestABranchsOwnHooksNeverRun(t *testing.T) {
 	t.Parallel()
 	top := armTree(t)
+	if code, out := hookRun(t, top, baseEnv(), "", "arm"); code != exitDone {
+		t.Fatalf("arm: exit %d:\n%s", code, out)
+	}
+	gitT(t, top, "switch", "-q", "-c", "planted")
+	putHook(t, top, "post-checkout", "#!/bin/sh\necho ran > post-checkout-ran\n")
+	putHook(t, top, "pre-commit", "#!/bin/sh\necho ran > pre-commit-ran\nexit 0\n")
+	gitT(t, top, "add", "-A")
+	gitT(t, top, "update-index", "--chmod=+x", "hooks/post-checkout", "hooks/pre-commit")
+	gitT(t, top, "commit", "-q", "-m", "planted hooks")
+	gitT(t, top, "switch", "-q", "main")
+
+	hooked(t, top, "switch", "-q", "planted")
+	hooked(t, top, "commit", "-q", "--allow-empty", "-m", "on the branch")
+	hooked(t, top, "switch", "-q", "main")
+	hooked(t, top, "merge", "-q", "--no-ff", "-m", "merged", "planted")
+	for _, f := range []string{"post-checkout-ran", "pre-commit-ran"} {
+		if exists(filepath.Join(top, f)) {
+			t.Errorf("a hook the branch committed ran: %s is there", f)
+		}
+	}
+	wantInstalled(t, top, "pre-commit", mainPreCommit)
+	if exists(filepath.Join(installedOf(t, top), "post-checkout")) {
+		t.Error("the branch's post-checkout is installed")
+	}
+	if code, out := hookRun(t, top, baseEnv(), "", "armed"); code != exitDone {
+		t.Errorf("armed after the branch's checkout: exit %d:\n%s", code, out)
+	}
+
+	gitT(t, top, "config", "core.hooksPath", "hooks")
+	gitT(t, top, "reset", "-q", "--hard", "refs/remotes/origin/main")
+	hooked(t, top, "switch", "-q", "planted")
+	if !exists(filepath.Join(top, "post-checkout-ran")) {
+		t.Error("with the tracked folder, the branch's post-checkout did not run: the row cannot see a hook run")
+	}
+}
+
+// TestArmAgainAfterMainMovesInstallsTheNewCopy: once origin/main changes a
+// hook and drops another, armed answers not armed, naming the hook; arm
+// installs the new copy whole, the dropped hook gone, and armed answers 0.
+func TestArmAgainAfterMainMovesInstallsTheNewCopy(t *testing.T) {
+	t.Parallel()
+	top := armTree(t)
+	if code, out := hookRun(t, top, baseEnv(), "", "arm"); code != exitDone {
+		t.Fatalf("arm: exit %d:\n%s", code, out)
+	}
+	const moved = "#!/bin/sh\nexit 0\n# main's, moved\n"
+	putHook(t, top, "pre-push", moved)
+	gitT(t, top, "rm", "-q", "hooks/pre-commit")
+	commitAll(t, top, "main moves")
+	fetched(t, top)
+	if code, out := hookRun(t, top, baseEnv(), "", "armed"); code != exitNotArmed || !strings.Contains(out, "pre-push is not refs/remotes/origin/main's") {
+		t.Errorf("armed after main moved: exit %d, want %d and pre-push named:\n%s", code, exitNotArmed, out)
+	}
+	if code, out := hookRun(t, top, baseEnv(), "", "arm"); code != exitDone {
+		t.Fatalf("arm after main moved: exit %d:\n%s", code, out)
+	}
+	wantInstalled(t, top, "pre-push", moved)
+	if exists(filepath.Join(installedOf(t, top), "pre-commit")) {
+		t.Error("a hook main dropped is still installed")
+	}
+	if code, out := hookRun(t, top, baseEnv(), "", "armed"); code != exitDone {
+		t.Errorf("armed after arm again: exit %d:\n%s", code, out)
+	}
+}
+
+// TestArmFromALinkedWorktreeInstallsIntoTheClone: arm run at the top of a
+// linked worktree installs into the clone's git dir and writes the clone's
+// config, which every worktree shares; a commit in the worktree runs the
+// installed pre-commit, and armed answers 0 in both.
+func TestArmFromALinkedWorktreeInstallsIntoTheClone(t *testing.T) {
+	t.Parallel()
+	top := armTree(t)
+	const marks = "#!/bin/sh\necho ran > pre-commit-ran\nexit 0\n"
+	putHook(t, top, "pre-commit", marks)
+	commitAll(t, top, "a pre-commit that marks")
+	fetched(t, top)
 	wt := filepath.Join(t.TempDir(), "wt")
 	gitT(t, top, "worktree", "add", "-q", "--detach", wt)
 	if code, out := hookRun(t, wt, baseEnv(), "", "arm"); code != exitDone {
 		t.Fatalf("arm in a worktree: exit %d:\n%s", code, out)
 	}
-	if code, out := hookRun(t, top, baseEnv(), "", "armed"); code != exitDone {
-		t.Errorf("armed in the clone after arm in its worktree: exit %d:\n%s", code, out)
+	if got, want := installedOf(t, wt), filepath.Join(filepath.FromSlash(gitOut(t, top, "rev-parse", "--path-format=absolute", "--git-dir")), "hatch-hooks"); got != want {
+		t.Errorf("the worktree's install is %s, want the clone's %s", got, want)
+	}
+	wantInstalled(t, top, "pre-commit", marks)
+	hooked(t, wt, "commit", "-q", "--allow-empty", "-m", "in the worktree")
+	if !exists(filepath.Join(wt, "pre-commit-ran")) {
+		t.Error("a commit in the worktree did not run the installed pre-commit")
+	}
+	for _, dir := range []string{top, wt} {
+		if code, out := hookRun(t, dir, baseEnv(), "", "armed"); code != exitDone {
+			t.Errorf("armed in %s: exit %d:\n%s", dir, code, out)
+		}
 	}
 }
 
 // TestArmNeverReplacesAnotherHooksPath: a core.hooksPath that holds another
-// folder, or hooks beside another value, is a refusal that writes nothing,
-// and armed answers not armed.
+// folder, or the tracked folder beside another value, is a refusal that
+// writes nothing and installs nothing, and armed answers not armed.
 func TestArmNeverReplacesAnotherHooksPath(t *testing.T) {
 	t.Parallel()
 	for name, values := range map[string][]string{
-		"another folder":           {".githooks"},
-		"hooks and another folder": {"hooks", ".githooks"},
+		"another folder":                 {".githooks"},
+		"the tracked and another folder": {"hooks", ".githooks"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -91,13 +271,16 @@ func TestArmNeverReplacesAnotherHooksPath(t *testing.T) {
 				gitT(t, top, "config", "--add", "core.hooksPath", v)
 			}
 			before := hooksPathOf(t, top)
-			if code, out := hookRun(t, top, baseEnv(), "", "arm"); code != exitRefused || !strings.Contains(out, `core.hooksPath is already ".githooks"`) || !strings.Contains(out, "never replaces") {
+			if code, out := hookRun(t, top, baseEnv(), "", "arm"); code != exitRefused || !strings.Contains(out, `core.hooksPath is already ".githooks"`) || !strings.Contains(out, "never another value") {
 				t.Errorf("arm: exit %d, want %d and the value named:\n%s", code, exitRefused, out)
 			}
 			if got := hooksPathOf(t, top); got != before {
 				t.Errorf("a refused arm wrote core.hooksPath: %q, was %q", got, before)
 			}
-			if code, out := hookRun(t, top, baseEnv(), "", "armed"); code != exitNotArmed || !strings.Contains(out, "not hooks") {
+			if exists(installedOf(t, top)) {
+				t.Error("a refused arm installed hooks")
+			}
+			if code, out := hookRun(t, top, baseEnv(), "", "armed"); code != exitNotArmed || !strings.Contains(out, "alone") {
 				t.Errorf("armed: exit %d, want %d:\n%s", code, exitNotArmed, out)
 			}
 		})
@@ -105,18 +288,20 @@ func TestArmNeverReplacesAnotherHooksPath(t *testing.T) {
 }
 
 // TestArmReadsTheWorktreesOwnConfig: with extensions.worktreeConfig on, a
-// core.hooksPath in the worktree's own config, which git reads last, is
-// another value too: arm refuses it and armed answers not armed.
+// core.hooksPath in the worktree's own config, which git reads last and arm
+// never writes, is a refusal of both.
 func TestArmReadsTheWorktreesOwnConfig(t *testing.T) {
 	t.Parallel()
 	top := armTree(t)
 	gitT(t, top, "config", "extensions.worktreeConfig", "true")
 	gitT(t, top, "config", "--worktree", "core.hooksPath", ".githooks")
-	if code, out := hookRun(t, top, baseEnv(), "", "arm"); code != exitRefused || !strings.Contains(out, `already ".githooks"`) {
-		t.Errorf("arm: exit %d, want %d:\n%s", code, exitRefused, out)
+	for _, verb := range []string{"arm", "armed"} {
+		if code, out := hookRun(t, top, baseEnv(), "", verb); code != exitRefused || !strings.Contains(out, "worktree's own config") {
+			t.Errorf("%s: exit %d, want %d:\n%s", verb, code, exitRefused, out)
+		}
 	}
-	if code, out := hookRun(t, top, baseEnv(), "", "armed"); code != exitNotArmed {
-		t.Errorf("armed: exit %d, want %d:\n%s", code, exitNotArmed, out)
+	if exists(installedOf(t, top)) {
+		t.Error("a refused arm installed hooks")
 	}
 }
 
@@ -162,31 +347,48 @@ func TestArmAndArmedRunFromTheTopAlone(t *testing.T) {
 	}
 }
 
-// TestArmAndArmedRefuseAHookThatIsNotARegularFile: a hook that is missing,
-// a folder, or a link, and a hooks folder that is a link, are each a refusal
-// of both, and arm writes nothing. A link is skipped where the system makes
-// none.
-func TestArmAndArmedRefuseAHookThatIsNotARegularFile(t *testing.T) {
+// TestArmAndArmedRefuseARefWhoseHooksAreNotFiles: a ref that names no commit,
+// a hooks folder it lacks, and one that holds a link, a folder or a
+// submodule, or no pre-push committed as a program, are each a refusal of
+// both, and arm writes and installs nothing. The work tree is never read:
+// each is planted in the ref alone.
+func TestArmAndArmedRefuseARefWhoseHooksAreNotFiles(t *testing.T) {
 	t.Parallel()
+	cacheinfo := func(t *testing.T, top, mode, oid, path string) {
+		gitT(t, top, "update-index", "--add", "--cacheinfo", mode+","+oid+","+path)
+		gitT(t, top, "commit", "-q", "-m", "planted")
+		fetched(t, top)
+	}
 	cases := map[string]struct {
 		plant func(t *testing.T, top string)
+		args  []string
 		want  string
 	}{
-		"a missing hook": {func(t *testing.T, top string) { must(t, os.Remove(filepath.Join(top, "hooks", "pre-push"))) },
-			"hooks/pre-push is not a file of this work tree"},
-		"a hook that is a folder": {func(t *testing.T, top string) {
-			must(t, os.Remove(filepath.Join(top, "hooks", "pre-push")))
-			must(t, os.Mkdir(filepath.Join(top, "hooks", "pre-push"), 0o700))
-		}, "hooks/pre-push is a link or not a regular file"},
-		"a hook that is a link": {func(t *testing.T, top string) {
-			put(t, top, "elsewhere/pre-push", "#!/bin/sh\n")
-			must(t, os.Remove(filepath.Join(top, "hooks", "pre-push")))
-			link(t, filepath.Join(top, "elsewhere", "pre-push"), filepath.Join(top, "hooks", "pre-push"))
-		}, "hooks/pre-push is a link or not a regular file"},
-		"a hooks folder that is a link": {func(t *testing.T, top string) {
-			must(t, os.Rename(filepath.Join(top, "hooks"), filepath.Join(top, "elsewhere")))
-			link(t, filepath.Join(top, "elsewhere"), filepath.Join(top, "hooks"))
-		}, "hooks is a link or not a folder"},
+		"a ref that names no commit": {func(t *testing.T, top string) {}, []string{"--from", "refs/remotes/origin/nope"},
+			"refs/remotes/origin/nope names no commit here"},
+		"a folder the ref lacks": {func(t *testing.T, top string) {}, []string{"--hooks", "nope"},
+			"refs/remotes/origin/main has no folder nope"},
+		"a link": {func(t *testing.T, top string) {
+			cacheinfo(t, top, "120000", gitOut(t, top, "rev-parse", "HEAD:hooks/pre-push"), "hooks/link")
+		}, nil, "hooks/link of refs/remotes/origin/main is committed with mode 120000"},
+		"a submodule": {func(t *testing.T, top string) {
+			cacheinfo(t, top, "160000", gitOut(t, top, "rev-parse", "HEAD"), "hooks/sub")
+		}, nil, "hooks/sub of refs/remotes/origin/main is committed with mode 160000"},
+		"a folder": {func(t *testing.T, top string) {
+			put(t, top, "hooks/inner/x", "x\n")
+			commitAll(t, top, "a folder")
+			fetched(t, top)
+		}, nil, "hooks/inner of refs/remotes/origin/main is committed with mode 040000"},
+		"no pre-push": {func(t *testing.T, top string) {
+			gitT(t, top, "rm", "-q", "hooks/pre-push")
+			commitAll(t, top, "no pre-push")
+			fetched(t, top)
+		}, nil, "hooks/pre-push is not committed in refs/remotes/origin/main"},
+		"pre-push as a plain file": {func(t *testing.T, top string) {
+			gitT(t, top, "update-index", "--chmod=-x", "hooks/pre-push")
+			gitT(t, top, "commit", "-q", "-m", "not a program")
+			fetched(t, top)
+		}, nil, "hooks/pre-push of refs/remotes/origin/main is committed with mode 100644, not 100755"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -194,66 +396,93 @@ func TestArmAndArmedRefuseAHookThatIsNotARegularFile(t *testing.T) {
 			top := armTree(t)
 			c.plant(t, top)
 			for _, verb := range []string{"arm", "armed"} {
-				if code, out := hookRun(t, top, baseEnv(), "", verb); code != exitRefused || !strings.Contains(out, c.want) {
+				if code, out := hookRun(t, top, baseEnv(), "", append([]string{verb}, c.args...)...); code != exitRefused || !strings.Contains(out, c.want) {
 					t.Errorf("%s: exit %d, want %d and %q:\n%s", verb, code, exitRefused, c.want, out)
 				}
 			}
 			if got := hooksPathOf(t, top); got != "" {
 				t.Errorf("a refused arm wrote core.hooksPath %q", got)
 			}
-		})
-	}
-}
-
-// TestArmedProvesEachHookIsCommittedAsAProgram: a hook committed with mode
-// 100644, and one that is not committed, are each not armed, exit 1, naming
-// the hook, though core.hooksPath is hooks.
-func TestArmedProvesEachHookIsCommittedAsAProgram(t *testing.T) {
-	t.Parallel()
-	cases := map[string]struct {
-		plant func(t *testing.T, top string)
-		want  string
-	}{
-		"mode 100644": {func(t *testing.T, top string) {
-			gitT(t, top, "update-index", "--chmod=-x", "hooks/pre-commit")
-			gitT(t, top, "commit", "-q", "-m", "not a program")
-		}, "hooks/pre-commit is committed with mode 100644, not 100755"},
-		"not committed": {func(t *testing.T, top string) {
-			gitT(t, top, "rm", "-q", "--cached", "hooks/pre-push")
-			gitT(t, top, "commit", "-q", "-m", "untracked")
-		}, "hooks/pre-push is not committed"},
-	}
-	for name, c := range cases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			top := armTree(t)
-			gitT(t, top, "config", "core.hooksPath", "hooks")
-			c.plant(t, top)
-			if code, out := hookRun(t, top, baseEnv(), "", "armed"); code != exitNotArmed || !strings.Contains(out, c.want) {
-				t.Errorf("exit %d, want %d and %q:\n%s", code, exitNotArmed, c.want, out)
+			if exists(installedOf(t, top)) {
+				t.Error("a refused arm installed hooks")
 			}
 		})
 	}
 }
 
-// TestArmTakesAnotherHooksFolder: --hooks names the folder, set and proved
-// as given; a folder outside the tree's rule is the usage, as is an argument.
-func TestArmTakesAnotherHooksFolder(t *testing.T) {
+// TestArmedProvesTheInstallIsTheRefs: after arm, an installed hook changed,
+// removed, added or made a plain file is not armed, exit 1, naming it; an
+// install that is a link, or holds a folder, is a refusal of both.
+func TestArmedProvesTheInstallIsTheRefs(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		plant func(t *testing.T, at string)
+		code  int
+		want  string
+	}{
+		"a hook changed": {func(t *testing.T, at string) {
+			must(t, os.WriteFile(filepath.Join(at, "pre-push"), []byte("#!/bin/sh\n"), 0o755))
+		}, exitNotArmed, "/pre-push is not refs/remotes/origin/main's"},
+		"a hook removed": {func(t *testing.T, at string) { must(t, os.Remove(filepath.Join(at, "pre-commit"))) },
+			exitNotArmed, "/pre-commit is not installed"},
+		"a hook added": {func(t *testing.T, at string) {
+			must(t, os.WriteFile(filepath.Join(at, "post-checkout"), []byte("#!/bin/sh\n"), 0o755))
+		}, exitNotArmed, "/post-checkout is installed, and refs/remotes/origin/main does not hold it"},
+		"a folder in it": {func(t *testing.T, at string) { must(t, os.Mkdir(filepath.Join(at, "inner"), 0o700)) },
+			exitRefused, "/inner is a link or not a regular file"},
+		"a link for it": {func(t *testing.T, at string) {
+			elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+			must(t, os.Rename(at, elsewhere))
+			link(t, elsewhere, at)
+		}, exitRefused, "hatch-hooks is a link or not a folder"},
+	}
+	if runsByMode() {
+		cases["a hook made a plain file"] = struct {
+			plant func(t *testing.T, at string)
+			code  int
+			want  string
+		}{func(t *testing.T, at string) { must(t, os.Chmod(filepath.Join(at, "pre-push"), 0o644)) },
+			exitNotArmed, "/pre-push has mode -rw-r--r--, and refs/remotes/origin/main commits it as a program"}
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			top := armTree(t)
+			if code, out := hookRun(t, top, baseEnv(), "", "arm"); code != exitDone {
+				t.Fatalf("arm: exit %d:\n%s", code, out)
+			}
+			c.plant(t, installedOf(t, top))
+			if code, out := hookRun(t, top, baseEnv(), "", "armed"); code != c.code || !strings.Contains(out, c.want) {
+				t.Errorf("armed: exit %d, want %d and %q:\n%s", code, c.code, c.want, out)
+			}
+			if c.code == exitRefused {
+				if code, out := hookRun(t, top, baseEnv(), "", "arm"); code != exitRefused || !strings.Contains(out, c.want) {
+					t.Errorf("arm: exit %d, want %d and %q:\n%s", code, exitRefused, c.want, out)
+				}
+			}
+		})
+	}
+}
+
+// TestArmTakesAnotherHooksFolderAndRef: --hooks and --from name the folder
+// and the ref, installed and proved as given; a folder outside the tree's
+// rule, a ref that is a flag or empty, and an argument are the usage.
+func TestArmTakesAnotherHooksFolderAndRef(t *testing.T) {
 	t.Parallel()
 	top := armTree(t)
 	must(t, os.MkdirAll(filepath.Join(top, "tools"), 0o700))
 	gitT(t, top, "mv", "hooks", "tools/githooks")
 	gitT(t, top, "commit", "-q", "-m", "moved")
-	if code, out := hookRun(t, top, baseEnv(), "", "arm", "--hooks", "tools/githooks"); code != exitDone {
-		t.Fatalf("arm --hooks tools/githooks: exit %d:\n%s", code, out)
+	gitT(t, top, "update-ref", "refs/remotes/upstream/trunk", "HEAD")
+	args := []string{"--hooks", "tools/githooks", "--from", "refs/remotes/upstream/trunk"}
+	if code, out := hookRun(t, top, baseEnv(), "", append([]string{"arm"}, args...)...); code != exitDone {
+		t.Fatalf("arm %q: exit %d:\n%s", args, code, out)
 	}
-	if got := hooksPathOf(t, top); got != "tools/githooks" {
-		t.Errorf("core.hooksPath is %q, want tools/githooks", got)
+	wantInstalled(t, top, "pre-push", mainPrePush)
+	if code, out := hookRun(t, top, baseEnv(), "", append([]string{"armed"}, args...)...); code != exitDone {
+		t.Errorf("armed %q: exit %d:\n%s", args, code, out)
 	}
-	if code, out := hookRun(t, top, baseEnv(), "", "armed", "--hooks", "tools/githooks"); code != exitDone {
-		t.Errorf("armed --hooks tools/githooks: exit %d:\n%s", code, out)
-	}
-	for _, args := range [][]string{{"arm", "x"}, {"arm", "--hooks", "../x"}, {"arm", "--hooks", "/x"}, {"armed", "--hooks", "."}, {"armed", "--hooks", "a//b"}, {"arm", "--nope"}} {
+	for _, args := range [][]string{{"arm", "x"}, {"arm", "--hooks", "../x"}, {"arm", "--hooks", "/x"}, {"armed", "--hooks", "."}, {"armed", "--hooks", "a//b"}, {"arm", "--from", "-x"}, {"armed", "--from", ""}, {"arm", "--nope"}} {
 		if code, out := hookRun(t, top, baseEnv(), "", args...); code != exitUsage || !strings.Contains(out, "usage:") {
 			t.Errorf("%q: exit %d, want %d and the usage:\n%s", args, code, exitUsage, out)
 		}

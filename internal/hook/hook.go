@@ -2,8 +2,9 @@
 // each one committed line that runs hatch hook, which runs the caller's task
 // with an environment cut to an allowlist, bounded in time and output, and,
 // at a push, on each tree pushed: the clean checkout's in place, and any
-// other in a throwaway worktree of its commit. hatch hook arm points a clone
-// at its committed hooks, and hatch hook armed proves git runs them.
+// other in a throwaway worktree of its commit. hatch hook arm installs
+// origin/main's hooks into the clone's git dir and points the clone there, so
+// no branch's own hooks run, and hatch hook armed proves git runs that copy.
 //
 // Built on: the standard library, go-proc's proc.Run (the task and go env,
 // each killed tree and all at its bounds), internal/gitrun (every git read,
@@ -67,8 +68,8 @@ const (
 const usage = `usage: hatch hook pre-commit [--keep <names>] [--tools <folder>] [--timeout <duration>] -- <task> [args]
        hatch hook pre-push [remote [url]] --sources <paths> [--keep <names>] [--tools <folder>] [--full-when <ref>]
                            [--isolated] [--merges-into <ref>] [--prepare <arg>] [--timeout <duration>] -- <task> [args]
-       hatch hook arm [--hooks <folder>]
-       hatch hook armed [--hooks <folder>]
+       hatch hook arm [--hooks <folder>] [--from <ref>]
+       hatch hook armed [--hooks <folder>] [--from <ref>]
 
 A hook is one committed line: exec <hatch> hook pre-push "$@" --sources ... -- <task> [args].
 The task runs at the top of the work tree, with no stdin.
