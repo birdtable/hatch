@@ -248,11 +248,12 @@ func Run(ctx context.Context, args []string, now time.Time, load LoadSource, std
 	if *cpu {
 		// The host's load is read once, just before the timed run starts: the 1-minute average and the
 		// CPUs it was read on. Never at its end or during it, since the run's own threads raise the load.
-		// It is printed on the CPU line, and a CPU time over budget with that load above
-		// the CPU count is void.
+		// It is printed on the CPU line, a CPU time over budget with that load above
+		// the CPU count is void, and the same load stretches the hang guard.
 		host := readHost(ctx, load)
+		multiple := host.hangMultiple()
 		began := time.Now()
-		code, u, err := measure(ctx, fl.Args(), hangAfter(limitSecs), stdout, stderr)
+		code, u, err := measure(ctx, fl.Args(), hangAfter(limitSecs, multiple), host.hangWords(multiple), stdout, stderr)
 		now = now.Add(time.Since(began))
 		// A command that failed is red for that, whatever else the run says: its exit is named first, and
 		// a tree not read after it (on Windows a console host the job still holds, say).
@@ -333,8 +334,15 @@ func Run(ctx context.Context, args []string, now time.Time, load LoadSource, std
 // a loaded machine slows a tier without hanging it, so the wall limit itself is no deadline.
 const hangFactor = 10
 
-// hangAfter is when a command whose tier has the wall limit given is killed as hung; a row replaces it.
-var hangAfter = func(limit float64) time.Duration { return time.Duration(limit * hangFactor * float64(time.Second)) }
+// hangCap is the most the load may stretch hangFactor by, so a command that really hangs on a loaded
+// machine still dies and frees what it holds.
+const hangCap = 4
+
+// hangAfter is when a command whose tier has the wall limit given is killed as hung, at the multiple
+// given; a row replaces it.
+var hangAfter = func(limit, multiple float64) time.Duration {
+	return time.Duration(limit * multiple * float64(time.Second))
+}
 
 // verdict is the exit code of a tier whose wall time is judged: it fails when its CPU time was over.
 func verdict(cpuFailed bool) int {
@@ -364,6 +372,30 @@ func readHost(ctx context.Context, load LoadSource) hostLoad {
 // load figure, or no CPU count, it is never void, and the tier is judged as it always was.
 func (h hostLoad) void() bool {
 	return h.err == nil && h.cpus > 0 && h.load > float64(h.cpus)
+}
+
+// hangMultiple is how many times its wall limit a command may run before it is killed as hung. At or
+// under the CPU count, or with no load figure or no CPU count, it is hangFactor. Above the CPU count
+// it is hangFactor times the load over the CPU count, at most hangCap times hangFactor.
+func (h hostLoad) hangMultiple() float64 {
+	if !h.void() {
+		return hangFactor
+	}
+	return hangFactor * min(h.load/float64(h.cpus), hangCap)
+}
+
+// hangWords ends the hung line: the multiple used, then the load and the CPU count it was read on,
+// and, above the CPU count, how the multiple came from them.
+func (h hostLoad) hangWords(multiple float64) string {
+	s := fmt.Sprintf("which is %s times its wall limit, and its tree was killed%s",
+		strconv.FormatFloat(math.Round(multiple*10)/10, 'f', -1, 64), h.words())
+	if h.void() {
+		s += fmt.Sprintf(": above the CPU count, %d times the load over the CPU count", hangFactor)
+		if h.load/float64(h.cpus) > hangCap {
+			s += fmt.Sprintf(", capped at %d", hangFactor*hangCap)
+		}
+	}
+	return s
 }
 
 // words is the load and the CPU count as facts at the end of the CPU line.
