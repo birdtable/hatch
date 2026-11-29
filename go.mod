@@ -1,6 +1,6 @@
 module github.com/birdtable/hatch
 
-go 1.27.2
+go 1.27.4
 
 require (
 	github.com/birdtable/go-files v0.16.1

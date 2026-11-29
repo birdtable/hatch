@@ -49,6 +49,11 @@ jobs:
         run: go mod tidy -diff
       - name: go vet
         run: go vet ./...
+      # govulncheck, at the version tools/govulncheck.mod pins, reads the module against the Go
+      # vulnerability database on each system, the standard library of go.mod's go version among it;
+      # a vulnerability hatch's code reaches fails the job.
+      - name: govulncheck
+        run: go tool -modfile=tools/govulncheck.mod govulncheck ./...
       # go test runs as the release tier runs it, with the race detector, in shuffled order and never
       # from the test cache, and without -short, so the rows on the real gitleaks run: the tests build
       # the gitleaks that tools/gitleaks.mod pins, with the checksums of tools/gitleaks.sum, on each
