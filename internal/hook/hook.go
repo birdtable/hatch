@@ -28,6 +28,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -559,22 +560,34 @@ func (h *hook) goBuild(ctx context.Context, env []string) ([]string, error) {
 		env = append(env, "GOWORK=off")
 	}
 	if !slices.Contains(tracked, "vendor/modules.txt") {
-		env = withGoFlag(env, "-mod=readonly")
+		env = withGoFlag(env, "-mod=readonly", foldEnvNames)
 	}
 	return env, nil
 }
 
-// withGoFlag is env with flag at the end of its GOFLAGS, matched in any
-// case as the allowlist is, or with GOFLAGS=flag when it has none.
-func withGoFlag(env []string, flag string) []string {
-	for i, kv := range env {
+// foldEnvNames is whether this system reads a variable's name in any case:
+// Windows does, and macOS and Linux tell GOFLAGS from goflags.
+var foldEnvNames = runtime.GOOS == "windows"
+
+// withGoFlag is env with one GOFLAGS, the one go reads, with flag at its end,
+// or GOFLAGS=flag when env has none. go reads the name as the system does: in
+// any case when fold is set, and exactly GOFLAGS when not, so a goflags that
+// the allowlist kept in another case is no GOFLAGS on macOS and Linux. When
+// env holds the name twice, os/exec keeps the last entry and getenv reads the
+// first, so every entry of the name is dropped and the last one's name and
+// value come back once, at the end: each reader then sees the one value.
+func withGoFlag(env []string, flag string, fold bool) []string {
+	name, value := "GOFLAGS", ""
+	kept := make([]string, 0, len(env)+1)
+	for _, kv := range env {
 		k, v, ok := strings.Cut(kv, "=")
-		if ok && strings.EqualFold(k, "GOFLAGS") {
-			env[i] = k + "=" + strings.TrimSpace(v+" "+flag)
-			return env
+		if ok && (k == "GOFLAGS" || fold && strings.EqualFold(k, "GOFLAGS")) {
+			name, value = k, v
+			continue
 		}
+		kept = append(kept, kv)
 	}
-	return append(env, "GOFLAGS="+flag)
+	return append(kept, name+"="+strings.TrimSpace(value+" "+flag))
 }
 
 // fullSha is whether s is a full object name: 40 hex digits, or 64.

@@ -461,12 +461,80 @@ func TestAFileGitIgnoresReachesThePushTaskButNotWhatGoBuilds(t *testing.T) {
 			t.Fatal(err)
 		}
 		stdin := "refs/heads/x " + sha + " refs/heads/topic " + zero + "\n"
-		env := append(withoutVars(baseEnv(), []string{"GOFLAGS", "GOTOOLCHAIN"}), "GOTOOLCHAIN=local")
-		code, out := hookRun(t, tr.top, env, stdin, "pre-push", "--sources", "tools.mod", "--keep", "GOTOOLCHAIN", "--", goPath, "run", ".")
-		if code != 0 || !strings.Contains(out, "dep is pushed") {
-			t.Errorf("exit %d, want 0 and the pushed copy built:\n%s", code, out)
+		base := append(withoutVars(baseEnv(), []string{"GOFLAGS", "GOTOOLCHAIN"}), "GOTOOLCHAIN=local")
+		rows := []struct {
+			name string
+			add  []string
+			two  bool // a goflags beside a GOFLAGS, two variables only where names differ by case
+		}{
+			{"no GOFLAGS", nil, false},
+			{"a lower-case goflags, kept", []string{"goflags=-v"}, false},
+			{"a lower-case goflags beside GOFLAGS=-mod=vendor, kept", []string{"goflags=-v", "GOFLAGS=-mod=vendor"}, true},
+			{"two GOFLAGS, the vendor value last, kept", []string{"GOFLAGS=-v", "GOFLAGS=-mod=vendor"}, false},
+		}
+		for _, r := range rows {
+			if r.two && foldEnvNames {
+				continue
+			}
+			env := append(slices.Clone(base), r.add...)
+			code, out := hookRun(t, tr.top, env, stdin, "pre-push", "--sources", "tools.mod", "--keep", "GOTOOLCHAIN,GOFLAGS", "--", goPath, "run", ".")
+			if code != 0 || !strings.Contains(out, "dep is pushed") {
+				t.Errorf("%s: exit %d, want 0 and the pushed copy built:\n%s", r.name, code, out)
+			}
 		}
 	})
+}
+
+// TestWithGoFlagGoesOnTheGOFLAGSGoReads: the flag goes at the end of the one
+// variable go reads as GOFLAGS, by the system's rule for names, and a
+// GOFLAGS=flag is added when there is none: a goflags in another case is
+// GOFLAGS where names fold (Windows), and is not where they do not.
+func TestWithGoFlagGoesOnTheGOFLAGSGoReads(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		env  []string
+		fold bool
+		want []string
+	}{
+		{"none", []string{"A=1"}, false, []string{"A=1", "GOFLAGS=-f"}},
+		{"GOFLAGS", []string{"GOFLAGS=-v"}, false, []string{"GOFLAGS=-v -f"}},
+		{"an empty GOFLAGS", []string{"GOFLAGS="}, false, []string{"GOFLAGS=-f"}},
+		{"a goflags, names apart", []string{"goflags=-v"}, false, []string{"goflags=-v", "GOFLAGS=-f"}},
+		{"a goflags beside GOFLAGS, names apart", []string{"goflags=-v", "GOFLAGS=-x"}, false, []string{"goflags=-v", "GOFLAGS=-x -f"}},
+		{"a goflags, names folded", []string{"goflags=-v"}, true, []string{"goflags=-v -f"}},
+		{"GoFlags, names folded", []string{"GoFlags=-v"}, true, []string{"GoFlags=-v -f"}},
+		{"none, names folded", nil, true, []string{"GOFLAGS=-f"}},
+	}
+	for _, c := range cases {
+		if got := withGoFlag(slices.Clone(c.env), "-f", c.fold); !slices.Equal(got, c.want) {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+	// Two entries of the name: os/exec keeps the last and getenv reads the
+	// first, so one entry comes back, the last one's, and -mod=readonly ends it.
+	twice := []struct {
+		name string
+		env  []string
+		fold bool
+		want []string
+	}{
+		{"two GOFLAGS, the vendor value first", []string{"GOFLAGS=-mod=vendor", "A=1", "GOFLAGS=-v"}, false,
+			[]string{"A=1", "GOFLAGS=-v -mod=readonly"}},
+		{"two GOFLAGS, the vendor value last", []string{"GOFLAGS=-v", "A=1", "GOFLAGS=-mod=vendor"}, false,
+			[]string{"A=1", "GOFLAGS=-mod=vendor -mod=readonly"}},
+		{"two GOFLAGS, names folded", []string{"GOFLAGS=-v", "GOFLAGS=-mod=vendor"}, true,
+			[]string{"GOFLAGS=-mod=vendor -mod=readonly"}},
+		{"goflags then GOFLAGS, names folded", []string{"goflags=-mod=vendor", "GOFLAGS=-v"}, true,
+			[]string{"GOFLAGS=-v -mod=readonly"}},
+		{"GOFLAGS then goflags, names folded", []string{"GOFLAGS=-v", "goflags=-mod=vendor"}, true,
+			[]string{"goflags=-mod=vendor -mod=readonly"}},
+	}
+	for _, c := range twice {
+		if got := withGoFlag(slices.Clone(c.env), "-mod=readonly", c.fold); !slices.Equal(got, c.want) {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
 }
 
 // TestFullWhenSaysWhetherItsRefIsPushed: with --full-when, the task gets
