@@ -2,7 +2,7 @@
 //
 // Built on: internal/budget and internal/tests, and through them the standard
 // library and go-proc.
-// Adds: the commands, budget, tests, names, runs, secrets, age, tag, writes, tools, hook, fuzz and lap, and their exit codes.
+// Adds: the commands, budget, tests, names, runs, secrets, age, tag, writes, tools, release, hook, fuzz and lap, and their exit codes.
 // Configured by: the calling project, through the flags of each command, and
 // for hatch names the trusted mounts in HATCH_MOUNTS.
 package main
@@ -20,6 +20,7 @@ import (
 	"github.com/birdtable/hatch/internal/hook"
 	"github.com/birdtable/hatch/internal/lap"
 	"github.com/birdtable/hatch/internal/names"
+	"github.com/birdtable/hatch/internal/release"
 	"github.com/birdtable/hatch/internal/runs"
 	"github.com/birdtable/hatch/internal/secrets"
 	"github.com/birdtable/hatch/internal/tag"
@@ -29,7 +30,7 @@ import (
 )
 
 // usage names the exit codes: the budget command's own are in its usage.
-const usage = `usage: hatch <budget|tests|names|runs|secrets|age|tag|writes|tools|hook|fuzz|lap> [args]
+const usage = `usage: hatch <budget|tests|names|runs|secrets|age|tag|writes|tools|release|hook|fuzz|lap> [args]
 
 hatch names checks a hashed list of forbidden names against a project: run it with no flag for its usage.
 hatch runs checks which package starts which external program against a rules file: run it with no flag for its usage.
@@ -39,6 +40,7 @@ hatch tag holds a tree to what a release built from it must be, at three moments
 
 hatch writes runs a command and is green only when it wrote nothing under a root, listing the tree before and after: run it with no flag for its usage.
 hatch tools fetches, or checks with no network, the release programs a pins file holds by sha256: run it with no flag for its usage.
+hatch release check holds a release folder to its checksum file both ways, and each archive to entries every system unpacks the same way, safely: run it with no flag for its usage.
 
 hatch hook runs a git hook's task with an allowlisted environment, at a push only on the clean checkout of what is pushed: run it with no argument for its usage.
 hatch fuzz finds every Fuzz target with go test -list and runs each for a bounded time, a few at once: run it with -h for its usage.
@@ -91,6 +93,8 @@ func run(ctx context.Context, args []string) int {
 		return age.Run(ctx, args[1:], time.Now(), os.Stdout, os.Stderr)
 	case "tools":
 		return tools.Run(ctx, args[1:], os.Stdout, os.Stderr)
+	case "release":
+		return release.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	case "hook":
 		return hook.Run(ctx, ".", os.Environ(), args[1:], os.Stdin, os.Stdout, os.Stderr)
 	case "lap":
