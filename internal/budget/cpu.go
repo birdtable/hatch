@@ -110,8 +110,8 @@ func measure(ctx context.Context, argv []string, timeout time.Duration, stdout, 
 }
 
 // heldWords names what go-proc says the tree still held when it found a descendant outlived the tier,
-// one entry for each process, "; "-joined after a colon: its pid, its image and its parent where they
-// were read, and why it counts. A read that failed names no process. Only Windows fills Result.Held,
+// one entry for each process, "; "-joined after a colon: its pid, its image (quoted) and its parent
+// where they were read, and why it counts. A read that failed names no process. Only Windows fills Result.Held,
 // so on Linux and macOS it is nil and the words are empty; on Windows it may be empty too, and then
 // the words say go-proc named none. Each entry was read at its own instant, so a process named may
 // have ended by the time it is printed.
@@ -130,7 +130,10 @@ func heldWords(held []proc.HeldProcess) string {
 		}
 		w := "pid " + strconv.Itoa(h.Pid)
 		if h.Image != "" {
-			w += " " + h.Image
+			// The image is text the tier's own tree chose, and a file name may hold a newline or
+			// U+202E: quoted, as go-proc's HeldProcess.String writes it, it cannot write a line that
+			// reads as hatch's own or turn hatch's words around.
+			w += " " + strconv.Quote(h.Image)
 		}
 		if h.Parent != 0 {
 			w += ", parent " + strconv.Itoa(h.Parent)
