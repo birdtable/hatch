@@ -78,6 +78,10 @@ func standin(cfgPath string, args []string) int {
 		return 0
 	}
 	line := tier
+	if name := cfg["cat"]; name != "" {
+		b, _ := os.ReadFile(name)
+		line += " " + name + "=" + strings.TrimSpace(string(b))
+	}
 	for _, name := range strings.Fields(cfg["show"]) {
 		v, _ := os.LookupEnv(name)
 		line += " " + name + "=" + v
@@ -95,6 +99,11 @@ func standin(cfgPath string, args []string) int {
 		return 93
 	}
 	fmt.Fprintln(f, line+" "+where)
+	if wd, err := os.Getwd(); err == nil && cfg["wdlog"] != "" {
+		if err := os.WriteFile(cfg["wdlog"], []byte(wd), 0o600); err != nil {
+			return 91
+		}
+	}
 	f.Close()
 	if cfg["envlog"] != "" {
 		if err := os.WriteFile(cfg["envlog"], []byte(strings.Join(os.Environ(), "\n")), 0o600); err != nil {
@@ -110,7 +119,7 @@ func standin(cfgPath string, args []string) int {
 		return code
 	}
 	if cfg["red"] != "" {
-		if b, err := os.ReadFile(filepath.Join(cfg["root"], cfg["red"])); err == nil && strings.TrimSpace(string(b)) == "red" {
+		if b, err := os.ReadFile(cfg["red"]); err == nil && strings.TrimSpace(string(b)) == "red" {
 			fmt.Println("stand-in: " + tier + " is red: planted red")
 			return code
 		}
@@ -128,14 +137,16 @@ type standinCfg struct {
 	hang   []string
 	kill   []string
 	big    []string
-	red    string // a file of the tree that, holding "red", fails every tier
+	red    string // a file of the tree the stand-in runs in that, holding "red", fails every tier
+	cat    string // a file of the tree the stand-in runs in, logged as name=its text
+	wd     bool   // the folder each call runs in is written to tree.wdlog
 }
 
 // tree is a test's repository: its top, the stand-in's config and log, and the
 // commits made.
 type tree struct {
-	top, cfg, log, envlog string
-	first, second         string
+	top, cfg, log, envlog, wdlog string
+	first, second                string
 }
 
 // newTree is a repository on branch topic with the hook sources hooks/pre-push
@@ -169,9 +180,13 @@ func (tr *tree) writeCfg(t *testing.T, cfg standinCfg) {
 	tr.log = filepath.Join(side, "calls")
 	body := "log=" + tr.log + "\nroot=" + tr.top + "\nshow=" + strings.Join(cfg.show, " ") +
 		"\nfail=" + strings.Join(cfg.fail, " ") + "\nhang=" + strings.Join(cfg.hang, " ") +
-		"\nkill=" + strings.Join(cfg.kill, " ") + "\nbig=" + strings.Join(cfg.big, " ") + "\nred=" + cfg.red + "\n"
+		"\nkill=" + strings.Join(cfg.kill, " ") + "\nbig=" + strings.Join(cfg.big, " ") + "\nred=" + cfg.red + "\ncat=" + cfg.cat + "\n"
 	if cfg.exit != 0 {
 		body += "exit=" + strconv.Itoa(cfg.exit) + "\n"
+	}
+	if cfg.wd {
+		tr.wdlog = filepath.Join(side, "wd")
+		body += "wdlog=" + tr.wdlog + "\n"
 	}
 	if cfg.envlog {
 		tr.envlog = filepath.Join(side, "env")
@@ -246,7 +261,11 @@ func TestTheHookCommandRefusesWhatItDoesNotUnderstand(t *testing.T) {
 		"pre-push with no --sources":    with("pre-push"),
 		"pre-commit with --sources":     with("pre-commit", "--sources", "tools.mod"),
 		"pre-commit with --full-when":   with("pre-commit", "--full-when", "refs/heads/main"),
-		"a flag of none":                with("pre-push", "--sources", "tools.mod", "--merges-into", "origin/main"),
+		"pre-commit with --isolated":    with("pre-commit", "--isolated"),
+		"pre-commit with --merges-into": with("pre-commit", "--merges-into", "main"),
+		"pre-commit with --prepare":     with("pre-commit", "--prepare", "prep"),
+		"--merges-into of an option":    with("pre-push", "--sources", "tools.mod", "--merges-into", "--all"),
+		"a flag of none":                with("pre-push", "--sources", "tools.mod", "--nope"),
 		"an empty --sources item":       with("pre-push", "--sources", "tools.mod,"),
 		"a --sources out of the tree":   with("pre-push", "--sources", "../tools.mod"),
 		"an absolute --sources":         with("pre-push", "--sources", filepath.ToSlash(tr.top)+"/tools.mod"),
@@ -333,58 +352,226 @@ func TestAPushThatOnlyDeletesRunsNoTask(t *testing.T) {
 	}
 }
 
-// TestAPushOfATreeThatIsNotTheCleanCheckoutIsRefused: the task runs on the
-// work tree, so a push of another commit, of HEAD with a change in the work
-// tree, or of HEAD beside a file git does not track, is refused with exit 2
-// and the fix, before the task runs; a push of HEAD beside another commit too.
-func TestAPushOfATreeThatIsNotTheCleanCheckoutIsRefused(t *testing.T) {
+// pushShas runs pre-push in tr for a push of each sha to a ref of its own, with --sources tools.mod and flags.
+func (tr tree) pushShas(t *testing.T, shas []string, flags ...string) (int, string) {
+	t.Helper()
+	var stdin strings.Builder
+	for i, sha := range shas {
+		fmt.Fprintf(&stdin, "refs/heads/x %s refs/heads/r%d %s\n", sha, i, zero)
+	}
+	args := append(append([]string{"pre-push", "--sources", "tools.mod"}, flags...), "--")
+	return hookRun(t, tr.top, baseEnv(), stdin.String(), append(args, tr.task(t, "pre-push")...)...)
+}
+
+// gone fails t unless the throwaway tree the stand-in last ran in, and the
+// fresh folder that held it, are removed, and the clone lists no worktree
+// but its own.
+func (tr tree) gone(t *testing.T) {
+	t.Helper()
+	b, err := os.ReadFile(tr.wdlog)
+	if err != nil {
+		t.Fatalf("the stand-in wrote no folder: %v", err)
+	}
+	if wd := string(b); filepath.Base(wd) != "tree" {
+		t.Errorf("the stand-in last ran in %s, not a throwaway tree", wd)
+	} else if _, err := os.Lstat(filepath.Dir(wd)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the throwaway tree's folder %s is left (%v)", filepath.Dir(wd), err)
+	}
+	tr.oneWorktree(t)
+}
+
+// oneWorktree fails t unless git lists the clone's own worktree alone.
+func (tr tree) oneWorktree(t *testing.T) {
+	t.Helper()
+	if n := strings.Count(gitOut(t, tr.top, "worktree", "list", "--porcelain"), "worktree "); n != 1 {
+		t.Errorf("git lists %d worktrees after the push, want the clone's alone", n)
+	}
+}
+
+// TestAPushFromAnIndexThatHidesAChangeIsRefused: git status and git diff
+// trust the index's assume-unchanged and skip-worktree flags, so a change
+// under either is seen by neither the clean check nor the hook-source check;
+// a push from such an index is refused with exit 2 and the fix, before any
+// task runs, a change to a tree file and to a hook source alike.
+func TestAPushFromAnIndexThatHidesAChangeIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, file := range []string{"a.txt", "tools.mod"} {
+		for _, flag := range []string{"--assume-unchanged", "--skip-worktree"} {
+			t.Run(file+" "+flag, func(t *testing.T) {
+				t.Parallel()
+				tr := newTree(t, standinCfg{})
+				put(t, tr.top, file, "three\n")
+				gitT(t, tr.top, "update-index", flag, file)
+				code, out := tr.pushShas(t, []string{tr.second})
+				if want := "the index marks " + file + " assume-unchanged or skip-worktree"; code != exitRefused || !strings.Contains(out, want) || !strings.Contains(out, "refused") {
+					t.Errorf("exit %d, want %d and %q:\n%s", code, exitRefused, want, out)
+				}
+				if got := tr.calls(t); got != nil {
+					t.Errorf("a refused push ran the task: %q", got)
+				}
+			})
+		}
+	}
+}
+
+// TestAPushOfAnotherTreeRunsInAThrowawayTree: a pushed tree that is not the
+// clean checkout's (another commit, HEAD with a change, staged or not, or
+// beside an untracked file) runs the task once in a throwaway tree of that
+// commit, and the clean HEAD's at the top; --isolated runs the clean HEAD's in
+// one too. The task's code is the push's, a red one included, and each
+// throwaway tree and its folder are removed after, pass or fail.
+func TestAPushOfAnotherTreeRunsInAThrowawayTree(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name  string
-		plant func(tr tree)
-		sha   func(tr tree) []string
-		say   string
+		cfg   standinCfg
+		plant func(t *testing.T, tr tree)
+		shas  func(tr tree) []string
+		flags []string
+		code  int
+		want  []string
 	}{
-		{"another commit", func(tree) {}, func(tr tree) []string { return []string{tr.first} }, "is pushed and is not the clean HEAD"},
-		{"HEAD and another commit", func(tree) {}, func(tr tree) []string { return []string{tr.second, tr.first} }, "is pushed and is not the clean HEAD"},
-		{"HEAD with a change", func(tr tree) { put(t, tr.top, "a.txt", "three\n") }, func(tr tree) []string { return []string{tr.second} }, "the work tree has changes or files git does not track"},
-		{"HEAD with a staged change", func(tr tree) { put(t, tr.top, "a.txt", "three\n"); gitT(t, tr.top, "add", "a.txt") }, func(tr tree) []string { return []string{tr.second} }, "the work tree has changes"},
-		{"HEAD with an untracked file", func(tr tree) { put(t, tr.top, "deep/new.txt", "new\n") }, func(tr tree) []string { return []string{tr.second} }, "files git does not track"},
-		{"HEAD with a change git is told to assume unchanged", func(tr tree) {
-			put(t, tr.top, "a.txt", "three\n")
-			gitT(t, tr.top, "update-index", "--assume-unchanged", "a.txt")
-		}, func(tr tree) []string { return []string{tr.second} }, "the index marks a.txt assume-unchanged or skip-worktree"},
-		{"HEAD with a change git is told to skip", func(tr tree) {
-			put(t, tr.top, "a.txt", "three\n")
-			gitT(t, tr.top, "update-index", "--skip-worktree", "a.txt")
-		}, func(tr tree) []string { return []string{tr.second} }, "the index marks a.txt assume-unchanged or skip-worktree"},
-		{"HEAD with a hook source git is told to assume unchanged", func(tr tree) {
-			put(t, tr.top, "tools.mod", "another pin\n")
-			gitT(t, tr.top, "update-index", "--assume-unchanged", "tools.mod")
-		}, func(tr tree) []string { return []string{tr.second} }, "the index marks tools.mod assume-unchanged or skip-worktree"},
-		{"HEAD with a hook source git is told to skip", func(tr tree) {
-			put(t, tr.top, "tools.mod", "another pin\n")
-			gitT(t, tr.top, "update-index", "--skip-worktree", "tools.mod")
-		}, func(tr tree) []string { return []string{tr.second} }, "the index marks tools.mod assume-unchanged or skip-worktree"},
+		{"another commit", standinCfg{}, func(*testing.T, tree) {}, func(tr tree) []string { return []string{tr.first} }, nil, 0,
+			[]string{"pre-push a.txt=one @elsewhere"}},
+		{"another commit, on two refs", standinCfg{}, func(*testing.T, tree) {}, func(tr tree) []string { return []string{tr.first, tr.first} }, nil, 0,
+			[]string{"pre-push a.txt=one @elsewhere"}},
+		{"HEAD with a change", standinCfg{}, func(t *testing.T, tr tree) { put(t, tr.top, "a.txt", "three\n") }, func(tr tree) []string { return []string{tr.second} }, nil, 0,
+			[]string{"pre-push a.txt=two @elsewhere"}},
+		{"HEAD with a staged change", standinCfg{}, func(t *testing.T, tr tree) { put(t, tr.top, "a.txt", "three\n"); gitT(t, tr.top, "add", "a.txt") }, func(tr tree) []string { return []string{tr.second} }, nil, 0,
+			[]string{"pre-push a.txt=two @elsewhere"}},
+		{"HEAD beside an untracked file", standinCfg{}, func(t *testing.T, tr tree) { put(t, tr.top, "deep/new.txt", "new\n") }, func(tr tree) []string { return []string{tr.second} }, nil, 0,
+			[]string{"pre-push a.txt=two @elsewhere"}},
+		{"the clean HEAD and another commit", standinCfg{}, func(*testing.T, tree) {}, func(tr tree) []string { return []string{tr.second, tr.first} }, nil, 0,
+			[]string{"pre-push a.txt=two @top", "pre-push a.txt=one @elsewhere"}},
+		{"the clean HEAD, --isolated", standinCfg{}, func(*testing.T, tree) {}, func(tr tree) []string { return []string{tr.second} }, []string{"--isolated"}, 0,
+			[]string{"pre-push a.txt=two @elsewhere"}},
+		{"another commit, red", standinCfg{fail: []string{"pre-push"}, exit: 7}, func(*testing.T, tree) {}, func(tr tree) []string { return []string{tr.first} }, nil, 7,
+			[]string{"pre-push a.txt=one @elsewhere"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			tr := newTree(t, standinCfg{})
-			c.plant(tr)
-			var stdin strings.Builder
-			for i, sha := range c.sha(tr) {
-				fmt.Fprintf(&stdin, "refs/heads/x %s refs/heads/r%d %s\n", sha, i, zero)
+			cfg := c.cfg
+			cfg.cat, cfg.wd = "a.txt", true
+			tr := newTree(t, cfg)
+			c.plant(t, tr)
+			code, out := tr.pushShas(t, c.shas(tr), c.flags...)
+			if code != c.code {
+				t.Errorf("exit %d, want %d:\n%s", code, c.code, out)
 			}
-			args := append([]string{"pre-push", "--sources", "tools.mod", "--"}, tr.task(t, "pre-push")...)
-			code, out := hookRun(t, tr.top, baseEnv(), stdin.String(), args...)
-			if code != exitRefused || !strings.Contains(out, c.say) || !strings.Contains(out, "refused") {
-				t.Errorf("exit %d, want %d and %q:\n%s", code, exitRefused, c.say, out)
+			if !strings.Contains(out, "so the task runs on it in a throwaway tree") {
+				t.Errorf("the push did not say it runs in a throwaway tree:\n%s", out)
 			}
-			if got := tr.calls(t); got != nil {
-				t.Errorf("a refused push ran the task: %q", got)
+			if got := tr.calls(t); !slices.Equal(got, c.want) {
+				t.Errorf("the task ran as %q, want %q", got, c.want)
 			}
+			tr.gone(t)
 		})
+	}
+}
+
+// TestIsolatedKeepsAFileGitIgnoresFromThePushTask: at the top of the tree a
+// file git ignores reaches the task, and in the throwaway tree --isolated
+// gives the clean HEAD it is not there.
+func TestIsolatedKeepsAFileGitIgnoresFromThePushTask(t *testing.T) {
+	t.Parallel()
+	tr := newTree(t, standinCfg{cat: "secret.txt", wd: true})
+	put(t, tr.top, ".git/info/exclude", ".tools\nsecret.txt\n")
+	put(t, tr.top, "secret.txt", "planted\n")
+	if code, out := tr.pushShas(t, []string{tr.second}); code != 0 {
+		t.Fatalf("the clean HEAD at the top: exit %d:\n%s", code, out)
+	}
+	if code, out := tr.pushShas(t, []string{tr.second}, "--isolated"); code != 0 {
+		t.Fatalf("the clean HEAD, --isolated: exit %d:\n%s", code, out)
+	}
+	if got, want := tr.calls(t), []string{"pre-push secret.txt=planted @top", "pre-push secret.txt= @elsewhere"}; !slices.Equal(got, want) {
+		t.Errorf("the task ran as %q, want %q", got, want)
+	}
+	tr.gone(t)
+}
+
+// TestToolsAreLinkedIntoTheThrowawayTreeAndUnlinkedFirst: --tools is linked
+// at its path in the throwaway tree, so the task reads the clone's pinned
+// tools there, and the link is taken away before the tree: the clone's tools
+// are whole after. A --tools the clone lacks is refused, no task runs, and the
+// tree is removed.
+func TestToolsAreLinkedIntoTheThrowawayTreeAndUnlinkedFirst(t *testing.T) {
+	t.Parallel()
+	tr := newTree(t, standinCfg{cat: ".tools/bin/pin", wd: true})
+	put(t, tr.top, ".tools/bin/pin", "pinned\n")
+	if code, out := tr.pushShas(t, []string{tr.first}, "--tools", ".tools"); code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	if got, want := tr.calls(t), []string{"pre-push .tools/bin/pin=pinned @elsewhere"}; !slices.Equal(got, want) {
+		t.Errorf("the task ran as %q, want %q", got, want)
+	}
+	tr.gone(t)
+	if b, err := os.ReadFile(filepath.Join(tr.top, ".tools", "bin", "pin")); err != nil || string(b) != "pinned\n" {
+		t.Errorf("the clone's tools are not whole after the tree is removed: %q, %v", b, err)
+	}
+
+	bare := newTree(t, standinCfg{})
+	code, out := bare.pushShas(t, []string{bare.first}, "--tools", "missing")
+	if code != exitRefused || !strings.Contains(out, "--tools missing is not in the clone") {
+		t.Errorf("--tools the clone lacks: exit %d, want %d:\n%s", code, exitRefused, out)
+	}
+	if got := bare.calls(t); got != nil {
+		t.Errorf("a refused push ran the task: %q", got)
+	}
+	bare.oneWorktree(t)
+}
+
+// TestPrepareRunsFirstInAThrowawayTreeAlone: --prepare runs the task with its
+// last argument swapped, in the throwaway tree before the task; a failure
+// there is a refusal and the task does not run. The clean HEAD at the top is
+// not prepared: its tree is the person's.
+func TestPrepareRunsFirstInAThrowawayTreeAlone(t *testing.T) {
+	t.Parallel()
+	tr := newTree(t, standinCfg{cat: "a.txt", wd: true})
+	if code, out := tr.pushShas(t, []string{tr.first}, "--prepare", "prep"); code != 0 || !strings.Contains(out, "preparing it with ") {
+		t.Fatalf("exit %d, want 0 and the words of what prepares:\n%s", code, out)
+	}
+	tr.gone(t)
+	if code, out := tr.pushShas(t, []string{tr.second}, "--prepare", "prep"); code != 0 {
+		t.Fatalf("the clean HEAD: exit %d:\n%s", code, out)
+	}
+	if got, want := tr.calls(t), []string{"prep a.txt=one @elsewhere", "pre-push a.txt=one @elsewhere", "pre-push a.txt=two @top"}; !slices.Equal(got, want) {
+		t.Errorf("the task ran as %q, want %q", got, want)
+	}
+
+	red := newTree(t, standinCfg{fail: []string{"prep"}, wd: true})
+	code, out := red.pushShas(t, []string{red.first}, "--prepare", "prep")
+	if code != exitRefused || !strings.Contains(out, "--prepare prep failed") {
+		t.Errorf("a failed prepare: exit %d, want %d and the reason:\n%s", code, exitRefused, out)
+	}
+	if got, want := red.calls(t), []string{"prep @elsewhere"}; !slices.Equal(got, want) {
+		t.Errorf("the task ran as %q, want %q: the task after a failed prepare", got, want)
+	}
+	red.gone(t)
+}
+
+// TestMergesIntoRefusesACommitThatDoesNotMerge: with --merges-into, a pushed
+// commit that merges into the ref runs the task, one that conflicts is
+// refused with the files named, and a ref that names no commit is refused,
+// never passed; a refused push runs no task.
+func TestMergesIntoRefusesACommitThatDoesNotMerge(t *testing.T) {
+	t.Parallel()
+	tr := newTree(t, standinCfg{})
+	if code, out := tr.pushShas(t, []string{tr.second}, "--merges-into", "main"); code != 0 {
+		t.Fatalf("a commit that merges: exit %d:\n%s", code, out)
+	}
+	if code, out := tr.pushShas(t, []string{tr.second}, "--merges-into", "refs/heads/none"); code != exitRefused || !strings.Contains(out, "--merges-into refs/heads/none names no commit here") {
+		t.Errorf("a ref that names no commit: exit %d, want %d:\n%s", code, exitRefused, out)
+	}
+	gitT(t, tr.top, "switch", "-q", "main")
+	put(t, tr.top, "a.txt", "other\n")
+	gitT(t, tr.top, "commit", "-q", "-am", "other")
+	gitT(t, tr.top, "switch", "-q", "topic")
+	if code, out := tr.pushShas(t, []string{tr.second}, "--merges-into", "main"); code != exitRefused || !strings.Contains(out, "does not merge into main; these files conflict: a.txt") {
+		t.Errorf("a commit that conflicts: exit %d, want %d and a.txt named:\n%s", code, exitRefused, out)
+	}
+	if got := tr.calls(t); len(got) != 1 {
+		t.Errorf("the task ran as %q, want once, for the commit that merges", got)
 	}
 }
 

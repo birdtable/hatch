@@ -68,7 +68,7 @@ The first command is also a Go example test in this repository, so it is checked
 | `hatch tag` | Holds a tree to what a release built from it must be, before the tag and after. |
 | `hatch tools` | Fetches the release programs you pin by sha256, the tools that are not Go, and checks with no network that each one in place is the pinned program and runs. |
 | `hatch release check` | Holds a release folder to its checksum file both ways, and each `.tar.gz` and `.zip` in it to entries every system unpacks the same way and inside their folder, read as any unpacker reads them. A green is self-consistency and safe entries, not provenance: anything that can write the folder can write its checksum file, so it prints the checksum file's sha256 for you to hold to the one you publish. |
-| `hatch hook` | Runs a git hook's task with an allowlisted environment, bounded in time and output. At a push it runs only on the clean checkout of what is pushed, and refuses a commit whose hook files differ from the ones that run. |
+| `hatch hook` | Runs a git hook's task with an allowlisted environment, bounded in time and output. At a push it runs the task on each tree pushed: the clean checkout's in place, and any other in a throwaway worktree. It refuses a commit whose hook files differ from the ones that run. |
 | `hatch fuzz` | Finds every Fuzz target with `go test -list`, so build tags count, and runs each alone for a bounded time, a few at once. A failure names its target and the command that replays its input. Never part of a push tier: run it by hand or on a schedule. |
 | `hatch lap` | Times each member of a tier by its wall clock and lists them slowest first when the tier ends, a member that never ended marked. A note, never a check: it cannot fail a tier. |
 
@@ -87,7 +87,10 @@ exec go tool -modfile=tools/hatch.mod hatch hook pre-push "$@" \
 ```
 
 - **What runs is what is committed.** Every pushed commit must carry the `--sources` files, and the hook file that runs, as the work tree holds them. A commit whose hook differs is refused, so no other file is read for what runs.
-- **The task runs on what is pushed.** The tree pushed must be the clean checkout's: HEAD's tree, with no change, no untracked file git does not ignore, and no index entry marked assume-unchanged or skip-worktree. Anything else is refused, and the refusal says to push from a clean checkout of it. A push that only deletes runs nothing. A file git ignores is not read and does reach the task, so the task gets `GOWORK=off` unless go.work is tracked at the top, and `-mod=readonly` at the end of `GOFLAGS` unless vendor/modules.txt is.
+- **The task runs on what is pushed.** Each tree pushed runs the task once. The clean checkout's tree (HEAD's, with no change and no untracked file git does not ignore) runs at the top of the work tree. Any other tree, another commit's or a changed HEAD's, runs in a throwaway tree: a detached `git worktree` in a fresh folder of the account's temp folder, removed after, pass or fail. An index entry marked assume-unchanged or skip-worktree is refused, as git reads neither its change nor its hook files. A push that only deletes runs nothing. At the top, a file git ignores is not read and does reach the task, so the task gets `GOWORK=off` unless go.work is tracked, and `-mod=readonly` at the end of `GOFLAGS` unless vendor/modules.txt is.
+- **`--isolated` runs every push in a throwaway tree**, the clean HEAD's too, so no file git ignores reaches the task.
+- **A throwaway tree has no build of its own.** `--tools <folder>` is linked into it at the same path (a symbolic link, or a junction on Windows), and the link is taken away before the tree. `--prepare <arg>` runs the task first with its last argument swapped for `<arg>` (`task pre-push` runs as `task <arg>`: an offline install, say), and a failure there is a refusal.
+- **`--merges-into <ref>`** refuses a pushed commit that does not merge into `<ref>`, naming the files that conflict, by git's own `merge-tree`. A ref that names no commit is a refusal too.
 - **The task gets an allowlist.** It gets the variables a program needs on this system, the home-folder ones and what `--keep` names; nothing else passes, in any case. go reads no file of variables (`GOENV=off`), and the private-module names come from the person's own `go env`. pre-commit's task gets the index git names, and pre-push's gets none.
 - **The task is bounded.** It is killed, tree and all, at `--timeout` (30 minutes by default) and past 64 MiB of output on a stream. Its own exit code passes through; an end it did not choose is exit 2, and the hook says why.
 
@@ -98,7 +101,7 @@ exec go tool -modfile=tools/hatch.mod hatch hook pre-push "$@" \
 hatch asks little of your module. Its direct requirements are:
 
 - [go-proc](https://github.com/birdtable/go-proc) starts every program hatch runs, in a tree it can kill, and reads the load.
-- [go-files](https://github.com/birdtable/go-files) lists a tree by handle, without following a link, reads a trusted file, and places a fetched program whole.
+- [go-files](https://github.com/birdtable/go-files) lists a tree by handle, without following a link, reads a trusted file, places a fetched program whole, and makes a throwaway tree's fresh folder and its link to the tools.
 - [go-testkit/taskfile](https://github.com/birdtable/go-testkit) and [go.yaml.in/yaml/v3](https://pkg.go.dev/go.yaml.in/yaml/v3) read the Taskfile in hatch's own tests.
 - [golang.org/x/mod](https://pkg.go.dev/golang.org/x/mod) tells a pseudo-version from a release for `hatch age`.
 - [gotest.tools/gotestsum](https://pkg.go.dev/gotest.tools/gotestsum) reads the events of `go test -json` for `hatch tests`.
