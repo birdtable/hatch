@@ -169,10 +169,11 @@ func archiveKind(u *url.URL) string {
 	return ""
 }
 
-// shown is u as hatch prints it: with any userinfo removed, so a token in a
-// url never reaches a log.
+// shown is u as hatch prints it: its scheme, host and path alone. The
+// userinfo, the query and the fragment are never printed, since a token can
+// ride in any of them (a release's redirect to a signed storage url carries
+// its signature in the query), so none reaches a log.
 func shown(u *url.URL) string {
-	c := *u
-	c.User = nil
+	c := url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}
 	return c.String()
 }
