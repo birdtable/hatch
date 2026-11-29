@@ -499,6 +499,24 @@ func TestThePrePushHookRefusesACommitWhoseHookDiffersFromItsOwn(t *testing.T) {
 			}
 		})
 	}
+	t.Run("hooks/pre-push, under a hooks path through a link", func(t *testing.T) {
+		t.Parallel()
+		tr := newTree(t, standinCfg{})
+		link := filepath.Join(t.TempDir(), "link")
+		if err := os.Symlink(tr.top, link); err != nil {
+			t.Fatal(err)
+		}
+		gitT(t, tr.top, "config", "core.hooksPath", filepath.Join(link, "hooks"))
+		gitT(t, tr.top, "switch", "-q", "-c", "other")
+		put(t, tr.top, "hooks/pre-push", "another hook\n")
+		gitT(t, tr.top, "commit", "-q", "-am", "another hook")
+		other := gitOut(t, tr.top, "rev-parse", "HEAD")
+		gitT(t, tr.top, "switch", "-q", "topic")
+		code, out := tr.prePush(t, other, []string{"refs/heads/other"})
+		if code != exitRefused || !strings.Contains(out, "(its hook differs)") {
+			t.Fatalf("a branch whose linked hook differs: exit %d, want %d and the reason:\n%s", code, exitRefused, out)
+		}
+	})
 	t.Run("a source the work tree lacks", func(t *testing.T) {
 		t.Parallel()
 		tr := newTree(t, standinCfg{})

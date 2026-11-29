@@ -325,7 +325,17 @@ func (h *hook) ownFile(ctx context.Context) (string, error) {
 		return "", nil
 	}
 	if filepath.IsAbs(dir) {
-		r, err := filepath.Rel(h.top, dir)
+		// git gives the top with its links resolved, so a hooks path written
+		// through a link (/var for /private/var on macOS) is resolved too,
+		// or it would lead out of the tree and its hook file go unheld.
+		top := h.top
+		if real, err := filepath.EvalSymlinks(top); err == nil {
+			top = real
+		}
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = real
+		}
+		r, err := filepath.Rel(top, dir)
 		if err != nil {
 			return "", nil
 		}
