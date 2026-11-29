@@ -1,0 +1,3 @@
+kind: Security
+body: 'hooks/ holds pre-commit and pre-push alone, and a test on CI is red on any other file there: a clone that points core.hooksPath at it runs the hooks a checked-out branch carries.'
+time: 2026-11-29T17:00:00.000000+00:00
