@@ -62,6 +62,38 @@ func TestNothingSilencesAFinding(t *testing.T) {
 		t.Errorf("a tracked sub/.gitleaksignore: exit %d, want red by name:\n%s", code, out)
 	}
 
+	// A root .gitleaks.toml whose allow-list drops every path: with no --config
+	// gitleaks takes it as its config, tracked or not, in every mode.
+	allowAll := "[allowlist]\npaths = ['''.*''']\n"
+	rootToml := "a .gitleaks.toml is in the work tree's root"
+	dir = leak(t, "a.txt", "token = "+secret+"\n")
+	if err := os.WriteFile(filepath.Join(dir, ".gitleaks.toml"), []byte(allowAll), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, args := range map[string][]string{
+		"--all":   {"--all"},
+		"--tree":  {"--tree"},
+		"--range": {"--range", "HEAD~1..HEAD"},
+	} {
+		if code, out := scan(dir, args...); code != 1 || !strings.Contains(out, rootToml) {
+			t.Errorf("an untracked root .gitleaks.toml, %s: exit %d, want red by name:\n%s", name, code, out)
+		}
+	}
+	// Named --config shuts it: gitleaks then reads the caller's config, and the token is found.
+	def := filepath.Join(t.TempDir(), "default.toml")
+	if err := os.WriteFile(def, []byte("[extend]\nuseDefault = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := scan(dir, "--config", def, "--range", "HEAD~1..HEAD"); code != 1 || !strings.Contains(out, "gitleaks exited 1") {
+		t.Errorf("a root .gitleaks.toml with a --config named: exit %d, want gitleaks's red:\n%s", code, out)
+	}
+	// Tracked in a commit before the range, the token added in the range.
+	dir = repo(t, map[string]string{"a.txt": "nothing here\n", ".gitleaks.toml": allowAll})
+	commit(t, dir, "leak", map[string]string{"b.txt": "token = " + secret + "\n"})
+	if code, out := scan(dir, "--range", "HEAD~1..HEAD"); code != 1 || !strings.Contains(out, rootToml) {
+		t.Errorf("a root .gitleaks.toml tracked before the range: exit %d, want red by name:\n%s", code, out)
+	}
+
 	dir = leak(t, "b.txt", "nothing here either\n")
 	if code, out := scan(dir, "--range", "HEAD~1..HEAD"); code != 0 || !strings.Contains(out, "green, 1 commits scanned") {
 		t.Errorf("the clean control: exit %d, want green:\n%s", code, out)

@@ -24,8 +24,9 @@
 // Nothing in the repository silences a finding: gitleaks runs with
 // --ignore-gitleaks-allow, and a .gitleaksignore in the work tree's root, which
 // gitleaks reads tracked or not, or at any path of what is scanned, and a path
-// holding gitleaks.toml, which its default allow-list skips, are refused. So
-// are a shallow clone and a grafts file, which cut the history both counts read.
+// holding gitleaks.toml, which its default allow-list skips, are refused, as
+// is a .gitleaks.toml in the root when no --config is named, which gitleaks
+// then takes as its config, tracked or not. So are a shallow clone and a grafts file, which cut the history both counts read.
 // Two things hid a secret from every mode, and are shut. The branch's own
 // .gitattributes could mark a file -diff or binary, and git then prints it as
 // binary and gitleaks reads nothing of it: every git call, gitleaks's own
@@ -109,7 +110,9 @@ byte is found.
 Nothing silences a finding: gitleaks runs with --ignore-gitleaks-allow, so a gitleaks:allow comment
 is read as any line, and the scan is red on a .gitleaksignore in the work tree's root (gitleaks reads
 it, tracked or not) or at any path of what is scanned, and on any path of what is scanned that holds
-gitleaks.toml (gitleaks's default allow-list skips it unread). A shallow clone and a grafts file are
+gitleaks.toml (gitleaks's default allow-list skips it unread). With no --config it is red on a
+.gitleaks.toml in the work tree's root, which gitleaks then takes as its config, tracked or not, and
+whose allow-list could drop any finding: delete it, or name a config. A shallow clone and a grafts file are
 red, since git then shows a history other than the one it holds.
 
 It runs gitleaks, with --redact, over what the mode names, and is green only when gitleaks ran,
@@ -225,6 +228,18 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return red("a .gitleaksignore is in the work tree's root, and gitleaks v8.30.1 reads it, tracked or not, and drops each finding it names: delete it")
 	case !errors.Is(err, fs.ErrNotExist):
 		return red("the work tree's root cannot be looked at for a .gitleaksignore: %v", gitrun.Bare(err))
+	}
+	// With no --config, gitleaks takes its config from a .gitleaks.toml in the
+	// folder it scans, tracked or not, and that config's allow-list can drop
+	// every finding. proc.Bare keeps GITLEAKS_CONFIG and GITLEAKS_CONFIG_TOML
+	// out, so the file is the one way in; a named --config shuts it.
+	if len(cfgs) == 0 {
+		switch _, err := os.Lstat(filepath.Join(top, ".gitleaks.toml")); {
+		case err == nil:
+			return red("a .gitleaks.toml is in the work tree's root, and with no --config gitleaks v8.30.1 takes it as its config, tracked or not, so its allow-list can drop any finding: delete it, or name a config with --config")
+		case !errors.Is(err, fs.ErrNotExist):
+			return red("the work tree's root cannot be looked at for a .gitleaks.toml: %v", gitrun.Bare(err))
+		}
 	}
 	if all {
 		if reason := history(ctx, g, top); reason != "" {
