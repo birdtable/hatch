@@ -67,8 +67,28 @@ The first command is also a Go example test in this repository, so it is checked
 | `hatch writes` | Holds a command to writing nothing under a root, and lists what it wrote. |
 | `hatch tag` | Holds a tree to what a release built from it must be, before the tag and after. |
 | `hatch tools` | Fetches the release programs you pin by sha256, the tools that are not Go, and checks with no network that each one in place is the pinned program and runs. |
+| `hatch hook` | Runs a git hook's task with an allowlisted environment, bounded in time and output. At a push it runs only on the clean checkout of what is pushed, and refuses a commit whose hook files differ from the ones that run. |
 
 Every flag, exit code and rule is in the [command reference](docs/commands.md). Run a command with no flag to see its usage.
+
+## Git hooks
+
+A hook is one committed line that runs `hatch hook`, and its flags are the whole of its setup:
+
+```sh
+#!/bin/sh
+exec go tool -modfile=tools/hatch.mod hatch hook pre-push "$@" \
+  --sources hooks/pre-commit,tools/hatch.mod,tools/hatch.sum \
+  --full-when refs/heads/main \
+  -- go tool -modfile=tools/task.mod task pre-push
+```
+
+- **What runs is what is committed.** Every pushed commit must carry the `--sources` files, and the hook file that runs, as the work tree holds them. A commit whose hook differs is refused, so no other file is read for what runs.
+- **The task runs on what is pushed.** The tree pushed must be the clean checkout's: HEAD's tree, with no change, no untracked file git does not ignore, and no index entry marked assume-unchanged or skip-worktree. Anything else is refused, and the refusal says to push from a clean checkout of it. A push that only deletes runs nothing. A file git ignores is not read and does reach the task, so the task gets `GOWORK=off` unless go.work is tracked at the top, and `-mod=readonly` at the end of `GOFLAGS` unless vendor/modules.txt is.
+- **The task gets an allowlist.** It gets the variables a program needs on this system, the home-folder ones and what `--keep` names; nothing else passes, in any case. go reads no file of variables (`GOENV=off`), and the private-module names come from the person's own `go env`. pre-commit's task gets the index git names, and pre-push's gets none.
+- **The task is bounded.** It is killed, tree and all, at `--timeout` (30 minutes by default) and past 64 MiB of output on a stream. Its own exit code passes through; an end it did not choose is exit 2, and the hook says why.
+
+`--full-when <ref>` gives the task `HATCH_HOOK_FULL=1` when that ref is pushed, else `0`, for a tier that runs everything on the push that lands. Each time it runs, the pre-push hook names the task and git's own flag that skips it.
 
 ## Built on
 
