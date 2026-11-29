@@ -513,7 +513,7 @@ func TestToolsAreLinkedIntoTheThrowawayTreeAndUnlinkedFirst(t *testing.T) {
 	bare := newTree(t, standinCfg{})
 	code, out := bare.pushShas(t, []string{bare.first}, "--tools", "missing")
 	if code != exitRefused || !strings.Contains(out, "--tools missing is not in the clone") {
-		t.Errorf("--tools at a folder the commit lacks but the clone has untracked: exit %d, want %d:\n%s", code, exitRefused, out)
+		t.Errorf("--tools the clone lacks: exit %d, want %d:\n%s", code, exitRefused, out)
 	}
 	if got := bare.calls(t); got != nil {
 		t.Errorf("a refused push ran the task: %q", got)
