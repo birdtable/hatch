@@ -308,7 +308,7 @@ var (
 // same way on every system, with no PATH and no network of its own (the fetch job holds the modules). A tool that
 // cannot be built fails the test: it is never a skip. A row on the real gitleaks is the release tier's: the
 // pre-push tier runs the tests with -short (gates test-push), where the row is skipped, except the three rows of
-// guards_test.go that name realGitleaksInPush, one for each mode. What the stand-in gitleaks can
+// guards_test.go that name realGitleaksInPush, one for each mode, and ref_test.go's row for --ref. What the stand-in gitleaks can
 // hold, the push tier holds there too (the log options, and the index the staged commit is made of).
 func realGitleaks(t *testing.T) string {
 	t.Helper()
