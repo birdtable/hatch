@@ -109,6 +109,8 @@ Linux, macOS and Windows, on amd64 and arm64. On Windows there is no load averag
 
 v0: the API may change between minor versions.
 
+`github.com/birdtable/hatch/layers` is hatch's one public Go package: it reads a module's layer table, holds it to itself, and answers what may import what. Everything else is internal. The package's exported surface is held to the files in `api/` by the api gate (`task api`, a member of the release tier): the same on Linux, macOS and Windows, and each break since the last tag written down. A change to an exported name is a line of the changelog.
+
 ## Contributing
 
 Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to run the tests.
