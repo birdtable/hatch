@@ -1,5 +1,6 @@
 # Runs go vet and go test on GitHub's hosted runners: Linux and Windows for every pull request, and
-# Linux, macOS and Windows for every push to main, every tag push, and by hand.
+# Linux, macOS and Windows for every push to main, every tag push, and by hand. By hand only, it also runs
+# the release tier ten times on Windows (release-windows, at the end).
 # It holds no secret, and its token reads the repository's contents alone. Every module is fetched through the public Go module proxy, as a program that
 # imports hatch fetches them, and nothing is kept in the Actions cache.
 name: test
@@ -119,3 +120,56 @@ jobs:
           if [ "$TEST_OUTCOME" != success ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || [ "$passed" -eq 0 ]; then
             exit 1
           fi
+
+  # By hand only (workflow_dispatch; a pull request's and a push's CI never run it): hatch's full release
+  # tier, task release, ten times at once on hosted Windows runners, the proof of a Windows-only
+  # intermittent red in that tier. Ten tiers in parallel take the wall time of one, and a red is kept as
+  # found, never rerun away. A red "tree not read: a descendant outlived the tier" names each process the
+  # tier's job still held (go-proc's Result.Held), so the red says what it was. Every tool is built from its
+  # pin in tools/*.mod through the public proxy, and no budget row applies on a hosted runner
+  # (budgets.yaml), so a slow runner is no red. A dispatch runs the test job beside it, as it always has.
+  release-windows:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    name: release tier, Windows, run ${{ matrix.run }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      GOFLAGS: -mod=mod
+      GOPROXY: https://proxy.golang.org
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # The tier's test member is hatch tests, red on any failed test, so a green tier is a pass of every
+      # row it holds, TestASleepingChildStaysUnderItsCPULimit among them (it never skips); a red tier
+      # prints the test stream, and the step names the row's result from it.
+      - name: task release
+        run: |
+          log="$RUNNER_TEMP/release.log"
+          set +e
+          go tool -modfile=tools/task.mod task release 2>&1 | tee "$log"
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -eq 0 ]; then
+            row=pass
+          elif grep -q -- '--- FAIL: TestASleepingChildStaysUnderItsCPULimit' "$log"; then
+            row=fail
+          else
+            row="did not fail (the tier is red elsewhere)"
+          fi
+          grep -h 'tree not read' "$log" | tr -d '\r' || true
+          line="release tier, Windows, run ${{ matrix.run }}: exit $status, TestASleepingChildStaysUnderItsCPULimit $row"
+          echo "$line"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
