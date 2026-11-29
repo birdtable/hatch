@@ -1,14 +1,19 @@
 // Package hook is a git hook runner: git's pre-commit and pre-push hooks are
 // each one committed line that runs hatch hook, which runs the caller's task
 // with an environment cut to an allowlist, bounded in time and output, and,
-// at a push, only on the clean checkout of what is pushed.
+// at a push, on each tree pushed: the clean checkout's in place, and any
+// other in a throwaway worktree of its commit.
 //
 // Built on: the standard library, go-proc's proc.Run (the task and go env,
-// each killed tree and all at its bounds), and internal/gitrun (every git
-// read, with gitenv.Env over proc.Bare and gitenv.ReadArgs).
+// each killed tree and all at its bounds), internal/gitrun (every git read,
+// with gitenv.Env over proc.Bare and gitenv.ReadArgs, and the throwaway
+// tree's git worktree add and remove and merge-tree), and go-files'
+// appdirs.Temp, confine.MkdirFresh and confine.LinkFolder (the throwaway
+// tree's fresh folder and its link to --tools).
 // Adds: git's pre-push ref lines read, a push that only deletes passed, the
-// hook sources a pushed commit must carry, the refusal of a pushed tree that
-// is not the clean checkout, the allowlist, GOENV off with the go-private
+// hook sources a pushed commit must carry, the refusal of an index that hides
+// a change, the throwaway tree and its removal, --isolated, --prepare and
+// --merges-into, the allowlist, GOENV off with the go-private
 // values from the person's own go env, and the exit code of a task that did
 // not run to its end.
 // Configured by: the caller, in the flags of the committed hook line, which
@@ -59,21 +64,30 @@ const (
 )
 
 const usage = `usage: hatch hook pre-commit [--keep <names>] [--tools <folder>] [--timeout <duration>] -- <task> [args]
-       hatch hook pre-push [remote [url]] --sources <paths> [--keep <names>] [--tools <folder>] [--full-when <ref>] [--timeout <duration>] -- <task> [args]
+       hatch hook pre-push [remote [url]] --sources <paths> [--keep <names>] [--tools <folder>] [--full-when <ref>]
+                           [--isolated] [--merges-into <ref>] [--prepare <arg>] [--timeout <duration>] -- <task> [args]
 
 A hook is one committed line: exec <hatch> hook pre-push "$@" --sources ... -- <task> [args].
 The task runs at the top of the work tree, with no stdin.
 
---sources    pre-push: the files, from the top of the tree and separated by commas, that a pushed
-             commit must carry as the work tree holds them: the hook files and what they run (the
-             module files that pin hatch among them). A commit that carries others is refused, and
-             each must be in the work tree. The hook file that runs, when core.hooksPath puts it in
-             the tree and git tracks it, is held too, named or not
---keep       names of variables, separated by commas, the task gets besides the allowlist, in any case;
-             a GIT_ name and a name hatch sets are refused
---tools      a folder, from the top of the tree, whose bin folder goes first on the task's PATH
---full-when  pre-push: the task gets HATCH_HOOK_FULL=1 when this ref (refs/...) is pushed, else 0
---timeout    the task is killed, tree and all, at this time (default 30m)
+--sources      pre-push: the files, from the top of the tree and separated by commas, that a pushed
+               commit must carry as the work tree holds them: the hook files and what they run (the
+               module files that pin hatch among them). A commit that carries others is refused, and
+               each must be in the work tree. The hook file that runs, when core.hooksPath puts it in
+               the tree and git tracks it, is held too, named or not
+--keep         names of variables, separated by commas, the task gets besides the allowlist, in any case;
+               a GIT_ name and a name hatch sets are refused
+--tools        a folder, from the top of the tree, whose bin folder goes first on the task's PATH; at a
+               push, it is linked at the same path into each throwaway tree
+--full-when    pre-push: the task gets HATCH_HOOK_FULL=1 when this ref (refs/...) is pushed, else 0
+--isolated     pre-push: every pushed tree runs in a throwaway tree, the clean HEAD's too, so no file
+               git ignores reaches the task
+--merges-into  pre-push: a pushed commit that does not merge into this ref (origin/main, say) is
+               refused, with the files that conflict; a ref that names no commit is refused too
+--prepare      pre-push: in a throwaway tree, the task runs first with its last argument swapped for
+               this one (task pre-push runs as task <arg>: an offline install, say); a failure there
+               is a refusal
+--timeout      the task is killed, tree and all, at this time (default 30m)
 
 The allowlist is the variables a program needs to run on this system and the home-folder ones, as
 go-proc names them, GOPRIVATE, GONOPROXY and GONOSUMDB (the caller's, else the person's own go env
@@ -83,17 +97,20 @@ kept up to 64 MiB, and a task that writes more is ended.
 
 pre-push reads git's lines on stdin, <local ref> <local sha> <remote ref> <remote sha>, and passes
 over a line that is not one. A push that only deletes runs no task. Every pushed commit must carry
-the --sources as the work tree holds them, and its tree must be the clean checkout's: HEAD's tree,
-with no change, no untracked file git does not ignore, and no index entry marked assume-unchanged
-or skip-worktree; anything else is refused, and no task runs. A file git ignores is not read, and
-does reach the task; so pre-push's task gets GOWORK=off unless the top of the tree tracks go.work,
-and -mod=readonly at the end of GOFLAGS unless it tracks vendor/modules.txt.
+the --sources as the work tree holds them, and no index entry may be marked assume-unchanged or
+skip-worktree; anything else is refused, and no task runs. Each pushed tree runs the task once. The
+clean checkout's (HEAD's tree, with no change and no untracked file git does not ignore) runs at the
+top of the work tree, unless --isolated is given. Any other, another commit's or a changed HEAD's,
+runs in a throwaway tree: a detached git worktree in a fresh folder of the account's temp folder,
+removed after the run, pass or fail. A file git ignores is not read at the top, and does reach the
+task there; so pre-push's task gets GOWORK=off unless the tree it runs in tracks go.work, and
+-mod=readonly at the end of GOFLAGS unless it tracks vendor/modules.txt.
 
 exit codes of hatch hook:
-  the task's own, when it ran to its end
+  the task's own, when it ran to its end; at a push of several trees, the first one's that is not 0
   0  a push that only deletes
   2  a usage error; a refusal; a task that did not run to its end (its timeout, its output cap, a
-     signal) or could not be found
+     signal) or could not be found; a throwaway tree that could not be made or removed
   3  git not found on PATH
 `
 
@@ -130,6 +147,9 @@ type call struct {
 	keep      []string
 	tools     string
 	fullWhen  string
+	isolated  bool
+	merges    string // --merges-into's ref
+	prepare   string
 	timeout   time.Duration
 	remoteArg []string
 }
@@ -155,6 +175,9 @@ func parse(args []string) (call, error) {
 	fl.StringVar(&keep, "keep", "", "")
 	fl.StringVar(&c.tools, "tools", "", "")
 	fl.StringVar(&c.fullWhen, "full-when", "", "")
+	fl.BoolVar(&c.isolated, "isolated", false, "")
+	fl.StringVar(&c.merges, "merges-into", "", "")
+	fl.StringVar(&c.prepare, "prepare", "", "")
 	fl.DurationVar(&c.timeout, "timeout", defaultTimeout, "")
 	for rest := args[1:sep]; ; {
 		if err := fl.Parse(rest); err != nil {
@@ -171,8 +194,10 @@ func parse(args []string) (call, error) {
 		return c, errors.New("pre-commit takes no argument")
 	case c.name == "pre-push" && len(c.remoteArg) > 2:
 		return c, errors.New("pre-push takes git's remote and url, and nothing more")
-	case c.name == "pre-commit" && (sources != "" || c.fullWhen != ""):
-		return c, errors.New("--sources and --full-when are pre-push's")
+	case c.name == "pre-commit" && (sources != "" || c.fullWhen != "" || c.isolated || c.merges != "" || c.prepare != ""):
+		return c, errors.New("--sources, --full-when, --isolated, --merges-into and --prepare are pre-push's")
+	case strings.HasPrefix(c.merges, "-"):
+		return c, errors.New("--merges-into names a ref, and none starts with -")
 	case c.name == "pre-push" && sources == "":
 		return c, errors.New("pre-push needs --sources: the files a pushed commit must carry as the work tree holds them")
 	case c.timeout <= 0:
@@ -406,22 +431,22 @@ func (h *hook) preCommit(ctx context.Context) int {
 	if h.index != "" {
 		env = append(slices.Clone(env), "GIT_INDEX_FILE="+h.index)
 	}
-	return h.runTask(ctx, env)
+	return h.runTask(ctx, h.top, h.program, env)
 }
 
 // pushed is what pre-push makes of git's ref lines.
 type pushed struct {
 	seen    int      // the trees pushed, each once
-	here    bool     // a pushed tree is the clean checkout's
-	away    []string // a commit whose tree is not, one a tree
+	here    bool     // a pushed tree is the clean checkout's, and runs there
+	away    []string // a commit whose tree runs in a throwaway tree, one a tree
 	deleted []string // the refs that are only deleted
 	full    string   // FullVar's value: "1" when --full-when's ref is pushed
 }
 
-// prePush reads the ref lines, and runs the task once when every pushed tree
-// is the clean checkout's. A push that only deletes runs none. Any other tree
-// is refused before the task runs: this hatch runs no tier on a tree that is
-// not the checkout's.
+// prePush reads the ref lines, and runs the task once for each pushed tree:
+// at the top for the clean checkout's, unless --isolated, and in a throwaway
+// tree for each other. A push that only deletes runs none. The first run that
+// is not 0 ends the push with its code, and the trees after it do not run.
 func (h *hook) prePush(ctx context.Context, stdin io.Reader) int {
 	p, err := h.read(ctx, stdin)
 	if err != nil {
@@ -432,28 +457,37 @@ func (h *hook) prePush(ctx context.Context, stdin io.Reader) int {
 		fmt.Fprintf(h.stdout, "hatch hook pre-push: only deletes %s; no code to check\n", strings.Join(p.deleted, " "))
 		return exitDone
 	}
-	if len(p.away) > 0 {
-		fmt.Fprintf(h.stderr, "hatch hook pre-push: refused: %s\n", h.notHere(ctx, p.away[0]))
-		return exitRefused
+	if p.seen == 0 {
+		// git gave no ref line: the task runs as for the checkout, at the
+		// top, or under --isolated on HEAD in a throwaway tree.
+		if !h.c.isolated {
+			p.here = true
+		} else if head, err := h.out(ctx, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"); err != nil {
+			fmt.Fprintf(h.stderr, "hatch hook pre-push: refused: git gave no ref line and there is no HEAD to run --isolated on\n")
+			return exitRefused
+		} else {
+			p.away = []string{strings.TrimSpace(head)}
+		}
 	}
-	env, err := h.goBuild(ctx, h.env)
-	if err != nil {
-		fmt.Fprintf(h.stderr, "hatch hook pre-push: refused: %v\n", err)
-		return exitRefused
+	if p.here {
+		env, err := h.goBuild(ctx, h.top, h.env)
+		if err != nil {
+			fmt.Fprintf(h.stderr, "hatch hook pre-push: refused: %v\n", err)
+			return exitRefused
+		}
+		if h.c.fullWhen != "" {
+			env = append(env, FullVar+"="+p.full)
+		}
+		if code := h.runTask(ctx, h.top, h.program, env); code != exitDone {
+			return code
+		}
 	}
-	if h.c.fullWhen != "" {
-		env = append(env, FullVar+"="+p.full)
+	for _, sha := range p.away {
+		if code := h.away(ctx, sha, p.full); code != exitDone {
+			return code
+		}
 	}
-	return h.runTask(ctx, env)
-}
-
-// notHere says why sha's tree is not the clean checkout's, and what to do.
-func (h *hook) notHere(ctx context.Context, sha string) string {
-	short := h.short(ctx, sha)
-	if head, err := h.out(ctx, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"); err == nil && strings.TrimSpace(head) == sha {
-		return short + " is pushed, and the work tree has changes or files git does not track, so the task would not run on what is pushed: commit or remove them, then push again"
-	}
-	return short + " is pushed and is not the clean HEAD, so the task would not run on what is pushed: push from a clean checkout of " + short
+	return exitDone
 }
 
 // read reads git's ref lines, one a ref: <local ref> <local sha> <remote
@@ -476,6 +510,7 @@ func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 	if err != nil {
 		return p, err
 	}
+	var into string // --merges-into's commit, read at the first pushed sha
 	seen := map[string]bool{}
 	lines := bufio.NewScanner(stdin)
 	for lines.Scan() {
@@ -494,6 +529,9 @@ func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 		if err := h.sameSources(ctx, sha); err != nil {
 			return p, err
 		}
+		if err := h.mergeable(ctx, sha, &into); err != nil {
+			return p, err
+		}
 		tree, err := h.out(ctx, "rev-parse", "--verify", sha+"^{tree}")
 		if err != nil {
 			return p, err
@@ -507,7 +545,7 @@ func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 		}
 		seen[tree] = true
 		p.seen++
-		if tree == head && clean {
+		if tree == head && clean && !h.c.isolated {
 			p.here = true
 		} else {
 			p.away = append(p.away, sha)
@@ -543,14 +581,15 @@ func (h *hook) hidden(ctx context.Context) (string, error) {
 }
 
 // goBuild is a copy of env that keeps go off the two files git may ignore
-// that change what go builds, so the push would not carry them: GOWORK=off
-// unless the top of the tree tracks go.work (an untracked one there or in a
+// that change what go builds, so the push would not carry them, in the tree
+// at dir, the top of the work tree or a throwaway one: GOWORK=off
+// unless dir tracks go.work (an untracked one there or in a
 // folder above), and -mod=readonly at the end of GOFLAGS unless it tracks
 // vendor/modules.txt (an untracked vendor folder, which go would otherwise
 // build from). readonly is appended to the GOFLAGS env holds, never in its
 // place, and go takes the last -mod it is given.
-func (h *hook) goBuild(ctx context.Context, env []string) ([]string, error) {
-	out, err := h.out(ctx, "ls-files", "-z", "--", "go.work", "vendor/modules.txt")
+func (h *hook) goBuild(ctx context.Context, dir string, env []string) ([]string, error) {
+	out, err := h.git.Out(ctx, dir, "ls-files", "-z", "--", "go.work", "vendor/modules.txt")
 	if err != nil {
 		return nil, fmt.Errorf("git cannot say whether go.work and vendor/modules.txt are tracked: %w", err)
 	}
@@ -629,18 +668,23 @@ func (h *hook) out(ctx context.Context, args ...string) (string, error) {
 	return h.git.Out(ctx, h.top, args...)
 }
 
-// runTask runs the task at the top of the tree with env and GIT_OPTIONAL_LOCKS=0,
-// its output on the hook's streams, through proc.Run: its tree is killed whole
-// at the timeout, past the output cap, and when ctx ends. It reads no stdin.
-// pre-push says first what runs, and how a person skips it.
-func (h *hook) runTask(ctx context.Context, env []string) int {
+// runTask runs the task, its program found as program, in dir with env, by
+// run. pre-push says first what runs, and how a person skips it.
+func (h *hook) runTask(ctx context.Context, dir, program string, env []string) int {
 	if h.c.name == "pre-push" {
 		fmt.Fprintf(h.stdout, "hatch hook pre-push: running %s (git push --no-verify skips it)\n", strings.Join(h.c.task, " "))
 	}
+	return h.run(ctx, dir, program, h.c.task[1:], env)
+}
+
+// run runs program with args in dir with env and GIT_OPTIONAL_LOCKS=0, its
+// output on the hook's streams, through proc.Run: its tree is killed whole at
+// the timeout, past the output cap, and when ctx ends. It reads no stdin.
+func (h *hook) run(ctx context.Context, dir, program string, args, env []string) int {
 	res, err := proc.Run(ctx, proc.Cmd{
-		Path:      h.program,
-		Args:      h.c.task[1:],
-		Dir:       h.top,
+		Path:      program,
+		Args:      args,
+		Dir:       dir,
 		Env:       append(slices.Clone(env), "GIT_OPTIONAL_LOCKS=0"),
 		Stdout:    h.stdout,
 		Stderr:    h.stderr,
