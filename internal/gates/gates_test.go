@@ -245,3 +245,39 @@ func slicesHas(list []string, s string) bool {
 	}
 	return false
 }
+
+// A member of a tier sees the go variables its caller set, each unchanged: GOMODCACHE, GOCACHE, GOPROXY,
+// GOPRIVATE and GOFLAGS, read back by go env, which a member starts as start starts every go step. The
+// pre-push tier runs its members under hatch budget --cpu, whose own row is internal/budget's.
+//
+// What it costs when this fails: a push with a fresh GOMODCACHE builds and tests from the default cache, so
+// a "fresh cache" proof through the hook is not fresh.
+func TestAMemberSeesTheCallersGoVariablesUnchanged(t *testing.T) {
+	dir := t.TempDir()
+	set := [][2]string{
+		{"GOMODCACHE", filepath.Join(dir, "modcache")},
+		{"GOCACHE", filepath.Join(dir, "buildcache")},
+		{"GOPROXY", "https://proxy.example.invalid"},
+		{"GOPRIVATE", "example.invalid/private"},
+		{"GOFLAGS", "-mod=mod"},
+	}
+	args := []string{"env"}
+	for _, v := range set {
+		t.Setenv(v[0], v[1])
+		args = append(args, v[0])
+	}
+	var out, errb bytes.Buffer
+	code, err := start(context.Background(), "go", "", nil, time.Minute, &out, &errb, args...)
+	if err != nil || code != exitOK {
+		t.Fatalf("go env as a member: got %d, %v, err %q", code, err, errb.String())
+	}
+	got := strings.Split(strings.ReplaceAll(out.String(), "\r\n", "\n"), "\n")
+	if len(got) < len(set) {
+		t.Fatalf("go env as a member printed %q, want %d values", out.String(), len(set))
+	}
+	for i, v := range set {
+		if got[i] != v[1] {
+			t.Errorf("%s as a member: got %q, want the caller's %q", v[0], got[i], v[1])
+		}
+	}
+}

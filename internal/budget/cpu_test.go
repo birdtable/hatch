@@ -253,3 +253,49 @@ func TestTheTierRunsWithTheCallersEnvironment(t *testing.T) {
 		t.Errorf("a variable the caller set: got %d, err %q", code, errb)
 	}
 }
+
+// goVariables are the go command's variables a tier's caller sets for a run of its own: a cache, a proxy, the
+// private modules and the flags. Each is given a value no default has, so a value that reaches the member
+// unchanged is the caller's.
+func goVariables(t *testing.T) (names []string, want []string) {
+	t.Helper()
+	dir := t.TempDir()
+	set := [][2]string{
+		{"GOMODCACHE", filepath.Join(dir, "modcache")},
+		{"GOCACHE", filepath.Join(dir, "buildcache")},
+		{"GOPROXY", "https://proxy.example.invalid"},
+		{"GOPRIVATE", "example.invalid/private"},
+		{"GOFLAGS", "-mod=mod"},
+	}
+	for _, v := range set {
+		t.Setenv(v[0], v[1])
+		names, want = append(names, v[0]), append(want, v[1])
+	}
+	return names, want
+}
+
+// A member run under --cpu sees the go variables its caller set, each unchanged: GOMODCACHE, GOCACHE, GOPROXY,
+// GOPRIVATE and GOFLAGS, read back by go env in the member's own environment.
+//
+// What it costs when this fails: a run through the hook with a fresh GOMODCACHE resolves its modules from the
+// default cache instead, so a "fresh cache" proof is not fresh and a module no proxy serves still passes, as
+// hatch v0.6.0's --cpu did, which gave its command go-proc's bare environment.
+func TestAMemberUnderCPUSeesTheCallersGoVariablesUnchanged(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go is not on PATH")
+	}
+	names, want := goVariables(t)
+	code, out, errb := judgeCPU(t, "burn-under", 0, nil, append([]string{"--", "go", "env"}, names...))
+	if code != exitDone {
+		t.Fatalf("go env under --cpu: got %d, out %q, err %q", code, out, errb)
+	}
+	got := strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n")
+	if len(got) < len(names) {
+		t.Fatalf("go env under --cpu printed %d lines, want %d values first: %q", len(got), len(names), out)
+	}
+	for i, name := range names {
+		if got[i] != want[i] {
+			t.Errorf("%s under --cpu: got %q, want the caller's %q", name, got[i], want[i])
+		}
+	}
+}
