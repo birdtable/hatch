@@ -232,14 +232,6 @@ func ReadTracked(root, rel string) (data []byte, ok bool, err error) {
 	return data, true, nil
 }
 
-// Gone is whether the tracked file rel is no longer on disk under root: a
-// file deleted and not removed from git, which ReadTracked answers with ok
-// false as it does a submodule's folder.
-func Gone(root, rel string) bool {
-	_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
-	return errors.Is(err, fs.ErrNotExist)
-}
-
 // Bare is err without the path a file error carries, for a caller whose
 // path may hold what it guards.
 func Bare(err error) error {

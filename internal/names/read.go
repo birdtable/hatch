@@ -65,6 +65,11 @@ func readOwned(flag, path string, mounts ...trust.Who) ([]byte, error) {
 	if err == nil {
 		return data, nil
 	}
+	if errors.Is(err, trust.ErrMountEntry) {
+		// The setting is wrong, not the file: ErrMountEntry matches ErrMount
+		// too, whose reason would blame the file.
+		return nil, fmt.Errorf("%s: %s names a folder that is not a mount's root, or that an account but root can move, so no file is read", flag, MountsVar)
+	}
 	for _, r := range reasons {
 		if errors.Is(err, r.is) {
 			return nil, fmt.Errorf("%s: the file %s", flag, r.why)

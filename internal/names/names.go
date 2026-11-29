@@ -10,9 +10,11 @@
 // matcher (runs of 1 to 4 words, joined by a space and run together; with a
 // count, a word glued inside a longer one and hyphen-joined words), the
 // exceptions file, and plants built at run time before every scan.
-// Configured by: the caller, in every flag of hatch names. The list, where it
-// lies, its exceptions and the address pattern are the caller's; the package
-// holds none. A name is never printed: a finding is <name>, a file and a line.
+// Configured by: the caller, in every flag of hatch names, and the trusted
+// mounts in HATCH_MOUNTS, which the hatch command reads. The list, by an
+// absolute, clean path outside the work tree, its exceptions and the address
+// pattern are the caller's; the package holds none. A name is never printed:
+// a finding is <name>, a file and a line.
 package names
 
 import (
@@ -22,6 +24,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -44,9 +47,11 @@ const (
 const usage = `usage: hatch names --list <file> [--outside-tree] [--exceptions <file>] [--dir <folder>] [--tree] [--branch] [--base <rev>] [--addresses <regexp>] [--stdin]
        hatch names hash [--letters]   (reads the name from stdin, never from an argument)
 
---list          the list of hashed names (required): a line is a SHA-256 in hex, then an optional
-                letter count and a what; blank lines and lines that start with # are passed over
---outside-tree  refuse a list that lies inside the work tree
+--list          the list of hashed names (required), an absolute, clean path: a line is a SHA-256 in
+                hex, then an optional letter count and a what; blank lines and lines that start with
+                # are passed over. A list inside the work tree scanned is refused, by file identity,
+                so a spelling in another case on a case-insensitive disk is refused too
+--outside-tree  accepted for callers of v0.9.0, where it was opt-in; a list outside the tree is always required
 --exceptions    the exceptions file: one exception a block, keys file, pattern, what and why
 --dir           a folder of the repository to scan (default .)
 --tree          scan every tracked file and its path
@@ -55,12 +60,19 @@ const usage = `usage: hatch names --list <file> [--outside-tree] [--exceptions <
 --addresses     a regular expression each commit's author and committer address must match whole
 --stdin         scan the text on stdin, as for a pull request's title and body
 
+HATCH_MOUNTS, read by the hatch command, names the folders root mounted a disk on, in the system's
+list form (: on Unix, ; on Windows), each absolute and clean; a disk mounted nosuid there is judged by
+its owners in place of refused, on Linux. An entry that is empty, not absolute and clean, or no mount's
+root refuses the run with exit 2.
+
 The list and the exceptions file are each read as a regular file, through no link, that the running
 account (or the system) owns and no other account can write, 1 MiB at most; a refusal names the flag
 and a reason, never the path.
 
 At least one of --tree, --branch, --base and --stdin is required. A finding prints as <name>, the
-file and the line; the name, the text around it and the list never print.
+file and the line; the name, the text around it and the list never print. A clean run prints one
+line: hatch names: <n> files, <m> commits read: no name found. A tracked file gone from disk is left
+out of the files read, its path still judged, and a HEAD on no branch gives --branch no name to read.
 
 exit codes of hatch names:
   0  clean
@@ -98,6 +110,13 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	if listPath == "" || !(tree || branch || base != "" || readStdin) {
 		fmt.Fprint(stderr, usage)
+		return exitUsage
+	}
+	// outside was opt-in at v0.9.0; the list is now held outside the tree on
+	// every run, and the flag is accepted so a caller's line still parses.
+	_ = outside
+	if !filepath.IsAbs(listPath) || filepath.Clean(listPath) != listPath {
+		fmt.Fprintln(stderr, "hatch names: --list must be an absolute, clean path")
 		return exitUsage
 	}
 	fail := func(err error) int {
@@ -140,7 +159,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return fail(err)
 	}
 	s := scanner{git: gitrun.Git{Path: gp, Timeout: gitTimeout, MaxOutput: gitMaxBytes}}
-	if outside {
+	if tree || branch || base != "" {
 		if err := s.refuseInside(ctx, dir, listPath); err != nil {
 			return fail(err)
 		}
@@ -148,10 +167,6 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	t, err := s.read(ctx, dir, want{tree: tree, branch: branch, base: base})
 	if err != nil {
 		return fail(err)
-	}
-	if len(t.missing) > 0 {
-		p := t.missing[0]
-		return fail(fmt.Errorf("%d tracked files are gone from disk and still in git, so what git holds of them is unread (the first is %s): restore them or git rm them", len(t.missing), masked(p, l.hits(p))))
 	}
 	if readStdin {
 		data, err := readAll(ctx, io.LimitReader(stdin, maxStdin+1))
@@ -173,31 +188,33 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		fmt.Fprintf(stderr, "hatch names: %d finding(s)\n", len(fs))
 		return exitFound
 	}
+	fmt.Fprintf(stdout, "hatch names: %d files, %d commits read: no name found\n", len(t.files), len(t.commits))
 	return exitClean
 }
 
-// refuseInside is an error when the list lies inside the work tree dir is in.
+// refuseInside is an error when the list lies inside the work tree dir is
+// in. Each folder above the list is held to the tree's top by file identity,
+// os.SameFile, not by its spelling: on a case-insensitive disk a path that
+// spells the tree in another case, or through a link, is the same folder and
+// is refused. A list git does not track is refused all the same, since a
+// commit, or a checkout of one, can still write it.
 func (s scanner) refuseInside(ctx context.Context, dir, list string) error {
 	top, err := s.git.Top(ctx, dir)
 	if err != nil {
 		return err
 	}
-	top, err = filepath.EvalSymlinks(top)
+	topInfo, err := os.Stat(top)
 	if err != nil {
-		return fmt.Errorf("the work tree cannot be resolved: %w", gitrun.Bare(err))
+		return fmt.Errorf("the work tree cannot be read: %w", gitrun.Bare(err))
 	}
-	abs, err := filepath.Abs(list)
-	if err != nil {
-		return err
+	for p := filepath.Dir(list); ; p = filepath.Dir(p) {
+		if info, err := os.Stat(p); err == nil && os.SameFile(info, topInfo) {
+			return errors.New("the list lies inside the work tree: keep it outside every tree a scan reads")
+		}
+		if filepath.Dir(p) == p {
+			return nil
+		}
 	}
-	if abs, err = filepath.EvalSymlinks(abs); err != nil {
-		return fmt.Errorf("the list cannot be resolved: %w", gitrun.Bare(err))
-	}
-	rel, err := filepath.Rel(top, abs)
-	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
-		return errors.New("the list lies inside the work tree and --outside-tree is set")
-	}
-	return nil
 }
 
 // compileAddresses is the pattern --addresses names, made to match whole,
