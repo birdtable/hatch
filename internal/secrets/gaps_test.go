@@ -71,9 +71,11 @@ func TestNothingSilencesAFinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, args := range map[string][]string{
-		"--all":   {"--all"},
-		"--tree":  {"--tree"},
-		"--range": {"--range", "HEAD~1..HEAD"},
+		"--all":    {"--all"},
+		"--tree":   {"--tree"},
+		"--range":  {"--range", "HEAD~1..HEAD"},
+		"--ref":    {"--ref", "HEAD"},
+		"--staged": {"--staged"},
 	} {
 		if code, out := scan(dir, args...); code != 1 || !strings.Contains(out, rootToml) {
 			t.Errorf("an untracked root .gitleaks.toml, %s: exit %d, want red by name:\n%s", name, code, out)
