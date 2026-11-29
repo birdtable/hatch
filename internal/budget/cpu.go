@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/birdtable/go-proc/proc"
@@ -101,8 +103,42 @@ func measure(ctx context.Context, argv []string, timeout time.Duration, stdout, 
 		return 0, 0, err
 	}
 	if res.Left {
-		return res.Code, 0, notRead("a descendant outlived the tier")
+		return res.Code, 0, notRead("a descendant outlived the tier%s", heldWords(res.Held))
 	}
 	used, err = read()
 	return res.Code, used, err
+}
+
+// heldWords names what go-proc says the tree still held when it found a descendant outlived the tier,
+// one entry for each process, "; "-joined after a colon: its pid, its image (quoted) and its parent
+// where they were read, and why it counts. A read that failed names no process. Only Windows fills Result.Held,
+// so on Linux and macOS it is nil and the words are empty; on Windows it may be empty too, and then
+// the words say go-proc named none. Each entry was read at its own instant, so a process named may
+// have ended by the time it is printed.
+func heldWords(held []proc.HeldProcess) string {
+	if held == nil {
+		return ""
+	}
+	if len(held) == 0 {
+		return ": go-proc named no process"
+	}
+	words := make([]string, 0, len(held))
+	for _, h := range held {
+		if h.Why == proc.HeldUnread {
+			words = append(words, "a read of the tree failed (unread)")
+			continue
+		}
+		w := "pid " + strconv.Itoa(h.Pid)
+		if h.Image != "" {
+			// The image is text the tier's own tree chose, and a file name may hold a newline or
+			// U+202E: quoted, as go-proc's HeldProcess.String writes it, it cannot write a line that
+			// reads as hatch's own or turn hatch's words around.
+			w += " " + strconv.Quote(h.Image)
+		}
+		if h.Parent != 0 {
+			w += ", parent " + strconv.Itoa(h.Parent)
+		}
+		words = append(words, w+" ("+string(h.Why)+")")
+	}
+	return ": " + strings.Join(words, "; ")
 }
