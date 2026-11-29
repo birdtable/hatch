@@ -5,8 +5,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -109,10 +111,12 @@ func TestTheKindOfHostIsTheSystemAndTheProcessor(t *testing.T) {
 	}
 }
 
-// taskCmd is one command of a task: a plain string, or a mapping with a cmd and a timeout.
+// taskCmd is one command of a task: a plain string, or a mapping with a cmd, a timeout and the systems it
+// runs on.
 type taskCmd struct {
-	Cmd     string `yaml:"cmd"`
-	Timeout string `yaml:"timeout"`
+	Cmd       string   `yaml:"cmd"`
+	Timeout   string   `yaml:"timeout"`
+	Platforms []string `yaml:"platforms"`
 }
 
 func (c *taskCmd) UnmarshalYAML(n *yaml.Node) error {
@@ -129,7 +133,8 @@ type taskfileTask struct {
 }
 
 // The three members of a tier that are one go command, lint, taskfile and second-consumer, repeat the command
-// their Taskfile task holds, with its deadline: the task and the tier are the same step.
+// their Taskfile task holds, with its deadline on each system: the task and the tier are the same step. lint's
+// task holds the command once for each system, each with the deadline the member has there.
 //
 // What it costs when this fails: `task lint` and the lint the push tier runs differ, so a change to one is
 // not the other's.
@@ -146,7 +151,14 @@ func TestTheMembersOfATierAreTheTaskfilesTasks(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The command and the deadline are read from the member the tier runs, not from the values it was
-	// built from, so a member built with another deadline is red here.
+	// built from, so a member built with another deadline is red here. A task holds one command for every
+	// system gates names, or one command for each (`platforms:`), each with the member's deadline on the
+	// systems it names: go-task takes no variable in a timeout, so a deadline that differs by
+	// system is a command for each.
+	named := map[string]bool{}
+	for _, s := range systems {
+		named[s.os] = true
+	}
 	for _, name := range []string{"lint", "taskfile", "second-consumer"} {
 		m := members[name]
 		if m.goArgs == nil {
@@ -154,16 +166,35 @@ func TestTheMembersOfATierAreTheTaskfilesTasks(t *testing.T) {
 			continue
 		}
 		task, ok := file.Tasks[name]
-		if !ok || len(task.Cmds) != 1 {
-			t.Errorf("task %s: want one command in Taskfile.yml", name)
+		if !ok || len(task.Cmds) == 0 {
+			t.Errorf("task %s: want its command in Taskfile.yml", name)
 			continue
 		}
-		got := strings.ReplaceAll(task.Cmds[0].Cmd, "'", "")
-		if wantCmd := "go " + strings.Join(m.goArgs, " "); got != wantCmd {
-			t.Errorf("task %s holds %q, the tier's member %q", name, got, wantCmd)
+		rows := map[string]int{}
+		for _, c := range task.Cmds {
+			got := strings.ReplaceAll(c.Cmd, "'", "")
+			if wantCmd := "go " + strings.Join(m.goArgs, " "); got != wantCmd {
+				t.Errorf("task %s holds %q, the tier's member %q", name, got, wantCmd)
+			}
+			on := c.Platforms
+			if len(on) == 0 {
+				on = slices.Sorted(maps.Keys(named))
+			}
+			for _, system := range on {
+				rows[system]++
+				if !named[system] {
+					t.Errorf("task %s holds a command for %s, which is no system of gates", name, system)
+					continue
+				}
+				if d, err := time.ParseDuration(c.Timeout); err != nil || d != m.deadline(system) {
+					t.Errorf("task %s has timeout %q on %s, the tier's member %v", name, c.Timeout, system, m.deadline(system))
+				}
+			}
 		}
-		if d, err := time.ParseDuration(task.Cmds[0].Timeout); err != nil || d != m.timeout {
-			t.Errorf("task %s has timeout %q, the tier's member %v", name, task.Cmds[0].Timeout, m.timeout)
+		for system := range named {
+			if rows[system] != 1 {
+				t.Errorf("task %s holds %d commands for %s, want one: with none it does not run there, with two it runs twice", name, rows[system], system)
+			}
 		}
 	}
 	for tier, names := range tiers {
