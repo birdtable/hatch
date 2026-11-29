@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"math"
-	"runtime"
 	"testing"
 
 	"github.com/birdtable/go-proc/load"
@@ -14,9 +13,10 @@ import (
 // unknown fails wherever the row runs. On Linux and macOS the 1-minute load and the CPU count are both
 // read and above zero, and each window is go-proc/load's own figure, within a unit, since the load
 // drifts between two reads. Windows keeps no load average: there HostLoad gives the typed refusal,
-// with go-proc's own inside it, never a figure and never an error of another kind.
+// with go-proc's own inside it, never a figure and never an error of another kind. Which systems keep
+// one is keepsALoadAverage, set by build tag, as the lint keeps runtime.GOOS out of the code.
 func TestHostLoadReadsTheRunningSystem(t *testing.T) {
-	if runtime.GOOS == "windows" {
+	if !keepsALoadAverage {
 		_, _, err := HostLoad(context.Background(), 1)
 		if !errors.Is(err, ErrNoLoadAverage) || !errors.Is(err, load.ErrNoAverage) {
 			t.Fatalf("got %v, want the typed no-load-average refusal", err)
