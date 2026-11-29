@@ -1,0 +1,3 @@
+kind: Changed
+body: 'hatch budget --cpu reads the 1-minute load and the CPU count once, after the command ends, and prints them on the CPU line. A CPU time over budget with the load above the CPU count is void, not red: the line says `time void: load L on N CPUs` with the time measured, and the tier''s result is its command''s, so a failing command is red at any load. At or under the CPU count, and with no load figure (Windows) or no CPU count, an overrun is red as before. The threshold is the machine''s CPU count read at run time.'
+time: 2026-11-29T12:00:00.000000+01:00
