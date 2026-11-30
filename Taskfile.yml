@@ -91,9 +91,7 @@ tasks:
         timeout: 10m
 
   # budget holds a tier to its budget in budgets.yaml, with hatch itself: the tier's elapsed time
-  # is hatch budget's --since. The pre-push tier is not held here: it is judged by CPU time,
-  # go tool gates tier pre-push running its members under hatch budget --cpu against the pre-push-cpu row,
-  # and the pre-push row is only the hang guard (a tier still running at ten times it is killed); no load excuses it.
+  # is hatch budget's --since. The pre-push tier is not held here: it runs its members and nothing judges its time.
   # A pre-commit past its budget passes when the 1-minute
   # load sampled as the tier started, LOAD, is above 15; the release tier is
   # held at any load. On a host of the kind budgets.yaml names the budget is the tier's, on a
