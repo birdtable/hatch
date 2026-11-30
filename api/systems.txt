@@ -1,0 +1,2 @@
+# The exported surface: what differs between the systems, per line <system><tab><apidiff line>, from
+# darwin to each other system. The api gate (go tool gates api) holds the tree to it.

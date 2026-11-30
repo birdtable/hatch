@@ -61,7 +61,7 @@ func TestFmtFailsOnAFileGofmtWouldChange(t *testing.T) {
 // What it costs when this fails: a mistyped step in the Taskfile passes as a gate that ran.
 func TestAFormOfNoUsageIsExit2(t *testing.T) {
 	t.Parallel()
-	for _, args := range [][]string{{}, {"nope"}, {"vet", "extra"}, {"now", "x"}, {"budget"}, {"budget", "a", "b", "c", "d"}, {"fmt", "a", "b"}} {
+	for _, args := range [][]string{{}, {"nope"}, {"vet", "extra"}, {"api", "x"}, {"now", "x"}, {"budget"}, {"budget", "a", "b", "c", "d"}, {"fmt", "a", "b"}} {
 		if code, _, errb := runGates(t, args...); code != 2 || !strings.Contains(errb, "usage: gates") {
 			t.Errorf("%v: exit %d, want 2 and the usage\nstderr: %s", args, code, errb)
 		}
