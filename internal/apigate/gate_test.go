@@ -25,11 +25,13 @@ func gitPath(t *testing.T) string {
 
 // isolated is the environment each gate and each git of a test runs in: the process's, less every
 // GIT_ variable (a hook gives git's own, GIT_DIR and GIT_INDEX_FILE among them, which would aim a
-// planted repository's git at the repository the test runs in), and with git's system and global
-// configuration left out so no account's setting reaches a planted repository.
+// planted repository's git at the repository the test runs in), and GOFLAGS (CI sets -mod=mod, which go
+// refuses in the workspace some tests read through), and with git's system and global configuration
+// left out so no account's setting reaches a planted repository.
 func isolated() []string {
 	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { //nolint:forbidigo // the environment the test process has, which the gate's go and git need
-		return strings.HasPrefix(strings.ToUpper(kv), "GIT_")
+		name := strings.ToUpper(kv)
+		return strings.HasPrefix(name, "GIT_") || strings.HasPrefix(name, "GOFLAGS=")
 	})
 	return append(env, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GOTOOLCHAIN=local")
 }
