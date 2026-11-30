@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -540,5 +541,55 @@ func TestARootAndANestedChangeInOnePushBuildBoth(t *testing.T) {
 	files["tools/gate/p/p.go"] = vetGo
 	if code, msg := buildOf(t, files); code != exitRefused || !strings.Contains(msg, "refused in module tools/gate") {
 		t.Errorf("exit %d, reason %q", code, msg)
+	}
+}
+
+const (
+	soundTest = "package p\n\nimport \"testing\"\n\nfunc TestF(t *testing.T) { t.Log(1) }\n"
+	vetTest   = "package p\n\nimport \"testing\"\n\nfunc TestF(t *testing.T) { t.Logf(\"%d\", \"x\") }\n"
+)
+
+// A folder of only _test.go files, at a module's root, is vetted and not built: go build refuses a folder with no
+// non-test file, and a sound one passes, in the top module and in a nested one.
+//
+// What it costs when this fails: a library whose root holds only tests (an external test package) can never push.
+func TestATestOnlyFolderAtAModulesRootIsVettedNotBuilt(t *testing.T) {
+	for _, mod := range []string{"", "tools/gate/"} {
+		files := map[string]string{mod + "p_test.go": soundTest}
+		if mod != "" {
+			files[mod+"go.mod"] = "module example.com/gate\n\ngo 1.21\n"
+		}
+		want := ", go build and go vet of 1 packages in modules ."
+		if mod != "" {
+			want = ", go build and go vet of 1 packages in modules tools/gate"
+		}
+		if code, msg := buildOf(t, files); code != exitOK || msg != want {
+			t.Errorf("%q sound: exit %d, line %q", mod, code, msg)
+		}
+	}
+}
+
+// A vet error in a _test.go file of a test-only folder is refused.
+//
+// What it costs when this fails: a test-only folder goes unchecked.
+func TestAVetErrorInATestOnlyFolderIsRefused(t *testing.T) {
+	code, msg := buildOf(t, map[string]string{"p_test.go": vetTest})
+	if code != exitRefused || !strings.HasPrefix(msg, "go vet refused:\n") {
+		t.Errorf("exit %d, reason %q", code, msg)
+	}
+}
+
+// A folder whose every file build constraints leave out on this system is left out of the step, where go build
+// and go vet both refuse it.
+//
+// What it costs when this fails: a push that changes a Windows-only file is refused on any other system.
+func TestAFolderLeftOutByBuildConstraintsIsNotBuilt(t *testing.T) {
+	other := "windows"
+	if runtime.GOOS == "windows" {
+		other = "plan9"
+	}
+	code, msg := buildOf(t, map[string]string{"w/w.go": "//go:build " + other + "\n\n" + soundGo})
+	if code != exitOK || msg != ", no Go package changed" {
+		t.Errorf("exit %d, line %q", code, msg)
 	}
 }

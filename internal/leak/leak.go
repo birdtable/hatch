@@ -560,9 +560,10 @@ func (r *runner) build(spans []span, _, _ string) (int, string) {
 	sort.Strings(names)
 	total := 0
 	for _, m := range names {
-		var pkgs []string
+		var pkgs, built []string
 		if mods[m].all {
 			pkgs = []string{"./..."}
+			built = pkgs
 		} else {
 			for d := range mods[m].dirs {
 				rel := "./" + d
@@ -571,21 +572,35 @@ func (r *runner) build(spans []span, _, _ string) (int, string) {
 				} else if m != "." {
 					rel = "./" + strings.TrimPrefix(d, m+"/")
 				}
-				pkgs = append(pkgs, rel)
+				src, tests, err := r.filesOf(m, rel)
+				if err != nil {
+					return exitError, "go list" + moduleWhere(m) + ": " + err.Error()
+				}
+				if src || tests {
+					pkgs = append(pkgs, rel)
+				}
+				if src {
+					built = append(built, rel)
+				}
 			}
 			sort.Strings(pkgs)
+			sort.Strings(built)
 		}
 		total += len(pkgs)
 		for _, verb := range []string{"build", "vet"} {
-			args := append([]string{"-C", filepath.Join(r.top, filepath.FromSlash(m)), verb}, pkgs...)
+			use := pkgs
+			if verb == "build" {
+				use = built
+			}
+			if len(use) == 0 {
+				continue
+			}
+			args := append([]string{"-C", filepath.Join(r.top, filepath.FromSlash(m)), verb}, use...)
 			res, err := r.goRunIn(r.top, []string{"GOWORK=off", "GOFLAGS=-mod=readonly"}, args...)
 			if err == nil {
 				continue
 			}
-			where := ""
-			if m != "." {
-				where = " in module " + m
-			}
+			where := moduleWhere(m)
 			text := strings.TrimSpace(string(res.Stdout) + string(res.Stderr))
 			if text == "" {
 				text = err.Error()
@@ -675,4 +690,27 @@ func (r *runner) tagTexts(obj string) ([]string, error) {
 		obj = next
 	}
 	return nil, errors.New("a pushed tag names tags more than 16 deep")
+}
+
+// moduleWhere is " in module <m>" for a nested module and nothing for the top.
+func moduleWhere(m string) string {
+	if m == "." {
+		return ""
+	}
+	return " in module " + m
+}
+
+// filesOf says whether the folder rel of module m holds, for this system, a non-test Go file (src) and a test file
+// (tests). go build refuses a folder with no non-test file, and go build and go vet both refuse one whose files are
+// all left out by build constraints, so each is run only on a folder that holds files for it.
+func (r *runner) filesOf(m, rel string) (src, tests bool, err error) {
+	res, err := r.goRunIn(r.top, []string{"GOWORK=off", "GOFLAGS=-mod=readonly"}, "-C", filepath.Join(r.top, filepath.FromSlash(m)), "list", "-e", "-f", "{{len .GoFiles}} {{len .CgoFiles}} {{len .TestGoFiles}} {{len .XTestGoFiles}}", rel)
+	if err != nil {
+		return false, false, fmt.Errorf("%v: %s", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	var g, c, tg, xt int
+	if _, err := fmt.Sscan(string(res.Stdout), &g, &c, &tg, &xt); err != nil {
+		return false, false, fmt.Errorf("the files of %s cannot be read: %v", rel, err)
+	}
+	return g+c > 0, tg+xt > 0, nil
 }
