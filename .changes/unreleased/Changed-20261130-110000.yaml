@@ -1,3 +1,0 @@
-kind: Changed
-body: 'hatch runs: the Path of a go-proc proc.Cmd or proc.Detached is a start site too: a literal''s Path, and an assignment to the Path of a local variable declared as one of them or from such a literal, are read as os/exec''s calls are, and a Path the check cannot resolve is an unseen site with its file and line. `hatch runs list` prints these sites. The rules file is unchanged, and os/exec sites are read as before. A repo that starts programs through go-proc newly sees those sites.'
-time: 2026-11-30T11:00:00.000000+00:00
