@@ -72,6 +72,7 @@ The first command is also a Go example test in this repository, so it is checked
 | `hatch fuzz` | Finds every Fuzz target with `go test -list`, so build tags count, and runs each alone for a bounded time, a few at once. A failure names its target and the command that replays its input. Never part of a push tier: run it by hand or on a schedule. |
 | `hatch charter` | Holds a library's charter line to its packages. The line is the tagline of `README.md` (`<summary>: <part>, <part>`); each public package is a part, by the first element of its path (`uitest/golden` is part of `uitest`), and each part is a package. A package under `internal` or `cmd` is none. A fault is a line on stdout, and a drift is exit 1. |
 | `hatch lap` | Times each member of a tier by its wall clock and lists them slowest first when the tier ends, a member that never ended marked. A note, never a check: it cannot fail a tier. |
+| `hatch each` | Runs one command once for each system you name, all together, with `GOOS` and `GOARCH` set, each system's output held and written whole when it ends, and a line for each: ok or red. The systems and the program are yours. |
 
 Every flag, exit code and rule is in the [command reference](docs/commands.md). Run a command with no flag to see its usage.
 
