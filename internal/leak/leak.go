@@ -328,11 +328,12 @@ func (r *runner) gitleaks() (string, error) {
 		return "", err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	mod, err := r.pinFrom(dir)
-	if err != nil {
+	if _, err := r.pinFrom(dir); err != nil {
 		return "", err
 	}
-	res, err := r.goRun("tool", "-modfile="+mod, "-n", "gitleaks")
+	// The pin is the module of a folder of its own, so no file of the pushed tree is read: a vendor/ there is
+	// not built as gitleaks. GOWORK is off and GOFLAGS is -mod=readonly whatever the caller set.
+	res, err := r.goRunIn(dir, []string{"GOWORK=off", "GOFLAGS=-mod=readonly"}, "tool", "-n", "gitleaks")
 	if err != nil {
 		return "", fmt.Errorf("the pinned gitleaks could not be built: %w", err)
 	}
@@ -396,6 +397,11 @@ func (r *runner) build(spans []span, _, _ string) (int, string) {
 
 // goRun runs go with args in the tree's top; a non-zero exit is an error, with the result.
 func (r *runner) goRun(args ...string) (proc.Result, error) {
+	return r.goRunIn(r.top, nil, args...)
+}
+
+// goRunIn runs go with args in dir. Each name set in extra replaces the caller's value of it, in any case.
+func (r *runner) goRunIn(dir string, extra []string, args ...string) (proc.Result, error) {
 	gp, err := goPath()
 	if err != nil {
 		return proc.Result{}, err
@@ -404,24 +410,30 @@ func (r *runner) goRun(args ...string) (proc.Result, error) {
 	if len(r.environ) > 0 {
 		env = append(slices.Clone(r.environ), "GOENV=off")
 	}
-	res, err := proc.Run(r.ctx, proc.Cmd{Path: gp, Args: args, Dir: r.top, Env: env, Timeout: r.timeout, Grace: 10 * time.Second, Drain: 10 * time.Second, MaxOutput: 1 << 26})
+	env = slices.DeleteFunc(env, func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+		return slices.ContainsFunc(extra, func(e string) bool { n, _, _ := strings.Cut(e, "="); return strings.EqualFold(n, k) })
+	})
+	env = append(env, extra...)
+	res, err := proc.Run(r.ctx, proc.Cmd{Path: gp, Args: args, Dir: dir, Env: env, Timeout: r.timeout, Grace: 10 * time.Second, Drain: 10 * time.Second, MaxOutput: 1 << 26})
 	if err == nil && res.Code != 0 {
 		err = fmt.Errorf("go %s exited %d", args[0], res.Code)
 	}
 	return res, err
 }
 
-// pinFrom writes the base ref's tools/gitleaks.mod and tools/gitleaks.sum into dir and returns the .mod's path. A
-// ref that holds no pin is an error: there is no gitleaks to trust.
+// pinFrom writes the base ref's tools/gitleaks.mod and tools/gitleaks.sum into dir as go.mod and go.sum, read as
+// blobs (no textconv), and returns the go.mod's path. A ref that holds no pin is an error: there is no gitleaks
+// to trust.
 func (r *runner) pinFrom(dir string) (string, error) {
 	for _, name := range []string{"gitleaks.mod", "gitleaks.sum"} {
-		res, err := r.git.Run(r.ctx, r.top, "show", r.baseRef+":tools/"+name)
+		res, err := r.git.Run(r.ctx, r.top, "cat-file", "blob", r.baseRef+":tools/"+name)
 		if err != nil || res.Code != 0 {
 			return "", fmt.Errorf("%s has no tools/%s, so there is no pinned gitleaks to build", r.baseRef, name)
 		}
-		if err := os.WriteFile(filepath.Join(dir, name), res.Stdout, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "go"+filepath.Ext(name)), res.Stdout, 0o600); err != nil {
 			return "", err
 		}
 	}
-	return filepath.Join(dir, "gitleaks.mod"), nil
+	return filepath.Join(dir, "go.mod"), nil
 }
