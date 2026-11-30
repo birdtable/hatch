@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'hatch leak and hatch hook pre-push read a pushed annotated tag as the commit it names: git hands the hook the tag object''s sha, which the run took for a commit and refused ("a pushed commit is not this run''s HEAD"), so no release could be tagged, and the tag object''s own name, tagger and message, which no commit of the range holds, are read by the public-text and names steps (HATCH_HOOK_REFS now carries the object pushed); a lightweight tag and a tag of another commit read as before. The public-text and names steps also read the path of a new empty file, which a diff prints no path line for, so a name in it is refused by its place.'
+time: 2026-11-30T19:00:00.000000Z
