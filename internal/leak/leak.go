@@ -3,7 +3,8 @@
 // pre-push gives the task, and runs these steps in order, each printing one line, the first refusal ending
 // the run:
 //
-//	hooks        a change under hooks/ is refused, unless HATCH_ALLOW_HOOKS=1 allows it and names the files
+//	hooks        a change under hooks/ is refused, unless HATCH_ALLOW_HOOKS=1 allows it and names the files; a
+//	             file equal to the base ref's, as last fetched, is left out and named
 //	public-text  the lines, paths and commit messages and identities the range adds, against the shared
 //	             patterns.json (home path, email, decision id, session link, agent name, private tracker)
 //	names        the same reading against the private-names list the --names-list-env variable names, one
@@ -56,7 +57,9 @@ const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--ti
 
 hatch leak runs at a push, from the pre-push task, and reads the pushed refs from HATCH_HOOK_REFS, or, with it unset, checks HEAD against its merge base with --base-ref. It runs the
 hooks, public-text, names, secrets and build steps and prints one line for each. A change under hooks/ is
-refused unless HATCH_ALLOW_HOOKS=1 is set on the push, and then the files it allowed are printed.
+refused unless HATCH_ALLOW_HOOKS=1 is set on the push, and then the files it allowed are printed. A hooks
+file whose mode and content equal the base ref's, as last fetched, is left out and named; with a base ref
+that is no commit, a push that lists a hooks file is exit 2.
 exit codes: 0 nothing leaks, 1 a step refused, 2 a usage error or a check that could not run
 `
 
@@ -193,29 +196,89 @@ func full(s string) bool {
 	return (len(s) == 40 || len(s) == 64) && strings.Trim(s, "0123456789abcdef") == ""
 }
 
-// hooks refuses a change under hooks/, unless the person allowed it.
+// hooks refuses a change under hooks/, unless the person allowed it. A path the range lists is left out when
+// its tree entry (mode and object id) at the pushed head equals the base ref's, which is what the armed hooks
+// are, and was read when it landed there; it is judged at each span's own head, so a path is left out
+// only when it is equal at every head that lists it. A path that differs is refused as before.
 func (r *runner) hooks(spans []span, _, _ string) (int, string) {
-	var files []string
+	var listed, differing []string
+	baseChecked := false
 	for _, s := range spans {
 		out, err := r.git.Out(r.ctx, r.top, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", s.base, s.head, "--", "hooks/")
 		if err != nil {
 			return exitError, fmt.Sprintf("the range's hooks/ cannot be read: %v", gitrun.Bare(err))
 		}
 		for _, f := range strings.Split(out, "\x00") {
-			if f != "" && !slices.Contains(files, f) {
-				files = append(files, f)
+			if f == "" {
+				continue
+			}
+			if !slices.Contains(listed, f) {
+				listed = append(listed, f)
+			}
+			if !baseChecked {
+				if _, err := r.git.Out(r.ctx, r.top, "rev-parse", "--verify", "--quiet", r.baseRef+"^{commit}"); err != nil {
+					return exitError, fmt.Sprintf("%s is no commit, so a hooks file cannot be compared with it: fetch first", r.baseRef)
+				}
+				baseChecked = true
+			}
+			if slices.Contains(differing, f) {
+				continue
+			}
+			want, err := r.entry(r.baseRef, f)
+			if err != nil {
+				return exitError, err.Error()
+			}
+			got, err := r.entry(s.head, f)
+			if err != nil {
+				return exitError, err.Error()
+			}
+			if got != want {
+				differing = append(differing, f)
 			}
 		}
 	}
-	if len(files) == 0 {
+	if len(listed) == 0 {
 		return exitOK, ""
 	}
-	sort.Strings(files)
-	list := strings.Join(files, ", ")
-	if value(r.environ, AllowHooksVar) == "1" {
-		return exitOK, ", " + AllowHooksVar + "=1 allowed " + list
+	sort.Strings(listed)
+	sort.Strings(differing)
+	var equal []string
+	for _, f := range listed {
+		if !slices.Contains(differing, f) {
+			equal = append(equal, f)
+		}
 	}
-	return exitRefused, "the push changes " + list + "; set " + AllowHooksVar + "=1 on the push only when your lead authorized it"
+	note := ""
+	if len(equal) > 0 {
+		note = "; left out as equal to " + strings.TrimPrefix(r.baseRef, "refs/remotes/") + ": " + strings.Join(equal, ", ")
+	}
+	if len(differing) == 0 {
+		return exitOK, ", nothing under hooks/ differs from the base ref" + note
+	}
+	list := strings.Join(differing, ", ")
+	if value(r.environ, AllowHooksVar) == "1" {
+		return exitOK, ", " + AllowHooksVar + "=1 allowed " + list + note
+	}
+	return exitRefused, "the push changes " + list + "; set " + AllowHooksVar + "=1 on the push only when your lead authorized it" + note
+}
+
+// entry is the tree entry of path at rev: its mode and object id, or "" when the path is absent there. The
+// path is read as a literal pathspec and the entry is used only when its name is the path byte for byte; any
+// other answer (a second entry, another name) is an error, never equal.
+func (r *runner) entry(rev, p string) (string, error) {
+	out, err := r.git.Out(r.ctx, r.top, "ls-tree", "-z", rev, "--", ":(literal)"+p)
+	if err != nil {
+		return "", fmt.Errorf("%s at %s cannot be read: %v", p, rev, gitrun.Bare(err))
+	}
+	if out == "" {
+		return "", nil
+	}
+	rec := strings.TrimSuffix(out, "\x00")
+	meta, name, ok := strings.Cut(rec, "\t")
+	if !ok || strings.Contains(rec, "\x00") || name != p {
+		return "", fmt.Errorf("%s at %s is read as an entry other than itself", p, rev)
+	}
+	return meta, nil
 }
 
 // publicText reads the text the range would publish against the shared patterns.

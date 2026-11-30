@@ -69,6 +69,8 @@ func leak(t *testing.T, dir string, env ...string) (int, string, string) {
 // What it costs when this fails: a push changes what runs on every clone's next push with nobody having said so.
 func TestAChangeUnderHooksIsRefusedUnlessAllowed(t *testing.T) {
 	dir, refs := push(t, map[string]string{"hooks/pre-push": "#!/bin/sh\n"}, "change a hook")
+	_, base, _ := strings.Cut(refs, ":")
+	git(t, dir, "update-ref", "refs/remotes/origin/main", base)
 	code, out, errb := leak(t, dir, RefsVar+"="+refs)
 	if code != 1 || !strings.Contains(errb, "hooks/pre-push") || !strings.Contains(out, "hooks refused") {
 		t.Errorf("refused? exit %d\nout %s\nerr %s", code, out, errb)
