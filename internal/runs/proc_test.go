@@ -124,3 +124,41 @@ func TestListAndJudgeSeeAProcCmdSite(t *testing.T) {
 		t.Fatalf("on the row: exit %d: %s", code, out)
 	}
 }
+
+// A proc.Detached has a Path that starts a program as a proc.Cmd's does, through proc.Start: its literal, an
+// assignment to a local one's Path, and a Path it cannot follow are read the same way.
+//
+// What it costs when this fails: the starts that outlive their session, which go-proc starts through
+// Detached, are the ones a repo that moves to go-proc loses from the check.
+func TestAProcDetachedPathIsAStartSite(t *testing.T) {
+	t.Parallel()
+	const gitPath = "const gitPath = \"/usr/bin/git\"\n"
+	seen := map[string]string{
+		"literal":  procSrc(gitPath, "\t_, _ = proc.Start(proc.Detached{Path: gitPath})"),
+		"var":      procSrc(gitPath, "\tvar d proc.Detached\n\td.Path = gitPath\n\t_, _ = proc.Start(d)"),
+		"assigned": procSrc(gitPath, "\td := &proc.Detached{}\n\td.Path = gitPath\n\t_ = d"),
+	}
+	for name, src := range seen {
+		runs, unchecked, err := Runs(tree(map[string]string{"a/a.go": src}), testModule)
+		if err != nil || len(unchecked) != 0 {
+			t.Fatalf("%s: %v %v", name, err, unchecked)
+		}
+		if want := map[string][]string{"a": {"git"}}; !maps.EqualFunc(runs, want, slices.Equal) {
+			t.Errorf("%s: runs %v, want %v", name, runs, want)
+		}
+	}
+	unseen := map[string]string{
+		"literal":  "package a\n\nimport \"github.com/birdtable/go-proc/proc\"\n\nfunc run(p string) {\n\t_, _ = proc.Start(proc.Detached{Path: p})\n}\n",
+		"assigned": "package a\n\nimport \"github.com/birdtable/go-proc/proc\"\n\nfunc run(p string) {\n\tvar d proc.Detached\n\td.Path = p\n\t_, _ = proc.Start(d)\n}\n",
+	}
+	line := map[string]int{"literal": 6, "assigned": 7}
+	for name, src := range unseen {
+		runs, unchecked, err := Runs(tree(map[string]string{"a/a.go": src}), testModule)
+		if err != nil || len(runs) != 0 {
+			t.Fatalf("%s: %v %v", name, err, runs)
+		}
+		if len(unchecked) != 1 || unchecked[0].File != "a/a.go" || unchecked[0].Line != line[name] {
+			t.Errorf("%s: %v, want one at a/a.go:%d", name, unchecked, line[name])
+		}
+	}
+}

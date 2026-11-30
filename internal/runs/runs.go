@@ -67,14 +67,15 @@ func packageOf(name string) string { return path.Dir(name) }
 // os/exec's and what a constant holds, and it costs no `go list`, download or
 // build, which the standard library's source importer needs.
 //
-// A start site is also the Path field of a proc.Cmd composite literal, and an
-// assignment to the Path of a local variable declared as a proc.Cmd or from
-// such a literal, recognised by the selector's package path (go-proc's proc).
+// A start site is also the Path field of a proc.Cmd or proc.Detached composite
+// literal, and an assignment to the Path of a local variable declared as one of
+// them or from such a literal, recognised by the selector's package path (go-proc's proc).
 // Its value is followed as the name of the calls above is.
 //
 // It does not see a program started any other way: a dot-imported os/exec, an
-// exec.Cmd with its Path set, a proc.Cmd Path set through a field, a package
-// variable or a pointer passed on, os.StartProcess and syscall.Exec. Those are
+// exec.Cmd with its Path set, a proc.Cmd or proc.Detached Path set through a
+// field, a package variable or a pointer passed on, an unkeyed literal of either, a
+// dot-imported proc, os.StartProcess and syscall.Exec. Those are
 // not findings; nothing reports them.
 func Runs(files map[string][]byte, module string) (runs map[string][]string, unchecked []Finding, err error) {
 	fset := token.NewFileSet()
@@ -138,7 +139,7 @@ func (c *checker) programsOf(dir string, f *ast.File, found map[string]map[strin
 	return unchecked
 }
 
-// procPath is the package whose Cmd has a Path that starts a program.
+// procPath is the package whose Cmd and Detached have a Path that starts a program.
 const procPath = "github.com/birdtable/go-proc/proc"
 
 // startArgs is the expression naming the program at node n: the argument of
@@ -175,7 +176,7 @@ func (c *checker) startArgs(dir string, n ast.Node, cmds map[types.Object]bool) 
 	return nil
 }
 
-// isProcCmd is whether the type expression e is proc.Cmd, or a pointer to it,
+// isProcCmd is whether the type expression e is proc.Cmd or proc.Detached (each has a Path that starts a program), or a pointer to one,
 // by the selector's package path as os/exec's calls are.
 func (c *checker) isProcCmd(dir string, e ast.Expr) bool {
 	if e == nil {
@@ -186,7 +187,7 @@ func (c *checker) isProcCmd(dir string, e ast.Expr) bool {
 		e = ast.Unparen(star.X)
 	}
 	sel, ok := e.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "Cmd" {
+	if !ok || (sel.Sel.Name != "Cmd" && sel.Sel.Name != "Detached") {
 		return false
 	}
 	id, ok := sel.X.(*ast.Ident)
@@ -197,7 +198,7 @@ func (c *checker) isProcCmd(dir string, e ast.Expr) bool {
 	return ok && pn.Imported().Path() == procPath
 }
 
-// isProcCmdValue is whether e is a proc.Cmd literal, or the address of one.
+// isProcCmdValue is whether e is a proc.Cmd or proc.Detached literal, or the address of one.
 func (c *checker) isProcCmdValue(dir string, e ast.Expr) bool {
 	e = ast.Unparen(e)
 	if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
