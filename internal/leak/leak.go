@@ -52,7 +52,7 @@ const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--ti
   --base-ref        the ref a new branch is measured from (refs/remotes/origin/main by default)
   --timeout         how long each program run may take (30m by default)
 
-hatch leak runs at a push, from the pre-push task, and reads the pushed refs from HATCH_HOOK_REFS. It runs the
+hatch leak runs at a push, from the pre-push task, and reads the pushed refs from HATCH_HOOK_REFS, or, with it unset, checks HEAD against its merge base with --base-ref. It runs the
 hooks, public-text, names, secrets and build steps and prints one line for each. A change under hooks/ is
 refused unless HATCH_ALLOW_HOOKS=1 is set on the push, and then the files it allowed are printed.
 exit codes: 0 nothing leaks, 1 a step refused, 2 a usage error or a check that could not run
@@ -113,7 +113,13 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	}
 	refs := value(environ, RefsVar)
 	if refs == "" {
-		return fail("%s is not set: leak runs from hatch hook pre-push, which gives it the pushed refs", RefsVar)
+		// No pushed refs (a hook that runs the task directly): the range is HEAD against its merge base with
+		// --base-ref, the same as a new ref's. A range that cannot be resolved is exit 2 in spans.
+		head, err := r.git.Out(ctx, r.top, "rev-parse", "--verify", "HEAD^{commit}")
+		if err != nil {
+			return fail("%s is not set and HEAD is no commit: %v", RefsVar, gitrun.Bare(err))
+		}
+		refs = strings.TrimSpace(head) + ":" + strings.Repeat("0", 40)
 	}
 	spans, head, err := r.spans(refs, baseRef)
 	if err != nil {

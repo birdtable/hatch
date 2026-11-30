@@ -144,3 +144,16 @@ func TestANameOnTheListIsRefusedAndNeverPrinted(t *testing.T) {
 		t.Errorf("a clean range passes the names step:\n%s", out)
 	}
 }
+
+// With HATCH_HOOK_REFS unset the run checks HEAD against its merge base with the base ref, and still refuses a hooks change.
+//
+// What it costs when this fails: a push through a hook that runs the task directly is refused for a variable it never gets.
+func TestWithoutRefsTheRangeIsHeadAgainstTheBase(t *testing.T) {
+	dir, refs := push(t, map[string]string{"hooks/pre-push": "#!/bin/sh\n"}, "change a hook")
+	_, base, _ := strings.Cut(refs, ":")
+	git(t, dir, "update-ref", "refs/remotes/origin/main", base)
+	code, out, errb := leak(t, dir)
+	if code != 1 || !strings.Contains(errb, "hooks/pre-push") || !strings.Contains(out, "hooks refused") {
+		t.Errorf("refused without refs? exit %d\nout %s\nerr %s", code, out, errb)
+	}
+}
