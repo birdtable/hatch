@@ -142,8 +142,8 @@ func together(ctx context.Context, names []string, table map[string]member, stdo
 
 // tier runs a tier: its members together, then the tier held to its budget. The tier's start second and its
 // 1-minute load are taken before any member runs, as the Taskfile's vars were. The tool is started once for
-// the whole tier, not once for each step. The pre-push tier is judged by the CPU time of its members
-// (hatch budget --cpu): see cpuTier.
+// the whole tier, not once for each step. The pre-push tier is held to no budget: it
+// runs its members and nothing judges its time (the Taskfile's timeout is its hang guard).
 func tier(ctx context.Context, name string, stdout, stderr io.Writer) int {
 	names, ok := tiers[name]
 	if !ok {
@@ -152,17 +152,16 @@ func tier(ctx context.Context, name string, stdout, stderr io.Writer) int {
 	}
 	load := currentLoad(ctx)
 	since := strconv.FormatInt(time.Now().Unix(), 10)
-	if name == cpuJudged {
-		return cpuTier(ctx, name, since, load, stdout, stderr)
-	}
 	if code := together(ctx, names, members, stdout, stderr); code != exitOK {
 		return code
+	}
+	if name == "pre-push" {
+		return exitOK
 	}
 	return held(ctx, name, since, load, stdout, stderr)
 }
 
-// membersOf runs the members of a tier together and judges nothing: it is the command cpuTier has hatch budget
-// run in a tree of its own.
+// membersOf runs the members of a tier together and judges nothing: it is the command `gates members <tier>`.
 func membersOf(ctx context.Context, name string, stdout, stderr io.Writer) int {
 	names, ok := tiers[name]
 	if !ok {

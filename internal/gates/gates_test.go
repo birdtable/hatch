@@ -246,11 +246,11 @@ func TestATierRunsItsMembersTogetherAndStopsAtAFailure(t *testing.T) {
 	}
 }
 
-// The pre-push tier is judged by the CPU time of its members: its members are a command of their own,
+// The pre-push tier is held to no budget: its members are a command of their own,
 // `gates members <tier>`, which runs them together and judges nothing, and a tier that is none is a usage error. The
 // pre-push tier's test member is the one run with -short, the release tier's the one without.
 //
-// What it costs when this fails: hatch budget --cpu runs a command that is no tier's members, or the push tier runs
+// What it costs when this fails: a command that is no tier's members is run, or the push tier runs
 // the rows on the real gitleaks that the release tier is to hold alone.
 func TestThePushTierRunsItsMembersApartAndWithShortTests(t *testing.T) {
 	t.Parallel()
@@ -260,8 +260,8 @@ func TestThePushTierRunsItsMembersApartAndWithShortTests(t *testing.T) {
 	if code, _, _ := runGates(t, "members"); code != 2 {
 		t.Errorf("members of no tier: exit %d, want 2", code)
 	}
-	if got := tiers[cpuJudged]; !slicesHas(got, "test-push") || slicesHas(got, "test") {
-		t.Errorf("the %s tier holds %v, want test-push and not test", cpuJudged, got)
+	if got := tiers["pre-push"]; !slicesHas(got, "test-push") || slicesHas(got, "test") {
+		t.Errorf("the pre-push tier holds %v, want test-push and not test", got)
 	}
 	if got := tiers["pre-commit"]; slicesHas(got, "test") || slicesHas(got, "test-push") {
 		t.Errorf("the pre-commit tier holds %v, which runs no tests", got)
@@ -279,7 +279,7 @@ func slicesHas(list []string, s string) bool {
 
 // A member of a tier sees the go variables its caller set, each unchanged: GOMODCACHE, GOCACHE, GOPROXY,
 // GOPRIVATE and GOFLAGS, read back by go env, which a member starts as start starts every go step. The
-// pre-push tier runs its members under hatch budget --cpu, whose own row is internal/budget's.
+// pre-push tier runs its members apart.
 //
 // What it costs when this fails: a push with a fresh GOMODCACHE builds and tests from the default cache, so
 // a "fresh cache" proof through the hook is not fresh.
@@ -310,5 +310,38 @@ func TestAMemberSeesTheCallersGoVariablesUnchanged(t *testing.T) {
 		if got[i] != v[1] {
 			t.Errorf("%s as a member: got %q, want the caller's %q", v[0], got[i], v[1])
 		}
+	}
+}
+
+// The pre-push tier is held to no budget: with members that pass and a budgets.yaml that has no row for it,
+// the tier is green and prints no budget line, whatever the time or the CPU its members took.
+//
+// What it costs when this fails: a push is refused, or held to a row, for the time its tests took on a loaded
+// host, where the change is no fault of the pusher's.
+func TestThePushTierIsHeldToNoBudget(t *testing.T) {
+	// serial: it changes the working folder and the tier tables.
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "budgets.yaml"), []byte("host: Darwin-arm64\npre-commit: 2\nrelease: 20\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	was, had := members["ran"]
+	members["ran"] = step(func(_ context.Context, o, _ io.Writer) int { fmt.Fprintln(o, "ran"); return 0 })
+	wasTier := tiers["pre-push"]
+	tiers["pre-push"] = []string{"ran"}
+	t.Cleanup(func() {
+		tiers["pre-push"] = wasTier
+		if had {
+			members["ran"] = was
+		} else {
+			delete(members, "ran")
+		}
+	})
+	var out, errb bytes.Buffer
+	if code := tier(context.Background(), "pre-push", &out, &errb); code != 0 {
+		t.Fatalf("the pre-push tier with passing members exits %d, want 0\n%s%s", code, out.String(), errb.String())
+	}
+	if strings.Contains(out.String()+errb.String(), "budget") {
+		t.Errorf("the pre-push tier says something of a budget:\n%s%s", out.String(), errb.String())
 	}
 }
