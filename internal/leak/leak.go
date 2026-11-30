@@ -335,7 +335,7 @@ func (r *runner) gitleaks() (string, error) {
 	// not built as gitleaks. GOWORK is off and GOFLAGS is -mod=readonly whatever the caller set.
 	res, err := r.goRunIn(dir, []string{"GOWORK=off", "GOFLAGS=-mod=readonly"}, "tool", "-n", "gitleaks")
 	if err != nil {
-		return "", fmt.Errorf("the pinned gitleaks could not be built: %w", err)
+		return "", fmt.Errorf("the pinned gitleaks could not be built: %w: %s", err, strings.TrimSpace(string(res.Stderr)))
 	}
 	bin := strings.TrimSpace(string(res.Stdout))
 	if bin == "" || strings.ContainsAny(bin, "\r\n") || !filepath.IsAbs(bin) {

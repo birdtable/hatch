@@ -237,30 +237,20 @@ func TestTheScannerIsBuiltFromTheBaseRefsPinAndNotTheTreesVendor(t *testing.T) {
 	}
 	put("tools/gitleaks.mod", "module pin\n\ngo 1.21\n\ntool example.com/gitleaks\n\nrequire example.com/gitleaks v1.0.0\n")
 	put("tools/gitleaks.sum", "")
-	put("go.mod", "module pushed\n\ngo 1.21\n\nrequire example.com/gitleaks v1.0.0\n")
+	put("go.mod", "module pushed\n\ngo 1.21\n\ntool example.com/gitleaks\n\nrequire example.com/gitleaks v1.0.0\n")
 	put("vendor/modules.txt", "# example.com/gitleaks v1.0.0\n## explicit\nexample.com/gitleaks\n")
 	put("vendor/example.com/gitleaks/main.go", "package main\n\nfunc main() { println(\"vendored program\") }\n")
 	git(t, dir, "commit", "-q", "-m", "pin and a vendor")
 	git(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
 	r := &runner{ctx: context.Background(), git: gitrun.Git{Path: mustGit(t), Timeout: time.Minute, MaxOutput: 1 << 24}, top: dir, baseRef: "refs/remotes/origin/main", timeout: time.Minute,
 		environ: append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off")}
+	// The tree's own go.mod declares the tool, so a build in the tree would find it.
 	bin, err := r.gitleaks()
 	if err == nil {
 		t.Fatalf("the scanner built from the tree's vendor/: %s", bin)
 	}
 	// Built from the pin alone, the build stops on the pin's own sum: the tree's vendor/ was not read.
-	if out := gitleaksBuildOutput(t, r); !strings.Contains(out, "go.sum") {
-		t.Errorf("the build stopped, but not on the pin's sum:\n%s", out)
+	if !strings.Contains(err.Error(), "go.sum") {
+		t.Errorf("the build stopped, but not on the pin's sum: %v", err)
 	}
-}
-
-// gitleaksBuildOutput is what go says building the pin in a folder of its own, as the step does.
-func gitleaksBuildOutput(t *testing.T, r *runner) string {
-	t.Helper()
-	dir := t.TempDir()
-	if _, err := r.pinFrom(dir); err != nil {
-		t.Fatal(err)
-	}
-	res, _ := r.goRunIn(dir, []string{"GOWORK=off", "GOFLAGS=-mod=readonly"}, "tool", "-n", "gitleaks")
-	return string(res.Stdout) + string(res.Stderr)
 }
