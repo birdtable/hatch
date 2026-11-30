@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -584,10 +583,8 @@ func TestAVetErrorInATestOnlyFolderIsRefused(t *testing.T) {
 //
 // What it costs when this fails: a push that changes a Windows-only file is refused on any other system.
 func TestAFolderLeftOutByBuildConstraintsIsNotBuilt(t *testing.T) {
-	other := "windows"
-	if runtime.GOOS == "windows" {
-		other = "plan9"
-	}
+	// A tag no system sets leaves the file out everywhere, as a Windows-only file is on any other system.
+	other := "neverset"
 	code, msg := buildOf(t, map[string]string{"w/w.go": "//go:build " + other + "\n\n" + soundGo})
 	if code != exitOK || msg != ", no Go package changed" {
 		t.Errorf("exit %d, line %q", code, msg)
