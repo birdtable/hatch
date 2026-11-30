@@ -142,12 +142,18 @@ tasks:
       - cmd: go tool -modfile=tools/changie.mod changie latest
         timeout: 10m
 
+  api:
+    desc: the public packages' surface - alike on each system but as api/systems.txt says, each break since the last tag in api/breaks, and each api/marks.txt line a name go doc finds
+    cmds:
+      - cmd: go tool gates api
+        timeout: 30m
+
   release:
-    desc: the tier a tag runs, the pre-push members and the vulnerability, module, licence and changelog checks; hatch has no size ceiling, so size is not a member
+    desc: the tier a tag runs, the pre-push members and the vulnerability, module, licence, changelog and api checks; hatch has no size ceiling, so size is not a member
     vars:
       LOAD: { sh: go tool gates load }
       START: { sh: go tool gates now }
-    deps: [fmt, vet, lint, build, test, taskfile, second-consumer, vuln, verify, licenses, changelog]
+    deps: [fmt, vet, lint, build, test, taskfile, second-consumer, vuln, verify, licenses, changelog, api]
     cmds:
       - task: budget
         vars: { TIER: release, START: "{{.START}}", LOAD: "{{.LOAD}}" }

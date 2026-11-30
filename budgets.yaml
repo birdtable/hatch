@@ -11,12 +11,15 @@
 # guard: a push still running at ten times it is killed. The CPU row is the least of three runs of the tier, each
 # after go clean -testcache so no cached test result is read, on a Mac (Darwin-arm64, 15 CPUs):
 # 65.9, 61.6 and 65.2 s of CPU, at loads 14.6, 13.9 and 10.7 before the tier. The row is 61.6 s plus 28 s of room, 45 percent, 24 s over the worst of
-# the three; it is under 150, the 10 s wall row times the 15 CPUs. A push with a fully cold cache that goes red is
+# the three; it is under 255, the 17 s wall row times the 15 CPUs. A push with a fully cold cache that goes red is
 # warmed once and retried, never waived.
+# The wall row is 17, measured from a cold build cache: three runs of the tier, each from a fresh clone
+# of main at 240e8d23 with an empty GOCACHE, took 62, 95 and 113 s at loads 37.5, 45.6 and 65.3 before the run. Ten
+# times the row covers the slowest with half again to spare: 17 x 10 = 170 s, over 1.5 x 113 = 169.5 s.
 # The release row is 20: four release runs on that Mac, every member green, took 16, 14, 17 and 17 s.
 host: Darwin-arm64
 pre-commit: 2
-pre-push: 10
+pre-push: 17
 pre-push-cpu-floor: 62
 pre-push-cpu: 90
 release: 20

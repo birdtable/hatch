@@ -1,0 +1,2 @@
+# Each exported name with a mark other than experimental: <package><tab><name><tab><mark>.
+# A name not listed is experimental. The api gate holds each line to a name go doc finds.
