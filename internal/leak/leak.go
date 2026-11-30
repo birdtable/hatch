@@ -3,7 +3,8 @@
 // pre-push gives the task, and runs these steps in order, each printing one line, the first refusal ending
 // the run:
 //
-//	hooks        a change under hooks/ is refused, unless HATCH_ALLOW_HOOKS=1 allows it and names the files
+//	hooks        a change under hooks/ is refused, unless HATCH_ALLOW_HOOKS=1 allows it and names the files; a
+//	             file equal to the base ref's, as last fetched, is left out and named
 //	public-text  the lines, paths and commit messages and identities the range adds, against the shared
 //	             patterns.json (home path, email, decision id, session link, agent name, private tracker)
 //	names        the same reading against the private-names list the --names-list-env variable names, one
@@ -56,7 +57,9 @@ const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--ti
 
 hatch leak runs at a push, from the pre-push task, and reads the pushed refs from HATCH_HOOK_REFS, or, with it unset, checks HEAD against its merge base with --base-ref. It runs the
 hooks, public-text, names, secrets and build steps and prints one line for each. A change under hooks/ is
-refused unless HATCH_ALLOW_HOOKS=1 is set on the push, and then the files it allowed are printed.
+refused unless HATCH_ALLOW_HOOKS=1 is set on the push, and then the files it allowed are printed. A hooks
+file whose mode and content equal the base ref's, as last fetched, is left out and named; with a base ref
+that is no commit, a push that lists a hooks file is exit 2.
 exit codes: 0 nothing leaks, 1 a step refused, 2 a usage error or a check that could not run
 `
 
@@ -68,7 +71,12 @@ const (
 )
 
 // span is one pushed ref's range.
-type span struct{ base, head string }
+// A span is a pushed range. tags holds the text of each annotated tag object the push names for it (a tag of a
+// tag included), which no commit of the range carries.
+type span struct {
+	base, head string
+	tags       []string
+}
 
 type runner struct {
 	ctx     context.Context
@@ -171,6 +179,16 @@ func (r *runner) spans(refs, baseRef string) ([]span, string, error) {
 		if !ok || !full(l) || !full(remote) {
 			return nil, "", fmt.Errorf("%s holds an entry that is not <sha>:<sha>", RefsVar)
 		}
+		// An annotated tag is pushed as its tag object: the commit it names is what is pushed.
+		peeled, err := r.git.Out(r.ctx, r.top, "rev-parse", "--verify", "--quiet", l+"^{commit}")
+		if err != nil {
+			return nil, "", errors.New("a pushed object is no commit and names none, so the pushed range is unknown")
+		}
+		tags, err := r.tagTexts(l)
+		if err != nil {
+			return nil, "", err
+		}
+		l = strings.TrimSpace(peeled)
 		if l != head {
 			return nil, "", errors.New("a pushed commit is not this run's HEAD, so what names and secrets read is not what is pushed")
 		}
@@ -184,7 +202,7 @@ func (r *runner) spans(refs, baseRef string) ([]span, string, error) {
 		} else if _, err := r.git.Out(r.ctx, r.top, "rev-parse", "--verify", "--quiet", remote+"^{commit}"); err != nil {
 			return nil, "", errors.New("the remote's commit is not in this clone, so the pushed range is unknown: fetch first")
 		}
-		out = append(out, span{base, l})
+		out = append(out, span{base: base, head: l, tags: tags})
 	}
 	return out, head, nil
 }
@@ -193,29 +211,89 @@ func full(s string) bool {
 	return (len(s) == 40 || len(s) == 64) && strings.Trim(s, "0123456789abcdef") == ""
 }
 
-// hooks refuses a change under hooks/, unless the person allowed it.
+// hooks refuses a change under hooks/, unless the person allowed it. A path the range lists is left out when
+// its tree entry (mode and object id) at the pushed head equals the base ref's, which is what the armed hooks
+// are, and was read when it landed there; it is judged at each span's own head, so a path is left out
+// only when it is equal at every head that lists it. A path that differs is refused as before.
 func (r *runner) hooks(spans []span, _, _ string) (int, string) {
-	var files []string
+	var listed, differing []string
+	baseChecked := false
 	for _, s := range spans {
 		out, err := r.git.Out(r.ctx, r.top, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", s.base, s.head, "--", "hooks/")
 		if err != nil {
 			return exitError, fmt.Sprintf("the range's hooks/ cannot be read: %v", gitrun.Bare(err))
 		}
 		for _, f := range strings.Split(out, "\x00") {
-			if f != "" && !slices.Contains(files, f) {
-				files = append(files, f)
+			if f == "" {
+				continue
+			}
+			if !slices.Contains(listed, f) {
+				listed = append(listed, f)
+			}
+			if !baseChecked {
+				if _, err := r.git.Out(r.ctx, r.top, "rev-parse", "--verify", "--quiet", r.baseRef+"^{commit}"); err != nil {
+					return exitError, fmt.Sprintf("%s is no commit, so a hooks file cannot be compared with it: fetch first", r.baseRef)
+				}
+				baseChecked = true
+			}
+			if slices.Contains(differing, f) {
+				continue
+			}
+			want, err := r.entry(r.baseRef, f)
+			if err != nil {
+				return exitError, err.Error()
+			}
+			got, err := r.entry(s.head, f)
+			if err != nil {
+				return exitError, err.Error()
+			}
+			if got != want {
+				differing = append(differing, f)
 			}
 		}
 	}
-	if len(files) == 0 {
+	if len(listed) == 0 {
 		return exitOK, ""
 	}
-	sort.Strings(files)
-	list := strings.Join(files, ", ")
-	if value(r.environ, AllowHooksVar) == "1" {
-		return exitOK, ", " + AllowHooksVar + "=1 allowed " + list
+	sort.Strings(listed)
+	sort.Strings(differing)
+	var equal []string
+	for _, f := range listed {
+		if !slices.Contains(differing, f) {
+			equal = append(equal, f)
+		}
 	}
-	return exitRefused, "the push changes " + list + "; set " + AllowHooksVar + "=1 on the push only when your lead authorized it"
+	note := ""
+	if len(equal) > 0 {
+		note = "; left out as equal to " + strings.TrimPrefix(r.baseRef, "refs/remotes/") + ": " + strings.Join(equal, ", ")
+	}
+	if len(differing) == 0 {
+		return exitOK, ", nothing under hooks/ differs from the base ref" + note
+	}
+	list := strings.Join(differing, ", ")
+	if value(r.environ, AllowHooksVar) == "1" {
+		return exitOK, ", " + AllowHooksVar + "=1 allowed " + list + note
+	}
+	return exitRefused, "the push changes " + list + "; set " + AllowHooksVar + "=1 on the push only when your lead authorized it" + note
+}
+
+// entry is the tree entry of path at rev: its mode and object id, or "" when the path is absent there. The
+// path is read as a literal pathspec and the entry is used only when its name is the path byte for byte; any
+// other answer (a second entry, another name) is an error, never equal.
+func (r *runner) entry(rev, p string) (string, error) {
+	out, err := r.git.Out(r.ctx, r.top, "ls-tree", "-z", rev, "--", ":(literal)"+p)
+	if err != nil {
+		return "", fmt.Errorf("%s at %s cannot be read: %v", p, rev, gitrun.Bare(err))
+	}
+	if out == "" {
+		return "", nil
+	}
+	rec := strings.TrimSuffix(out, "\x00")
+	meta, name, ok := strings.Cut(rec, "\t")
+	if !ok || strings.Contains(rec, "\x00") || name != p {
+		return "", fmt.Errorf("%s at %s is read as an entry other than itself", p, rev)
+	}
+	return meta, nil
 }
 
 // publicText reads the text the range would publish against the shared patterns.
@@ -241,6 +319,25 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 		if err != nil {
 			return exitError, err.Error()
 		}
+		// git prints no ---, +++ or rename line for an empty file, so scanDiff never sees its path: read the
+		// paths the range changes by name too, and scan each the diff did not show.
+		paths, err := r.git.Out(r.ctx, r.top, "-c", "core.quotePath=false", "diff", "--name-only", "-z", "--no-ext-diff", "--diff-filter=d", "-M", s.base, s.head)
+		if err != nil {
+			return exitError, fmt.Sprintf("the range's paths cannot be read: %v", gitrun.Bare(err))
+		}
+		for _, p := range strings.Split(paths, "\x00") {
+			if p == "" || slices.Contains(files, p) {
+				continue
+			}
+			hs, err := scan(classes, p)
+			if err != nil {
+				return exitError, err.Error()
+			}
+			files = append(files, p)
+			for _, h := range hs {
+				hits = append(hits, placed{len(files) - 1, 0, h.cls})
+			}
+		}
 		nfiles += len(files)
 		named := map[int]bool{}
 		for _, h := range hits {
@@ -256,6 +353,17 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 				found = append(found, fmt.Sprintf("file %d of the diff, line %d: %s", h.file+1, h.line, h.cls.what))
 			default:
 				found = append(found, fmt.Sprintf("%s, line %d: %s", files[h.file], h.line, h.cls.what))
+			}
+		}
+		for i, text := range s.tags {
+			for n, line := range strings.Split(text, "\n") {
+				hs, err := scan(classes, line)
+				if err != nil {
+					return exitError, err.Error()
+				}
+				for _, h := range hs {
+					found = append(found, fmt.Sprintf("the pushed tag object %d, line %d: %s", i+1, n+1, h.cls.what))
+				}
 			}
 		}
 		log, err := r.git.Out(r.ctx, r.top, "log", "-z", "--no-show-signature", "--format=%H%n%an <%ae>%n%cn <%ce>%n%B", s.base+".."+s.head)
@@ -486,4 +594,31 @@ func (r *runner) pinFrom(dir string) (string, error) {
 		}
 	}
 	return filepath.Join(dir, "go.mod"), nil
+}
+
+// tagTexts is the text of each annotated tag object obj is, and of each tag it names in turn, until a commit: a
+// tag's name, tagger and message are published by a push and no commit of the range holds them. A commit is none.
+func (r *runner) tagTexts(obj string) ([]string, error) {
+	var texts []string
+	for range 16 {
+		kind, err := r.git.Out(r.ctx, r.top, "cat-file", "-t", obj)
+		if err != nil {
+			return nil, fmt.Errorf("a pushed object cannot be read: %v", gitrun.Bare(err))
+		}
+		if strings.TrimSpace(kind) != "tag" {
+			return texts, nil
+		}
+		text, err := r.git.Out(r.ctx, r.top, "cat-file", "tag", obj)
+		if err != nil {
+			return nil, fmt.Errorf("a pushed tag cannot be read: %v", gitrun.Bare(err))
+		}
+		texts = append(texts, text)
+		first, _, _ := strings.Cut(text, "\n")
+		next, ok := strings.CutPrefix(first, "object ")
+		if !ok || !full(next) {
+			return nil, errors.New("a pushed tag names no object this check can read")
+		}
+		obj = next
+	}
+	return nil, errors.New("a pushed tag names tags more than 16 deep")
 }
