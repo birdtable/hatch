@@ -1,0 +1,3 @@
+kind: Changed
+body: 'hatch''s own pre-push tier is no longer judged by CPU time: go tool gates tier pre-push runs its members and holds nothing to a budget, and budgets.yaml loses the pre-push, pre-push-cpu and pre-push-cpu-floor rows. On main the tier read 105 to 149 s of CPU against its 90 s row at loads below 15, so a push was refused for the time of the tests, not for a fault of the change. hatch budget --cpu itself is not changed.'
+time: 2026-11-30T14:10:00.000000+01:00

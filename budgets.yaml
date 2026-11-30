@@ -6,6 +6,8 @@
 # -session row, and on another kind of host, or a hosted runner (GITHUB_ACTIONS set), none applies. A row is a key,
 # a colon, a space and a number; hatch budget
 # reads it through the Taskfile's --row, and the host line is read apart.
+# The pre-push tier has no row: it runs its members and nothing judges its time, as the push check is the leak
+# tier and CI tests.
 # The release row is 20: four release runs on that Mac, every member green, took 16, 14, 17 and 17 s.
 host: Darwin-arm64
 pre-commit: 2
