@@ -32,7 +32,7 @@ type throwaway struct {
 // --prepare run, then the task, with the full switch at full. The tree is
 // removed after, pass or fail, and a tree that is left is a refusal, whatever
 // the task answered.
-func (h *hook) away(ctx context.Context, sha, full string) (code int) {
+func (h *hook) away(ctx context.Context, sha, full, refs string) (code int) {
 	short := h.short(ctx, sha)
 	why := "is pushed and is not the clean HEAD"
 	if h.c.isolated {
@@ -71,6 +71,9 @@ func (h *hook) away(ctx context.Context, sha, full string) (code int) {
 	}
 	if h.c.fullWhen != "" {
 		env = append(env, FullVar+"="+full)
+	}
+	if refs != "" {
+		env = append(env, RefsVar+"="+refs)
 	}
 	fmt.Fprintf(h.stdout, "hatch hook pre-push: %s %s, so the task runs on it in a throwaway tree, %s\n", short, why, t.tree)
 	if h.c.prepare != "" {

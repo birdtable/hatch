@@ -1,5 +1,9 @@
 #!/bin/sh
-# The pre-push tier of the Taskfile: the only claim of done.
+# The pre-push tier of the Taskfile: what leaves, and no test (hatch leak). hatch hook gives the task the pushed refs.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
-exec go tool -modfile=tools/task.mod task pre-push
+exec go run ./cmd/hatch hook pre-push "$@" \
+  --sources hooks/pre-commit,hooks/pre-push,tools/task.mod,tools/task.sum \
+  --full-when refs/heads/main \
+  --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE,HATCH_MOUNTS \
+  -- go tool -modfile=tools/task.mod task pre-push

@@ -69,6 +69,7 @@ The first command is also a Go example test in this repository, so it is checked
 | `hatch tools` | Fetches the release programs you pin by sha256, the tools that are not Go, and checks with no network that each one in place is the pinned program and runs. |
 | `hatch release check` | Holds a release folder to its checksum file both ways, and each `.tar.gz` and `.zip` in it to entries every system unpacks the same way and inside their folder, read as any unpacker reads them. A green is self-consistency and safe entries, not provenance: anything that can write the folder can write its checksum file, so it prints the checksum file's sha256 for you to hold to the one you publish. |
 | `hatch hook` | Runs a git hook's task with an allowlisted environment, bounded in time and output. At a push it runs the task on each tree pushed: the clean checkout's in place, and any other in a throwaway worktree. It refuses a commit whose hook files differ from the ones that run. `arm` points a clone at its committed hooks, and `armed` proves it. |
+| `hatch leak` | The leak tier of a push, in place of its tests: a change under `hooks/`, the shared public-text patterns over what the push adds, `hatch names` and `hatch secrets` over the range, and `go build` and `go vet` of the packages it changes. It tests nothing, and a check it cannot run is a refusal, never a pass. |
 | `hatch fuzz` | Finds every Fuzz target with `go test -list`, so build tags count, and runs each alone for a bounded time, a few at once. A failure names its target and the command that replays its input. Never part of a push tier: run it by hand or on a schedule. |
 | `hatch lap` | Times each member of a tier by its wall clock and lists them slowest first when the tier ends, a member that never ended marked. A note, never a check: it cannot fail a tier. |
 
@@ -116,6 +117,7 @@ hatch asks little of your module. Its direct requirements are:
 - [go-files](https://github.com/birdtable/go-files) lists a tree by handle, without following a link, reads a trusted file, places a fetched program whole, and makes a throwaway tree's fresh folder and its link to the tools.
 - [go-testkit/taskfile](https://github.com/birdtable/go-testkit) and [go.yaml.in/yaml/v3](https://pkg.go.dev/go.yaml.in/yaml/v3) read the Taskfile in hatch's own tests.
 - [golang.org/x/mod](https://pkg.go.dev/golang.org/x/mod) tells a pseudo-version from a release for `hatch age`.
+- [dlclark/regexp2](https://github.com/dlclark/regexp2) reads the shared public-text patterns, which are JavaScript regular expressions, for `hatch leak`.
 - [gotest.tools/gotestsum](https://pkg.go.dev/gotest.tools/gotestsum) reads the events of `go test -json` for `hatch tests`.
 
 ## Systems

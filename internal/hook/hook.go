@@ -49,6 +49,11 @@ import (
 // 1 when that ref is pushed, else 0.
 const FullVar = "HATCH_HOOK_FULL"
 
+// RefsVar is the variable the task gets at a push: the refs pushed whose tree the run is on, as
+// <local sha>:<remote sha> pairs joined by commas, a remote sha of all zeros for a ref the remote
+// does not hold. A ref that is only deleted is left out. hatch leak reads the pushed range from it.
+const RefsVar = "HATCH_HOOK_REFS"
+
 const (
 	exitDone    = 0
 	exitRefused = 2
@@ -256,7 +261,7 @@ func local(p string) bool {
 
 // set are the names hatch sets for the task, which --keep cannot hand on.
 func set() []string {
-	return []string{"GOENV", "GOWORK", "GIT_OPTIONAL_LOCKS", "GIT_INDEX_FILE", FullVar}
+	return []string{"GOENV", "GOWORK", "GIT_OPTIONAL_LOCKS", "GIT_INDEX_FILE", FullVar, RefsVar}
 }
 
 // keepable is nil for a name --keep may hand on.
@@ -444,11 +449,12 @@ func (h *hook) preCommit(ctx context.Context) int {
 
 // pushed is what pre-push makes of git's ref lines.
 type pushed struct {
-	seen    int      // the trees pushed, each once
-	here    bool     // a pushed tree is the clean checkout's, and runs there
-	away    []string // a commit whose tree runs in a throwaway tree, one a tree
-	deleted []string // the refs that are only deleted
-	full    string   // FullVar's value: "1" when --full-when's ref is pushed
+	seen    int               // the trees pushed, each once
+	here    bool              // a pushed tree is the clean checkout's, and runs there
+	away    []string          // a commit whose tree runs in a throwaway tree, one a tree
+	deleted []string          // the refs that are only deleted
+	full    string            // FullVar's value: "1" when --full-when's ref is pushed
+	refs    map[string]string // RefsVar's value for the run on the clean checkout (key "") or on a commit in a throwaway tree
 }
 
 // prePush reads the ref lines, and runs the task once for each pushed tree:
@@ -486,16 +492,28 @@ func (h *hook) prePush(ctx context.Context, stdin io.Reader) int {
 		if h.c.fullWhen != "" {
 			env = append(env, FullVar+"="+p.full)
 		}
+		if pushedRefs := p.refs[""]; pushedRefs != "" {
+			env = append(env, RefsVar+"="+pushedRefs)
+		}
 		if code := h.runTask(ctx, h.top, h.program, env); code != exitDone {
 			return code
 		}
 	}
 	for _, sha := range p.away {
-		if code := h.away(ctx, sha, p.full); code != exitDone {
+		if code := h.away(ctx, sha, p.full, p.refs[sha]); code != exitDone {
 			return code
 		}
 	}
 	return exitDone
+}
+
+// addRef adds a pushed ref, as its pair of shas, to the run key names.
+func (p *pushed) addRef(key, local, remote string) {
+	pair := local + ":" + remote
+	if p.refs[key] != "" {
+		pair = p.refs[key] + "," + pair
+	}
+	p.refs[key] = pair
 }
 
 // read reads git's ref lines, one a ref: <local ref> <local sha> <remote
@@ -503,7 +521,8 @@ func (h *hook) prePush(ctx context.Context, stdin io.Reader) int {
 // over. A commit whose hook sources differ from the work tree's is refused,
 // whatever else is pushed.
 func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
-	p := pushed{full: "0"}
+	p := pushed{full: "0", refs: map[string]string{}}
+	keyOf := map[string]string{} // a tree's key in p.refs
 	head, err := h.out(ctx, "rev-parse", "--verify", "--quiet", "HEAD^{tree}")
 	if err != nil {
 		head = ""
@@ -549,15 +568,19 @@ func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 			p.full = "1"
 		}
 		if seen[tree] {
+			p.addRef(keyOf[tree], sha, f[3])
 			continue
 		}
 		seen[tree] = true
 		p.seen++
 		if tree == head && clean && !h.c.isolated {
 			p.here = true
+			keyOf[tree] = ""
 		} else {
 			p.away = append(p.away, sha)
+			keyOf[tree] = sha
 		}
+		p.addRef(keyOf[tree], sha, f[3])
 	}
 	if err := lines.Err(); err != nil {
 		return p, fmt.Errorf("git's ref lines cannot be read: %w", err)

@@ -78,16 +78,8 @@ tasks:
       - cmd: go test -count=1 -run '^TestTheTaskfileCallsGo$' ./internal/gates/
         timeout: 5m
 
-  test-push:
-    desc: the tests as test runs them, with -short, so the rows on the real gitleaks are the release tier's alone
-    cmds:
-      - cmd: go tool gates test-push
-        timeout: 10m
-
   # budget holds a tier to its budget in budgets.yaml, with hatch itself: the tier's elapsed time
-  # is hatch budget's --since. The pre-push tier is not held here: it is judged by CPU time,
-  # go tool gates tier pre-push running its members under hatch budget --cpu against the pre-push-cpu row,
-  # and the pre-push row is only the hang guard (a tier still running at ten times it is killed); no load excuses it.
+  # is hatch budget's --since. The pre-push tier has no budget: it runs no test.
   # A pre-commit past its budget passes when the 1-minute
   # load sampled as the tier started, LOAD, is above 15; the release tier is
   # held at any load. On a host of the kind budgets.yaml names the budget is the tier's, on a
@@ -110,10 +102,13 @@ tasks:
       - cmd: go tool gates tier pre-commit
         timeout: 30m
 
+  # The pre-push tier guards what leaves and tests nothing: hatch leak reads the pushed refs from
+  # HATCH_HOOK_REFS, which hatch hook pre-push gives it, and runs the hooks diff, public-text, names, secrets and build
+  # steps. The tests, race, vulnerability and lint runs are public CI's, on every pull request, on Linux, Windows and macOS.
   pre-push:
-    desc: the tier a push runs, and the only claim of done
+    desc: the tier a push runs, what leaves and not whether it works
     cmds:
-      - cmd: go tool gates tier pre-push
+      - cmd: go run ./cmd/hatch leak --names-list-env GRAGAS_NAMES_FILE
         timeout: 1h
 
   vuln:

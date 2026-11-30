@@ -1177,3 +1177,32 @@ func gitT(t *testing.T, dir string, args ...string) {
 }
 
 var _ io.Writer = (*countWriter)(nil)
+
+// TestThePushedRefsReachTheTask: the task of a push gets HATCH_HOOK_REFS, the <local sha>:<remote sha> pairs of the
+// refs pushed at the tree it runs on, joined by commas in the order git gave them, a deletion left out and the
+// caller's own value dropped; with no pair for the tree there is none to give, and --keep cannot name it.
+//
+// What it costs when this fails: hatch leak reads a range the push is not, or a planted variable stands for it.
+func TestThePushedRefsReachTheTask(t *testing.T) {
+	t.Parallel()
+	tr := newTree(t, standinCfg{show: []string{RefsVar}})
+	other := strings.Repeat("a", 40)
+	var stdin strings.Builder
+	stdin.WriteString("refs/heads/x " + tr.second + " refs/heads/x " + zero + "\n")
+	stdin.WriteString("refs/heads/y " + tr.second + " refs/heads/y " + other + "\n")
+	stdin.WriteString("(delete) " + zero + " refs/heads/gone " + other + "\n")
+	before := len(tr.calls(t))
+	args := append([]string{"pre-push", "--sources", "tools.mod", "--"}, tr.task(t, "pre-push")...)
+	code, out := hookRun(t, tr.top, append(baseEnv(), RefsVar+"=planted"), stdin.String(), args...)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	want := "pre-push " + RefsVar + "=" + tr.second + ":" + zero + "," + tr.second + ":" + other + " @top"
+	if got := tr.calls(t)[before:]; !slices.Equal(got, []string{want}) {
+		t.Errorf("the task ran as %q, want %q", got, want)
+	}
+	code, out = hookRun(t, tr.top, baseEnv(), "", "pre-push", "--sources", "tools.mod", "--keep", RefsVar, "--", "x")
+	if code != 2 {
+		t.Errorf("--keep of the refs variable: exit %d, want 2:\n%s", code, out)
+	}
+}

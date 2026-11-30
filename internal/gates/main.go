@@ -34,7 +34,7 @@ const (
 	maxOutput = 1 << 28
 )
 
-const usage = `usage: gates <fmt [folder]|vet|build|test|test-push|tier <pre-commit|pre-push>|members <pre-commit|pre-push>|now|load|budget <tier> <start> [<load>]>
+const usage = `usage: gates <fmt [folder]|vet|build|test|tier <pre-commit>|now|load|budget <tier> <start> [<load>]>
 `
 
 // systems are the six systems vet and build run for, in the order the Taskfile's matrix gave them.
@@ -79,21 +79,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			break
 		}
 		return races(ctx, stdout, stderr)
-	case "test-push":
-		if len(rest) != 0 {
-			break
-		}
-		return pushRaces(ctx, stdout, stderr)
 	case "tier":
 		if len(rest) != 1 {
 			break
 		}
 		return tier(ctx, rest[0], stdout, stderr)
-	case "members":
-		if len(rest) != 1 {
-			break
-		}
-		return membersOf(ctx, rest[0], stdout, stderr)
 	case "now":
 		if len(rest) != 0 {
 			break
@@ -189,24 +179,11 @@ func eachSystem(ctx context.Context, verb string, stdout, stderr io.Writer) int 
 }
 
 // races runs the tests with the race detector, shuffled, judged by hatch tests itself: a run that skipped
-// every test or ran none is red. cgo is on, which -race needs, whatever the caller's environment holds. With short,
-// the run is go test -short: the rows on the real gitleaks skip, and the pre-push tier takes the stand-in rows alone;
-// the release tier takes every row.
+// every test or ran none is red. cgo is on, which -race needs, whatever the caller's environment holds. Every row
+// runs, those on the real gitleaks too: the release tier's test member, and public CI's on every pull request.
 func races(ctx context.Context, stdout, stderr io.Writer) int {
-	return racesRun(ctx, false, stdout, stderr)
-}
-
-// pushRaces is races with -short: the pre-push tier's test member.
-func pushRaces(ctx context.Context, stdout, stderr io.Writer) int {
-	return racesRun(ctx, true, stdout, stderr)
-}
-
-func racesRun(ctx context.Context, short bool, stdout, stderr io.Writer) int {
 	args := []string{"run", "./cmd/hatch", "tests", "--timeout", "10m", "--red-when", "failed,none-ran,all-skipped",
 		"--green-word", "green", "--red-word", "red", "-count=1", "-race", "-shuffle=on"}
-	if short {
-		args = append(args, "-short")
-	}
 	code, err := start(ctx, "go", "", []string{"CGO_ENABLED=1"}, 10*time.Minute, stdout, stderr, append(args, "./...")...)
 	return finish(code, err, stderr)
 }
