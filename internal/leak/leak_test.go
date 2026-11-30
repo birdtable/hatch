@@ -450,3 +450,95 @@ func TestAPushedTagOfNoCommitIsExit2(t *testing.T) {
 		t.Errorf("exit %d\nout %s\nerr %s", code, out, errb)
 	}
 }
+
+const (
+	soundGo = "package p\n\nfunc F() int { return 1 }\n"
+	vetGo   = "package p\n\nimport \"fmt\"\n\nfunc F() { fmt.Printf(\"%d\", \"x\") }\n"
+)
+
+// buildOf runs the build step over a push of files onto a base that already holds the root go.mod, and returns the
+// step's exit code and line.
+func buildOf(t *testing.T, files map[string]string) (int, string) {
+	t.Helper()
+	dir := t.TempDir()
+	git(t, dir, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/root\n\ngo 1.21\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "add", "go.mod")
+	git(t, dir, "commit", "-q", "-m", "base")
+	base := git(t, dir, "rev-parse", "HEAD")
+	for name, text := range files {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		git(t, dir, "add", name)
+	}
+	git(t, dir, "commit", "-q", "-m", "change")
+	return configRunner(t, dir).build([]span{{base: base, head: git(t, dir, "rev-parse", "HEAD")}}, "", "")
+}
+
+// A change to a nested module's .go file (a folder with a go.mod of its own, which is no package of the root
+// module) is built and vetted in that module, and the step's line names the module by path.
+//
+// What it costs when this fails: no change to a nested module can be pushed through the hook.
+func TestANestedModulesGoFileIsBuiltInItsOwnModule(t *testing.T) {
+	code, msg := buildOf(t, map[string]string{
+		"tools/gate/go.mod": "module example.com/gate\n\ngo 1.21\n",
+		"tools/gate/p/p.go": soundGo,
+	})
+	if code != exitOK || msg != ", go build and go vet of 1 packages in modules tools/gate" {
+		t.Errorf("exit %d, line %q", code, msg)
+	}
+}
+
+// A vet error in a nested module is refused, and the refusal names the module.
+//
+// What it costs when this fails: a nested module's code goes unchecked, or the refusal does not say where.
+func TestAVetErrorInANestedModuleIsRefusedAndNamesTheModule(t *testing.T) {
+	code, msg := buildOf(t, map[string]string{
+		"tools/gate/go.mod": "module example.com/gate\n\ngo 1.21\n",
+		"tools/gate/p/p.go": vetGo,
+	})
+	if code != exitRefused || !strings.HasPrefix(msg, "go vet refused in module tools/gate:\n") {
+		t.Errorf("exit %d, reason %q", code, msg)
+	}
+}
+
+// A change in the root module is built in the root as before: a sound one passes with the root named, a vet error
+// is refused with no module named.
+//
+// What it costs when this fails: the root module's push behaves differently from before.
+func TestARootModuleChangeIsBuiltAsBefore(t *testing.T) {
+	root := map[string]string{"go.mod": "module example.com/root\n\ngo 1.21\n", "p/p.go": soundGo}
+	if code, msg := buildOf(t, root); code != exitOK || msg != ", go build and go vet of 1 packages in modules ." {
+		t.Errorf("sound: exit %d, line %q", code, msg)
+	}
+	root["p/p.go"] = vetGo
+	if code, msg := buildOf(t, root); code != exitRefused || !strings.HasPrefix(msg, "go vet refused:\n") {
+		t.Errorf("vet error: exit %d, reason %q", code, msg)
+	}
+}
+
+// A root change and a nested change in one push build both modules, and a fault in the nested one is found even
+// when the root's change is sound.
+//
+// What it costs when this fails: one of the two goes unchecked.
+func TestARootAndANestedChangeInOnePushBuildBoth(t *testing.T) {
+	files := map[string]string{
+		"p/p.go":            soundGo,
+		"tools/gate/go.mod": "module example.com/gate\n\ngo 1.21\n",
+		"tools/gate/p/p.go": soundGo,
+	}
+	if code, msg := buildOf(t, files); code != exitOK || msg != ", go build and go vet of 2 packages in modules ., tools/gate" {
+		t.Errorf("exit %d, line %q", code, msg)
+	}
+	files["tools/gate/p/p.go"] = vetGo
+	if code, msg := buildOf(t, files); code != exitRefused || !strings.Contains(msg, "refused in module tools/gate") {
+		t.Errorf("exit %d, reason %q", code, msg)
+	}
+}
