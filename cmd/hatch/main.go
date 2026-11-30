@@ -2,7 +2,7 @@
 //
 // Built on: internal/budget and internal/tests, and through them the standard
 // library and go-proc.
-// Adds: the commands, budget, tests, names, runs, census, secrets, age, tag, writes, tools, release, hook, fuzz, lap, charter, size, fmt and each, and their exit codes.
+// Adds: the commands, budget, tests, names, runs, census, secrets, age, tag, writes, tools, release, hook, fuzz, lap, charter, leak, size, fmt and each, and their exit codes.
 // Configured by: the calling project, through the flags of each command, and
 // for hatch names the trusted mounts in HATCH_MOUNTS.
 package main
@@ -23,6 +23,7 @@ import (
 	"github.com/birdtable/hatch/internal/fuzz"
 	"github.com/birdtable/hatch/internal/hook"
 	"github.com/birdtable/hatch/internal/lap"
+	"github.com/birdtable/hatch/internal/leak"
 	"github.com/birdtable/hatch/internal/names"
 	"github.com/birdtable/hatch/internal/release"
 	"github.com/birdtable/hatch/internal/runs"
@@ -35,7 +36,7 @@ import (
 )
 
 // usage names the exit codes: the budget command's own are in its usage.
-const usage = `usage: hatch <budget|tests|names|runs|census|secrets|age|tag|writes|tools|release|hook|fuzz|lap|charter|size|fmt|each> [args]
+const usage = `usage: hatch <budget|tests|names|runs|census|secrets|age|tag|writes|tools|release|hook|fuzz|lap|charter|leak|size|fmt|each> [args]
 
 hatch names checks a hashed list of forbidden names against a project: run it with no flag for its usage.
 hatch runs checks which package starts which external program against a rules file: run it with no flag for its usage.
@@ -51,6 +52,7 @@ hatch release check holds a release folder to its checksum file both ways, and e
 hatch hook runs a git hook's task with an allowlisted environment, at a push only on the clean checkout of what is pushed: run it with no argument for its usage.
 hatch fuzz finds every Fuzz target with go test -list and runs each for a bounded time, a few at once: run it with -h for its usage.
 hatch lap times each member of a tier and lists them slowest first, and never fails a tier: run it with no argument for its usage.
+hatch leak is what a push runs in place of the tests: it guards what leaves (hooks, public text, names, secrets, build) and tests nothing: run it with no flag for its usage.
 
 hatch charter holds a library's charter line, the tagline of its README, to its public packages: run it with -h for its usage.
 hatch size counts a module's non-test Go lines and holds them to a ceiling: run it with no flag for its usage.
@@ -112,6 +114,8 @@ func run(ctx context.Context, args []string) int {
 		return hook.Run(ctx, ".", os.Environ(), args[1:], os.Stdin, os.Stdout, os.Stderr)
 	case "lap":
 		return lap.Run(ctx, args[1:], os.Stdout, os.Stderr)
+	case "leak":
+		return leak.Run(ctx, ".", os.Environ(), args[1:], os.Stdout, os.Stderr)
 	case "size":
 		return size.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	case "fmt":

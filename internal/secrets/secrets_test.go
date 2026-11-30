@@ -593,6 +593,7 @@ func TestCommitsThatAddNoTextAreInNeitherCount(t *testing.T) {
 		{"a binary file added, read as text", func() { commit(t, dir, "binary", map[string]string{"b.bin": "a\x00b\x00c\n"}) }, true},
 		{"an empty file added", func() { commit(t, dir, "empty file", map[string]string{"e.txt": ""}) }, false},
 		{"a text edit", func() { commit(t, dir, "edit", map[string]string{"f.txt": "one\ntwo\nthree\n"}) }, true},
+		{"a line removed from a file", func() { commit(t, dir, "remove a line", map[string]string{"f.txt": "one\nthree\n"}) }, true},
 	}
 	for _, st := range steps {
 		st.do()

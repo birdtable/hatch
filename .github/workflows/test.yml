@@ -1,4 +1,4 @@
-# Runs go vet and go test on GitHub's hosted runners: Linux, macOS and Windows for every pull request,
+# Runs go vet, go test, the lint and the release checks on GitHub's hosted runners: Linux, macOS and Windows for every pull request,
 # every push to main, every tag push, and by hand. By hand only, it also runs
 # the release tier ten times on Windows (release-windows, at the end).
 # It holds no secret, and its token reads the repository's contents alone. Every module is fetched through the public Go module proxy, as a program that
@@ -88,7 +88,7 @@ jobs:
               status=1
             fi
           done
-          go test -json $race -shuffle=on -count=1 -skip '^(TestAListAnotherAccountOwnsIsRefused)$' ./... > "$events" || status=1
+          go test -json $race -shuffle=on -count=1 -skip '^(TestAListAnotherAccountOwnsIsRefused|TestThePatternsAreTheSharedFilesAtThePinnedCommit|TestTheGoScannerFindsWhatTheSharedCheckFinds)$' ./... > "$events" || status=1
           if [ "$RUNNER_OS" = Linux ]; then
             go test -c $race -o "$RUNNER_TEMP/names.test" ./internal/names || status=1
             (
@@ -130,6 +130,70 @@ jobs:
             fi
           fi
           if [ "$TEST_OUTCOME" != success ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || [ "$passed" -eq 0 ]; then
+            exit 1
+          fi
+
+  # What a push no longer runs: the push tier guards what leaves and tests nothing (hatch leak), so the lint, the
+  # build for each system, the Taskfile's own tests, the module, licence and changelog checks that the release tier
+  # holds run here, on every pull request, on all three systems. Every tool is built from its pin in tools/*.mod.
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      GOFLAGS: -mod=mod
+      GOPROXY: https://proxy.golang.org
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: lint, build, taskfile, second-consumer, verify, licenses, changelog
+        run: go tool -modfile=tools/task.mod task lint build taskfile second-consumer verify licenses changelog
+
+  # The patterns hatch leak reads are the shared public-text check's, and its Go reading of them (regexp2, in
+  # ECMAScript mode) finds what the shared check.mjs finds. Both tests skip without the folder, so this job
+  # holds the folder set and fails on a skip. The shared repository is read at the commit internal/leak/publictext.go's
+  # PatternsSHA names, so moving the copy is one reviewed change.
+  leak-parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOFLAGS: -mod=mod
+      GOPROXY: https://proxy.golang.org
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: the pinned commit
+        id: pin
+        run: echo "sha=$(grep -o 'PatternsSHA = "[0-9a-f]*"' internal/leak/publictext.go | grep -o '[0-9a-f]\{40\}')" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: birdtable/.github
+          ref: ${{ steps.pin.outputs.sha }}
+          path: shared
+          persist-credentials: false
+      - name: parity
+        env:
+          HATCH_PUBLIC_TEXT_DIR: ${{ github.workspace }}/shared/public-text
+        run: |
+          go test -count=1 -v -run 'TestThePatternsAreTheSharedFile|TestTheGoScannerFindsWhat' ./internal/leak | tee "$RUNNER_TEMP/parity.log"
+          if grep -q -- '--- SKIP' "$RUNNER_TEMP/parity.log" || [ "$(grep -c -- '--- PASS' "$RUNNER_TEMP/parity.log")" -ne 2 ]; then
+            echo "::error::a parity test skipped or did not run"
             exit 1
           fi
 

@@ -59,7 +59,6 @@ var members = map[string]member{
 	"vet":             step(func(ctx context.Context, o, e io.Writer) int { return eachSystem(ctx, "vet", o, e) }),
 	"build":           step(func(ctx context.Context, o, e io.Writer) int { return eachSystem(ctx, "build", o, e) }),
 	"test":            step(races),
-	"test-push":       step(pushRaces),
 	"lint":            goStepBySystem(lintDeadline, lintArgs...),
 	"taskfile":        goStep(5*time.Minute, taskfileArgs...),
 	"second-consumer": goStep(5*time.Minute, secondConsumerArgs...),
@@ -91,7 +90,6 @@ func lintDeadline(system string) time.Duration {
 // tiers are the members each tier runs, together.
 var tiers = map[string][]string{
 	"pre-commit": {"fmt", "vet", "taskfile", "second-consumer", "charter"},
-	"pre-push":   {"fmt", "vet", "lint", "build", "test-push", "taskfile", "second-consumer", "charter"},
 }
 
 // lockedWriter lets the members of a tier share one stream: a Write of one member is never split by one of
@@ -142,8 +140,7 @@ func together(ctx context.Context, names []string, table map[string]member, stdo
 
 // tier runs a tier: its members together, then the tier held to its budget. The tier's start second and its
 // 1-minute load are taken before any member runs, as the Taskfile's vars were. The tool is started once for
-// the whole tier, not once for each step. The pre-push tier is held to no budget: it
-// runs its members and nothing judges its time (the Taskfile's timeout is its hang guard).
+// the whole tier, not once for each step.
 func tier(ctx context.Context, name string, stdout, stderr io.Writer) int {
 	names, ok := tiers[name]
 	if !ok {
@@ -155,18 +152,5 @@ func tier(ctx context.Context, name string, stdout, stderr io.Writer) int {
 	if code := together(ctx, names, members, stdout, stderr); code != exitOK {
 		return code
 	}
-	if name == "pre-push" {
-		return exitOK
-	}
 	return held(ctx, name, since, load, stdout, stderr)
-}
-
-// membersOf runs the members of a tier together and judges nothing: it is the command `gates members <tier>`.
-func membersOf(ctx context.Context, name string, stdout, stderr io.Writer) int {
-	names, ok := tiers[name]
-	if !ok {
-		fmt.Fprint(stderr, usage)
-		return exitUsage
-	}
-	return together(ctx, names, members, stdout, stderr)
 }

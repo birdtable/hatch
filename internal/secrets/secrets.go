@@ -540,10 +540,10 @@ func callerIndex(ctx context.Context, g gitrun.Git, top string) string {
 }
 
 // rangeCount is how many commits of the range gitleaks v8.30.1 will scan: the
-// commits that add text, a merge by its diff against its first parent. A commit that only deletes, renames or
-// changes the mode of a file, adds a binary file or adds an empty file adds
-// none, and gitleaks does not count it. The patch says it, as gitleaks reads it: a
-// commit with a line added in a hunk, every file as text (--numstat prints - for
+// commits that change the text of a file, a merge by its diff against its first parent. A commit that only
+// deletes a whole file, renames one, changes its mode or adds an empty file changes none, and gitleaks does not
+// count it; one that only removes lines from a file it does count. The patch says it, as gitleaks reads it: a
+// commit with a hunk in a file that is not deleted, every file as text (--numstat prints - for
 // a binary file even under --text, so it cannot say), and the attributes are the
 // empty tree's, so none turns a file's diff off. A gitleaks bump
 // can move this set, and the real-gitleaks test shows it.
@@ -558,17 +558,19 @@ func rangeCount(ctx context.Context, g gitrun.Git, top, tree, rng string) (int, 
 	}
 	// A line of a hunk starts with +, - or a space (-U0: no space); a header
 	// line, the format's commit line and a hunk's own @@ line start with none.
-	n, adds, hunk := 0, false, false
+	// A commit counts at its first hunk of a file that is not deleted: gitleaks reads a commit that only
+	// removes lines from a file, and one that deletes a whole file it does not.
+	n, counted, deleted := 0, false, false
 	for _, line := range strings.Split(string(res.Stdout), "\n") {
 		switch {
 		case strings.HasPrefix(line, "commit "):
-			adds, hunk = false, false
+			counted, deleted = false, false
 		case strings.HasPrefix(line, "diff --git "):
-			hunk = false
-		case strings.HasPrefix(line, "@@"):
-			hunk = true
-		case hunk && strings.HasPrefix(line, "+") && !adds:
-			adds = true
+			deleted = false
+		case strings.HasPrefix(line, "deleted file mode "):
+			deleted = true
+		case strings.HasPrefix(line, "@@") && !deleted && !counted:
+			counted = true
 			n++
 		}
 	}
