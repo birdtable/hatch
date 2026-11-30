@@ -1207,13 +1207,13 @@ func TestThePushedRefsReachTheTask(t *testing.T) {
 	}
 }
 
-// TestAnAnnotatedTagPushReachesTheTaskAsTheCommitItNames: git hands a pushed
+// TestAnAnnotatedTagPushReachesTheTaskAsTheObjectPushed: git hands a pushed
 // annotated tag to the hook as the tag object, and the task is given the
 // object pushed, so leak can read the tag's own text, and the hook reads the commit it names for its checks.
 //
 // What it costs when this fails: the task reads a tag object's sha as a
 // commit, and no release can be tagged.
-func TestAnAnnotatedTagPushReachesTheTaskAsTheCommitItNames(t *testing.T) {
+func TestAnAnnotatedTagPushReachesTheTaskAsTheObjectPushed(t *testing.T) {
 	t.Parallel()
 	tr := newTree(t, standinCfg{show: []string{RefsVar}})
 	gitT(t, tr.top, "tag", "-a", "-m", "release", "v1.0.0", tr.second)
@@ -1228,5 +1228,24 @@ func TestAnAnnotatedTagPushReachesTheTaskAsTheCommitItNames(t *testing.T) {
 	want := "pre-push " + RefsVar + "=" + obj + ":" + zero + " @top"
 	if got := tr.calls(t)[before:]; code != 0 || !slices.Equal(got, []string{want}) {
 		t.Errorf("exit %d, the task ran as %q, want %q:\n%s", code, got, want, out)
+	}
+}
+
+// TestATagOfNoCommitIsRefusedAndRunsNoTask: a pushed tag of a tree names no
+// commit, so the hook refuses it and runs no task.
+//
+// What it costs when this fails: an object that is no commit is passed on as
+// a pushed range.
+func TestATagOfNoCommitIsRefusedAndRunsNoTask(t *testing.T) {
+	t.Parallel()
+	tr := newTree(t, standinCfg{})
+	gitT(t, tr.top, "tag", "-a", "-m", "tree", "tree-tag", tr.second+"^{tree}")
+	obj := gitOut(t, tr.top, "rev-parse", "refs/tags/tree-tag")
+	stdin := "refs/tags/tree-tag " + obj + " refs/tags/tree-tag " + zero + "\n"
+	before := len(tr.calls(t))
+	args := append([]string{"pre-push", "--sources", "tools.mod", "--"}, tr.task(t, "pre-push")...)
+	code, out := hookRun(t, tr.top, baseEnv(), stdin, args...)
+	if got := tr.calls(t)[before:]; code == 0 || len(got) != 0 {
+		t.Errorf("exit %d, the task ran as %q, want a refusal and no run:\n%s", code, got, out)
 	}
 }

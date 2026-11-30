@@ -434,3 +434,17 @@ func TestAnAnnotatedTagsOwnTextIsReadByPublicTextAndNames(t *testing.T) {
 		}
 	}
 }
+
+// A pushed tag of a tree names no commit: the run is exit 2 and reads no step as passed.
+//
+// What it costs when this fails: an object that is no commit is read as a pushed range.
+func TestAPushedTagOfNoCommitIsExit2(t *testing.T) {
+	dir, refs := push(t, map[string]string{"a.txt": "fine\n"}, "add a")
+	head, _, _ := strings.Cut(refs, ":")
+	git(t, dir, "tag", "-a", "-m", "tree", "tree-tag", head+"^{tree}")
+	obj := git(t, dir, "rev-parse", "refs/tags/tree-tag")
+	code, out, errb := leak(t, dir, RefsVar+"="+obj+":"+strings.Repeat("0", 40))
+	if code != 2 || strings.Contains(out, " ok") {
+		t.Errorf("exit %d\nout %s\nerr %s", code, out, errb)
+	}
+}
