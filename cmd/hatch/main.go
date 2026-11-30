@@ -2,7 +2,7 @@
 //
 // Built on: internal/budget and internal/tests, and through them the standard
 // library and go-proc.
-// Adds: the commands, budget, tests, names, runs, census, secrets, age, tag, writes, tools, release, hook, fuzz, lap, charter, size and fmt, and their exit codes.
+// Adds: the commands, budget, tests, names, runs, census, apigate, secrets, age, tag, writes, tools, release, hook, fuzz, lap, charter, size and fmt, and their exit codes.
 // Configured by: the calling project, through the flags of each command, and
 // for hatch names the trusted mounts in HATCH_MOUNTS.
 package main
@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/birdtable/hatch/internal/age"
+	"github.com/birdtable/hatch/internal/apigate"
 	"github.com/birdtable/hatch/internal/budget"
 	"github.com/birdtable/hatch/internal/census"
 	"github.com/birdtable/hatch/internal/charter"
@@ -34,11 +35,12 @@ import (
 )
 
 // usage names the exit codes: the budget command's own are in its usage.
-const usage = `usage: hatch <budget|tests|names|runs|census|secrets|age|tag|writes|tools|release|hook|fuzz|lap|charter|size|fmt> [args]
+const usage = `usage: hatch <budget|tests|names|runs|census|apigate|secrets|age|tag|writes|tools|release|hook|fuzz|lap|charter|size|fmt> [args]
 
 hatch names checks a hashed list of forbidden names against a project: run it with no flag for its usage.
 hatch runs checks which package starts which external program against a rules file: run it with no flag for its usage.
 hatch census prints the census of the standard library for the go on PATH, every identifier that differs by system, as TSV: run it with -h for its usage.
+hatch apigate is the API gate for one module, from one host for the three systems: the systems alike, the breaks since the last tag, and the marks, against the files in api/: run it with -h for its usage.
 hatch secrets runs the caller's gitleaks over the history and is green only when it scanned a commit and found nothing: a wrong flag prints its usage.
 hatch age refuses a Go module version younger than the caller's window, read from go list: run it with no flag for its usage.
 hatch tag holds a tree to what a release built from it must be, at three moments (before the tag, --snapshot, --tagged): run it with no flag for its usage.
@@ -96,6 +98,8 @@ func run(ctx context.Context, args []string) int {
 		return runs.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	case "census":
 		return census.Run(ctx, args[1:], os.Stdout, os.Stderr)
+	case "apigate":
+		return apigate.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	case "writes":
 		return writes.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	case "tag":
