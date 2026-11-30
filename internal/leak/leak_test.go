@@ -332,3 +332,119 @@ func TestARedSecretsStepPrintsItsReason(t *testing.T) {
 		t.Errorf("with no stderr the stdout is the reason, got %q", got)
 	}
 }
+
+// A push of an annotated tag hands the hook the tag object's sha, and the run reads the commit it names: the tag
+// of HEAD passes the spans as the commit does (the run reaches the names step), a lightweight tag (the commit's
+// own sha) still does, and a tag of another commit is still refused as not HEAD.
+//
+// What it costs when this fails: no release can be tagged, every library's tags being annotated.
+func TestAnAnnotatedTagPushIsReadAsTheCommitItNames(t *testing.T) {
+	dir, refs := push(t, map[string]string{"a.txt": "fine\n"}, "add a")
+	head, base, _ := strings.Cut(refs, ":")
+	git(t, dir, "tag", "-a", "-m", "release", "v1.0.0", head)
+	git(t, dir, "tag", "-a", "-m", "older", "v0.9.0", base)
+	git(t, dir, "update-ref", "refs/remotes/origin/main", base)
+	tagObj := git(t, dir, "rev-parse", "refs/tags/v1.0.0")
+	older := git(t, dir, "rev-parse", "refs/tags/v0.9.0")
+	if tagObj == head {
+		t.Fatal("the tag is not an annotated object")
+	}
+	list := filepath.Join(t.TempDir(), "names.txt")
+	if err := os.WriteFile(list, []byte("# the list\nzork(mid|end)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	zero := strings.Repeat("0", 40)
+	for name, pushed := range map[string]string{"annotated": tagObj + ":" + zero, "lightweight": head + ":" + zero} {
+		_, out, errb := leak(t, dir, RefsVar+"="+pushed, "NAMES_FILE="+list)
+		if !strings.Contains(out, "names ok") || strings.Contains(errb, "HEAD") {
+			t.Errorf("%s tag push did not reach the names step:\nout %s\nerr %s", name, out, errb)
+		}
+	}
+	code, out, errb := leak(t, dir, RefsVar+"="+older+":"+zero, "NAMES_FILE="+list)
+	if code != 2 || !strings.Contains(errb, "not this run's HEAD") {
+		t.Errorf("a tag of another commit: exit %d\nout %s\nerr %s", code, out, errb)
+	}
+}
+
+// A new empty file whose path holds a name on the list is refused at the names step by its place, and the name is
+// never printed: git prints no path line for an empty file, so the diff alone never shows it.
+//
+// What it costs when this fails: a push publishes a private name in the path of a file with no content.
+func TestAnEmptyFileWhoseNameHoldsAPrivateNameIsRefused(t *testing.T) {
+	word := "zork" + "mid"
+	dir, refs := push(t, map[string]string{"dir/" + word + ".txt": ""}, "add an empty file")
+	list := filepath.Join(t.TempDir(), "names.txt")
+	if err := os.WriteFile(list, []byte("# the list\nzork(mid|end)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+list)
+	if code != 1 || !strings.Contains(out, "names refused") || !strings.Contains(errb, "the path of file") {
+		t.Fatalf("exit %d\nout %s\nerr %s", code, out, errb)
+	}
+	if all := strings.ToLower(out + errb); strings.Contains(all, word) {
+		t.Errorf("the refusal printed the name:\n%s%s", out, errb)
+	}
+}
+
+// An annotated tag's own text, its name, tagger and message, is read as a commit's is: a session link in the
+// message is refused at public-text and a name on the list at names, each by its place and never printed, and a
+// tag of a tag is read through to its last message. A clean tag passes.
+//
+// What it costs when this fails: a release tag whose message names a session, an agent or a private name is
+// published by a push every step passed, as the range of a tag of main's tip holds no commit.
+func TestAnAnnotatedTagsOwnTextIsReadByPublicTextAndNames(t *testing.T) {
+	word := "zork" + "mid"
+	link := "https://claude.ai/code/" + "session_01abcdef"
+	list := filepath.Join(t.TempDir(), "names.txt")
+	if err := os.WriteFile(list, []byte("# the list\nzork(mid|end)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	zero := strings.Repeat("0", 40)
+	cases := []struct {
+		name, message, outer, refused string
+	}{
+		{"a session link", "release " + link, "", "public-text refused"},
+		{"a listed name", "release " + word, "", "names refused"},
+		{"a tag of a tag", "release", "see " + word, "names refused"},
+		{"a clean tag", "release v1", "", ""},
+	}
+	for _, c := range cases {
+		dir, refs := push(t, map[string]string{"a.txt": "fine\n"}, "add a")
+		head, base, _ := strings.Cut(refs, ":")
+		git(t, dir, "update-ref", "refs/remotes/origin/main", base)
+		git(t, dir, "tag", "-a", "-m", c.message, "v1.0.0", head)
+		pushed := git(t, dir, "rev-parse", "refs/tags/v1.0.0")
+		if c.outer != "" {
+			git(t, dir, "tag", "-a", "-m", c.outer, "v1.0.0-outer", "refs/tags/v1.0.0")
+			pushed = git(t, dir, "rev-parse", "refs/tags/v1.0.0-outer")
+		}
+		code, out, errb := leak(t, dir, RefsVar+"="+pushed+":"+zero, "NAMES_FILE="+list)
+		all := out + errb
+		if c.refused == "" {
+			if !strings.Contains(out, "names ok") || strings.Contains(all, "refused") {
+				t.Errorf("%s: a clean tag was refused: exit %d\n%s", c.name, code, all)
+			}
+			continue
+		}
+		if code != 1 || !strings.Contains(out, c.refused) || !strings.Contains(errb, "the pushed tag object") {
+			t.Errorf("%s: exit %d\nout %s\nerr %s", c.name, code, out, errb)
+		}
+		if strings.Contains(strings.ToLower(all), word) || strings.Contains(all, "session_01abcdef") {
+			t.Errorf("%s: the refusal printed the text:\n%s", c.name, all)
+		}
+	}
+}
+
+// A pushed tag of a tree names no commit: the run is exit 2 and reads no step as passed.
+//
+// What it costs when this fails: an object that is no commit is read as a pushed range.
+func TestAPushedTagOfNoCommitIsExit2(t *testing.T) {
+	dir, refs := push(t, map[string]string{"a.txt": "fine\n"}, "add a")
+	head, _, _ := strings.Cut(refs, ":")
+	git(t, dir, "tag", "-a", "-m", "tree", "tree-tag", head+"^{tree}")
+	obj := git(t, dir, "rev-parse", "refs/tags/tree-tag")
+	code, out, errb := leak(t, dir, RefsVar+"="+obj+":"+strings.Repeat("0", 40))
+	if code != 2 || strings.Contains(out, " ok") {
+		t.Errorf("exit %d\nout %s\nerr %s", code, out, errb)
+	}
+}
