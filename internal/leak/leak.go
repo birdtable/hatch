@@ -8,7 +8,8 @@
 //	             patterns.json (home path, email, decision id, session link, agent name, private tracker)
 //	names        the same reading against the private-names list the --names-list-env variable names, one
 //	             regular expression a line, read without case; a name never prints
-//	secrets      hatch secrets over the range, with the gitleaks that tools/gitleaks.mod pins
+//	secrets      hatch secrets over the range, with the gitleaks that tools/gitleaks.mod pins and, when the
+//	             base ref holds a root .gitleaks.toml, that file from the base ref as its --config
 //	build        go build and go vet of the packages the range changes, on this system
 //
 // Built on: the standard library, internal/gitrun, internal/secrets, github.com/dlclark/regexp2
@@ -301,23 +302,71 @@ func (r *runner) names(spans []span, _, list string) (int, string) {
 	return r.scanRange(classes, spans)
 }
 
-// secrets runs hatch secrets over each range, with the gitleaks tools/gitleaks.mod pins, built on first use.
+// secrets runs hatch secrets over each range, with the gitleaks tools/gitleaks.mod pins, built on first use. When the
+// base ref holds a root .gitleaks.toml it is the scan's --config, so a repository's own rules and allow-list apply.
 func (r *runner) secrets(spans []span, _, _ string) (int, string) {
 	bin, err := r.gitleaks()
 	if err != nil {
 		return exitError, err.Error()
 	}
+	return r.scan(spans, bin)
+}
+
+// scan runs hatch secrets over each range with the gitleaks at bin.
+func (r *runner) scan(spans []span, bin string) (int, string) {
+	dir, err := os.MkdirTemp("", "hatch-leak-config-")
+	if err != nil {
+		return exitError, err.Error()
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	config, err := r.baseConfig(dir)
+	if err != nil {
+		return exitError, err.Error()
+	}
 	for _, s := range spans {
 		var out, errs bytes.Buffer
-		switch code := secrets.Run(r.ctx, []string{"--range", s.base + ".." + s.head, "--gitleaks", bin, "--dir", r.top, "--timeout", r.timeout.String()}, &out, &errs); code {
+		args := []string{"--range", s.base + ".." + s.head, "--gitleaks", bin, "--dir", r.top, "--timeout", r.timeout.String()}
+		if config != "" {
+			args = append(args, "--config", config)
+		}
+		switch code := secrets.Run(r.ctx, args, &out, &errs); code {
 		case 0:
 		case 1:
-			return exitRefused, strings.TrimSpace(out.String())
+			return exitRefused, redReason(out.String(), errs.String())
 		default:
 			return exitError, strings.TrimSpace(errs.String())
 		}
 	}
 	return exitOK, ""
+}
+
+// redReason is why hatch secrets was red: the first line it wrote to stderr, where it keeps its reason, or its
+// stdout when stderr is empty.
+func redReason(stdout, stderr string) string {
+	for _, line := range strings.Split(stderr, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			return line
+		}
+	}
+	return strings.TrimSpace(stdout)
+}
+
+// baseConfig writes the base ref's root .gitleaks.toml into dir and returns its path, or "" when the ref holds none.
+// It is read from the ref's objects as a blob, never from the work tree or the pushed range, so a push cannot
+// loosen its own scan.
+func (r *runner) baseConfig(dir string) (string, error) {
+	if res, err := r.git.Run(r.ctx, r.top, "cat-file", "-e", r.baseRef+":.gitleaks.toml"); err != nil || res.Code != 0 {
+		return "", nil
+	}
+	res, err := r.git.Run(r.ctx, r.top, "cat-file", "blob", r.baseRef+":.gitleaks.toml")
+	if err != nil || res.Code != 0 {
+		return "", fmt.Errorf("%s has a .gitleaks.toml that cannot be read", r.baseRef)
+	}
+	p := filepath.Join(dir, "gitleaks.toml")
+	if err := os.WriteFile(p, res.Stdout, 0o600); err != nil {
+		return "", err
+	}
+	return p, nil
 }
 
 // gitleaks is the path of the program the base ref's tools/gitleaks.mod pins: go builds it on first use and keeps

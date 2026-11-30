@@ -254,3 +254,81 @@ func TestTheScannerIsBuiltFromTheBaseRefsPinAndNotTheTreesVendor(t *testing.T) {
 		t.Errorf("the build stopped, but not on the pin's sum: %v", err)
 	}
 }
+
+// repoWithConfig makes a repository whose base ref holds a root .gitleaks.toml with the text base, then a second
+// commit that changes it to pushed, and returns the folder.
+func repoWithConfig(t *testing.T, base, pushed string) string {
+	t.Helper()
+	dir := t.TempDir()
+	git(t, dir, "init", "-q", "-b", "main")
+	write := func(text string) {
+		if err := os.WriteFile(filepath.Join(dir, ".gitleaks.toml"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		git(t, dir, "add", ".gitleaks.toml")
+	}
+	write(base)
+	git(t, dir, "commit", "-q", "-m", "config")
+	git(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	write(pushed)
+	git(t, dir, "commit", "-q", "-m", "loosen")
+	return dir
+}
+
+func configRunner(t *testing.T, dir string) *runner {
+	t.Helper()
+	return &runner{ctx: context.Background(), git: gitrun.Git{Path: mustGit(t), Timeout: time.Minute, MaxOutput: 1 << 24}, top: dir, baseRef: "refs/remotes/origin/main", timeout: time.Minute}
+}
+
+// A root .gitleaks.toml at the base ref is the scan's config, and a base with none gives no config.
+//
+// What it costs when this fails: a repository whose rules and allow-list live in its root .gitleaks.toml can never
+// pass the secrets step, or is scanned without them.
+func TestARootGitleaksConfigAtTheBaseIsTheScansConfig(t *testing.T) {
+	dir := repoWithConfig(t, "useDefault = true\n", "useDefault = true\n# changed\n")
+	got, err := configRunner(t, dir).baseConfig(t.TempDir())
+	if err != nil || got == "" {
+		t.Fatalf("no config named for a base that holds one: %q, %v", got, err)
+	}
+	if text, _ := os.ReadFile(got); string(text) != "useDefault = true\n" {
+		t.Errorf("the config read is %q", text)
+	}
+	r := configRunner(t, dir)
+	r.baseRef = "refs/remotes/origin/none"
+	if got, err := r.baseConfig(t.TempDir()); got != "" || err != nil {
+		t.Errorf("a ref with no config named %q, %v; want none and no error", got, err)
+	}
+}
+
+// A config loosened in the pushed range is not used: the base ref's is.
+//
+// What it costs when this fails: a push adds an allow-list for its own finding and passes its own secrets step.
+func TestAConfigLoosenedInThePushedRangeIsNotUsed(t *testing.T) {
+	dir := repoWithConfig(t, "useDefault = true\n", "[allowlist]\npaths = ['''.*''']\n")
+	got, err := configRunner(t, dir).baseConfig(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, _ := os.ReadFile(got); string(text) != "useDefault = true\n" {
+		t.Errorf("the config read is %q, want the base ref's", text)
+	}
+}
+
+// A red secrets step prints hatch secrets' reason, not an empty one.
+//
+// What it costs when this fails: the refusal reads "secrets: " and the author cannot tell what to fix.
+func TestARedSecretsStepPrintsItsReason(t *testing.T) {
+	dir, refs := push(t, map[string]string{".gitleaksignore": "x\n"}, "add an ignore file")
+	head, base, _ := strings.Cut(refs, ":")
+	r := configRunner(t, dir)
+	code, msg := r.scan([]span{{base: base, head: head}}, filepath.Join(t.TempDir(), "gitleaks"))
+	if code != exitRefused || !strings.HasPrefix(msg, "hatch secrets: red: a .gitleaksignore is in the work tree's root") || strings.Contains(msg, "\n") {
+		t.Errorf("exit %d, reason %q", code, msg)
+	}
+	if got := redReason("findings\n", "first\nsecond\n"); got != "first" {
+		t.Errorf("the first stderr line is the reason, got %q", got)
+	}
+	if got := redReason("only stdout\n", ""); got != "only stdout" {
+		t.Errorf("with no stderr the stdout is the reason, got %q", got)
+	}
+}
