@@ -254,10 +254,16 @@ func TestDashDashEndsTheFlagsWithoutRunAsBefore(t *testing.T) {
 }
 
 func TestDashDashIsAFlagsValueWhenAFlagTakesIt(t *testing.T) {
-	// --sums takes the next word whatever it is, so this -- is a value (and a bad one), not the end.
+	// --sums takes the next word whatever it is, so this -- is its value, not the end of the flags:
+	// the program has no arguments and the artifact after --sums is still read.
+	name := hostName(".tar.gz")
 	var errb bytes.Buffer
-	if _, err := parse([]string{"--dist", "d", "--run", "a.zip=x", "--sums", "--", "a.zip"}, &errb); err == nil {
-		t.Fatal("a -- that is --sums' value was taken as the end of the flags")
+	j, err := parse([]string{"--dist", "d", "--run", name + "=tool", "--run-timeout", "1s", "--sums", "--", name}, &errb)
+	if err != nil {
+		t.Fatalf("a -- that is --sums' value was taken as the end of the flags: %v", err)
+	}
+	if j.sums != "--" || len(j.artifacts) != 1 || j.smoke == nil || len(j.smoke.args) != 0 {
+		t.Errorf("sums %q, artifacts %q, smoke %+v", j.sums, j.artifacts, j.smoke)
 	}
 }
 
@@ -281,10 +287,14 @@ func TestRunUsage(t *testing.T) {
 		{"an empty member", []string{name, "--run", name + "=", "--run-timeout", "1s"}},
 		{"a bad expect", []string{name, "--run", run, "--run-timeout", "1s", "--run-expect", "["}},
 	} {
-		var out, errb bytes.Buffer
-		args := append([]string{"check", "--dist", t.TempDir()}, tc.args...)
-		if code := Run(t.Context(), args, &out, &errb); code != exitUsage {
-			t.Errorf("%s: code %d, want %d:\n%s", tc.why, code, exitUsage, errb.String())
+		// parse alone, so a refusal is the flags' own and not a missing checksum file's.
+		var errb bytes.Buffer
+		if _, err := parse(append([]string{"--dist", "d"}, tc.args...), &errb); err == nil {
+			t.Errorf("%s: parsed, want a usage error", tc.why)
+		}
+		var out bytes.Buffer
+		if code := Run(t.Context(), append([]string{"check", "--dist", t.TempDir()}, tc.args...), &out, &errb); code != exitUsage {
+			t.Errorf("%s: code %d, want %d", tc.why, code, exitUsage)
 		}
 	}
 }
