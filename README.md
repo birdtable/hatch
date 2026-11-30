@@ -105,6 +105,8 @@ A clone runs origin/main's hooks once it is armed:
 
 ```sh
 hatch hook arm     # installs origin/main's hooks/ into the clone's git dir; core.hooksPath points there
+                   # a library clone gets the hatch its tools/hatch.mod pins, built from that file and its .sum;
+                   # the first arm, while the pin has no hook arm yet: go run github.com/birdtable/hatch/cmd/hatch@<tag> hook arm
 hatch hook armed   # proves it: exit 0 when armed, 1 with the fix when not
 ```
 
