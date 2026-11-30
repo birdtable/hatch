@@ -8,7 +8,7 @@
 
 # hatch
 
-One small command for the checks that Go projects share.
+One small command for the checks that Go projects share: layers
 
 <p>
   <a href="https://github.com/birdtable/hatch/releases"><img src="https://img.shields.io/github/release/birdtable/hatch.svg" alt="Latest release"></a>
@@ -70,6 +70,7 @@ The first command is also a Go example test in this repository, so it is checked
 | `hatch release check` | Holds a release folder to its checksum file both ways, and each `.tar.gz` and `.zip` in it to entries every system unpacks the same way and inside their folder, read as any unpacker reads them. A green is self-consistency and safe entries, not provenance: anything that can write the folder can write its checksum file, so it prints the checksum file's sha256 for you to hold to the one you publish. |
 | `hatch hook` | Runs a git hook's task with an allowlisted environment, bounded in time and output. At a push it runs the task on each tree pushed: the clean checkout's in place, and any other in a throwaway worktree. It refuses a commit whose hook files differ from the ones that run. `arm` points a clone at its committed hooks, and `armed` proves it. |
 | `hatch fuzz` | Finds every Fuzz target with `go test -list`, so build tags count, and runs each alone for a bounded time, a few at once. A failure names its target and the command that replays its input. Never part of a push tier: run it by hand or on a schedule. |
+| `hatch charter` | Holds a library's charter line to its packages. The line is the tagline of `README.md` (`<summary>: <part>, <part>`); each public package is a part, by the first element of its path (`uitest/golden` is part of `uitest`), and each part is a package. A package under `internal` or `cmd` is none. A fault is a line on stdout, and a drift is exit 1. |
 | `hatch lap` | Times each member of a tier by its wall clock and lists them slowest first when the tier ends, a member that never ended marked. A note, never a check: it cannot fail a tier. |
 
 Every flag, exit code and rule is in the [command reference](docs/commands.md). Run a command with no flag to see its usage.
