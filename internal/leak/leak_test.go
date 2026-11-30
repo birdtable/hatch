@@ -593,3 +593,14 @@ func TestAFolderLeftOutByBuildConstraintsIsNotBuilt(t *testing.T) {
 		t.Errorf("exit %d, line %q", code, msg)
 	}
 }
+
+// A folder whose only Go file go cannot parse (here a bad package clause) is still built and refused with go's own text:
+// go list counts such a file in GoFiles as well as InvalidGoFiles, so filesOf sees it as source.
+//
+// What it costs when this fails: a syntax error in a new folder passes the build step.
+func TestAFolderOfOnlyAMalformedFileIsRefused(t *testing.T) {
+	code, msg := buildOf(t, map[string]string{"bad/bad.go": "pakage bad\n"})
+	if code != exitRefused || !strings.HasPrefix(msg, "go build refused:\n") {
+		t.Errorf("exit %d, reason %q", code, msg)
+	}
+}
