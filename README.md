@@ -75,6 +75,7 @@ The first command is also a Go example test in this repository, so it is checked
 | `hatch lap` | Times each member of a tier by its wall clock and lists them slowest first when the tier ends, a member that never ended marked. A note, never a check: it cannot fail a tier. |
 | `hatch size` | Counts the non-test Go lines of the files git knows (tracked, or untracked and not ignored) and is red above the ceiling you name. `--exclude` takes a git pathspec, `--by-module` adds a line for each `go.mod`. The number is yours: hatch holds none. |
 | `hatch fmt` | Runs `gofmt -l` and is red on each file it would change. |
+| `hatch each` | Runs one command once for each system you name, all together, with `GOOS` and `GOARCH` set, each system's output held and written whole when it ends, and a line for each: ok or red. The systems and the program are yours. |
 
 Every flag, exit code and rule is in the [command reference](docs/commands.md). Run a command with no flag to see its usage.
 
