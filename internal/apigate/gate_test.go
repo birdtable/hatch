@@ -107,7 +107,7 @@ func (r *repo) write(files map[string]string) {
 // git runs git with args at the top and is its output, failing the test where git fails.
 func (r *repo) git(args ...string) string {
 	r.t.Helper()
-	ident := []string{"-c", "user.name=apigate", "-c", "user.email=apigate@example.invalid", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"}
+	ident := []string{"-c", "user.name=apigate", "-c", "user.email=apigate@example.invalid", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"}
 	res, err := proc.Run(r.t.Context(), proc.Cmd{Path: gitPath(r.t), Args: append(ident, args...), Dir: r.dir, Env: isolated(), Timeout: time.Minute, MaxOutput: 1 << 24})
 	b := append(res.Stdout, res.Stderr...)
 	if err != nil || res.Code != 0 {
