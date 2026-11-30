@@ -70,7 +70,7 @@ func TestAFormOfNoUsageIsExit2(t *testing.T) {
 
 // The budget a tier is held to depends on the kind of host: the tier's own row on the kind of host the file names,
 // the -session row on a Linux or Windows x86-64 release session that is no hosted runner and where the file has
-// one, and none on any other host.
+// one, and none on any other host or on any hosted runner, the file's own kind of host included.
 //
 // What it costs when this fails: a tier is held to a budget of another kind of host, or to none on a host that has one.
 func TestTheBudgetRowFollowsTheKindOfHost(t *testing.T) {
@@ -82,7 +82,10 @@ func TestTheBudgetRowFollowsTheKindOfHost(t *testing.T) {
 		want                 string
 	}{
 		{"the file's own kind of host", "Darwin-arm64", "Darwin-arm64", "pre-commit", false, false, "pre-commit"},
-		{"the file's kind on a runner", "Darwin-arm64", "Darwin-arm64", "release", true, true, "release"},
+		{"a hosted darwin runner has none", "Darwin-arm64", "Darwin-arm64", "release", true, true, ""},
+		{"a hosted darwin pre-commit has none", "Darwin-arm64", "Darwin-arm64", "pre-commit", true, false, ""},
+		{"a hosted darwin pre-push has none", "Darwin-arm64", "Darwin-arm64", "pre-push", true, false, ""},
+		{"a hosted windows runner has none", "Windows-x86_64", "Darwin-arm64", "release", true, true, ""},
 		{"a Linux release session", "Linux-x86_64", "Darwin-arm64", "release", false, true, "release-session"},
 		{"a Windows release session", "Windows-x86_64", "Darwin-arm64", "release", false, true, "release-session"},
 		{"a hosted runner has none", "Linux-x86_64", "Darwin-arm64", "release", true, true, ""},
