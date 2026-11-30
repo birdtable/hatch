@@ -56,6 +56,12 @@ linters:
       - path: ^internal/hook/hook\.go$
         linters: [forbidigo]
         text: "runtime\\.GOOS"
+      # --run holds an archive to the host it runs on: its name must say the system's GOOS and GOARCH,
+      # and go-proc names no "this system" other than a program's file name. host() in run.go is the
+      # one read, and its tests take the host from it.
+      - path: ^internal/release/run\.go$
+        linters: [forbidigo]
+        text: "runtime\\.GOOS"
       # hatch tests packages starts `go list ./...` with os/exec. Moving it to go-proc's proc.Run needs
       # a timeout and an output cap that command has never had, so it stays an exception.
       - path: ^internal/tests/packages\.go$

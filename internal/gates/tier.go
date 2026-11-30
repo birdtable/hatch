@@ -63,6 +63,7 @@ var members = map[string]member{
 	"lint":            goStepBySystem(lintDeadline, lintArgs...),
 	"taskfile":        goStep(5*time.Minute, taskfileArgs...),
 	"second-consumer": goStep(5*time.Minute, secondConsumerArgs...),
+	"charter":         goStep(2*time.Minute, charterArgs...),
 }
 
 // The commands of the three members that are one go command, as the Taskfile's tasks of the same names
@@ -73,6 +74,7 @@ var (
 	lintTimeoutWindows = 15 * time.Minute
 	taskfileArgs       = []string{"test", "-count=1", "-run", "^TestTheTaskfileCallsGo$", "./internal/gates/"}
 	secondConsumerArgs = []string{"test", "-count=1", "-run", "^TestSecondConsumer", "./..."}
+	charterArgs        = []string{"run", "./cmd/hatch", "charter"}
 )
 
 // lintDeadline is lint's deadline on a host of the system: the Taskfile's lint task holds one command for each
@@ -88,8 +90,8 @@ func lintDeadline(system string) time.Duration {
 
 // tiers are the members each tier runs, together.
 var tiers = map[string][]string{
-	"pre-commit": {"fmt", "vet", "taskfile", "second-consumer"},
-	"pre-push":   {"fmt", "vet", "lint", "build", "test-push", "taskfile", "second-consumer"},
+	"pre-commit": {"fmt", "vet", "taskfile", "second-consumer", "charter"},
+	"pre-push":   {"fmt", "vet", "lint", "build", "test-push", "taskfile", "second-consumer", "charter"},
 }
 
 // lockedWriter lets the members of a tier share one stream: a Write of one member is never split by one of

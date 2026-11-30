@@ -4,7 +4,7 @@
 // Built on: the standard library (go/parser, go/types), internal/gitrun for
 // the tracked files.
 // Adds: the program named to os/exec's Command, CommandContext and LookPath,
-// resolved from the module's own source; the rules file; the judgement.
+// and the Path of a go-proc proc.Cmd, resolved from the module's own source; the rules file; the judgement.
 // Configured by: the caller's rules file. The package holds no program name,
 // no package name and no layer of any product.
 package runs
@@ -67,9 +67,16 @@ func packageOf(name string) string { return path.Dir(name) }
 // os/exec's and what a constant holds, and it costs no `go list`, download or
 // build, which the standard library's source importer needs.
 //
-// It does not see a program started any other way than the three calls above:
-// a dot-imported os/exec, an exec.Cmd with its Path set, os.StartProcess and
-// syscall.Exec. Those are not findings; nothing reports them.
+// A start site is also the Path field of a proc.Cmd or proc.Detached composite
+// literal, and an assignment to the Path of a local variable declared as one of
+// them or from such a literal, recognised by the selector's package path (go-proc's proc).
+// Its value is followed as the name of the calls above is.
+//
+// It does not see a program started any other way: a dot-imported os/exec, an
+// exec.Cmd with its Path set, a proc.Cmd or proc.Detached Path set through a
+// field, a package variable or a pointer passed on, an unkeyed literal of either, a
+// dot-imported proc, os.StartProcess and syscall.Exec. Those are
+// not findings; nothing reports them.
 func Runs(files map[string][]byte, module string) (runs map[string][]string, unchecked []Finding, err error) {
 	fset := token.NewFileSet()
 	byDir, err := parseSources(fset, files)
@@ -111,30 +118,136 @@ func parseSources(fset *token.FileSet, files map[string][]byte) (map[string][]*a
 // finding for each name it cannot follow.
 func (c *checker) programsOf(dir string, f *ast.File, found map[string]map[string]bool) []Finding {
 	var unchecked []Finding
+	cmds := c.procCmdVars(dir, f)
 	ast.Inspect(f, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		arg, ok := c.programArg(dir, call)
-		if !ok {
-			return true
-		}
-		prog, bad := c.program(dir, f, arg)
-		switch {
-		case bad:
-			at := c.fset.Position(arg.Pos())
-			unchecked = append(unchecked, Finding{File: at.Filename, Line: at.Line,
-				What: "program from an unchecked variable: its name is chosen where this check cannot see it"})
-		case prog != "":
-			if found[dir] == nil {
-				found[dir] = map[string]bool{}
+		for _, arg := range c.startArgs(dir, n, cmds) {
+			prog, bad := c.program(dir, f, arg)
+			switch {
+			case bad:
+				at := c.fset.Position(arg.Pos())
+				unchecked = append(unchecked, Finding{File: at.Filename, Line: at.Line,
+					What: "program from an unchecked variable: its name is chosen where this check cannot see it"})
+			case prog != "":
+				if found[dir] == nil {
+					found[dir] = map[string]bool{}
+				}
+				found[dir][path.Base(prog)] = true
 			}
-			found[dir][path.Base(prog)] = true
 		}
 		return true
 	})
 	return unchecked
+}
+
+// procPath is the package whose Cmd and Detached have a Path that starts a program.
+const procPath = "github.com/birdtable/go-proc/proc"
+
+// startArgs is the expression naming the program at node n: the argument of
+// an os/exec call, the Path of a proc.Cmd literal, or the value assigned to
+// the Path of a local proc.Cmd variable (cmds).
+func (c *checker) startArgs(dir string, n ast.Node, cmds map[types.Object]bool) []ast.Expr {
+	switch n := n.(type) {
+	case *ast.CallExpr:
+		if arg, ok := c.programArg(dir, n); ok {
+			return []ast.Expr{arg}
+		}
+	case *ast.CompositeLit:
+		if !c.isProcCmd(dir, n.Type) {
+			return nil
+		}
+		var out []ast.Expr
+		for _, el := range n.Elts {
+			if kv, ok := el.(*ast.KeyValueExpr); ok {
+				if k, ok := kv.Key.(*ast.Ident); ok && k.Name == "Path" {
+					out = append(out, kv.Value)
+				}
+			}
+		}
+		return out
+	case *ast.AssignStmt:
+		var out []ast.Expr
+		for i, lhs := range n.Lhs {
+			if i < len(n.Rhs) && len(n.Rhs) == len(n.Lhs) && c.isCmdPath(dir, lhs, cmds) {
+				out = append(out, n.Rhs[i])
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// isProcCmd is whether the type expression e is proc.Cmd or proc.Detached (each has a Path that starts a program), or a pointer to one,
+// by the selector's package path as os/exec's calls are.
+func (c *checker) isProcCmd(dir string, e ast.Expr) bool {
+	if e == nil {
+		return false
+	}
+	e = ast.Unparen(e)
+	if star, ok := e.(*ast.StarExpr); ok {
+		e = ast.Unparen(star.X)
+	}
+	sel, ok := e.(*ast.SelectorExpr)
+	if !ok || (sel.Sel.Name != "Cmd" && sel.Sel.Name != "Detached") {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	pn, ok := c.infos[dir].Uses[id].(*types.PkgName)
+	return ok && pn.Imported().Path() == procPath
+}
+
+// isProcCmdValue is whether e is a proc.Cmd or proc.Detached literal, or the address of one.
+func (c *checker) isProcCmdValue(dir string, e ast.Expr) bool {
+	e = ast.Unparen(e)
+	if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
+		e = ast.Unparen(u.X)
+	}
+	lit, ok := e.(*ast.CompositeLit)
+	return ok && c.isProcCmd(dir, lit.Type)
+}
+
+// procCmdVars is the local variables of file f declared as a proc.Cmd, by
+// `var c proc.Cmd` or from a proc.Cmd literal: the ones whose Path is read as a
+// start site. A package variable is not one, as its Path may be set anywhere.
+func (c *checker) procCmdVars(dir string, f *ast.File) map[types.Object]bool {
+	info, scope := c.infos[dir], c.pkgs[dir].Scope()
+	out := map[types.Object]bool{}
+	add := func(id *ast.Ident) {
+		if obj, ok := info.Defs[id].(*types.Var); ok && obj.Parent() != scope {
+			out[obj] = true
+		}
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.ValueSpec:
+			for i, id := range n.Names {
+				if c.isProcCmd(dir, n.Type) || (i < len(n.Values) && c.isProcCmdValue(dir, n.Values[i])) {
+					add(id)
+				}
+			}
+		case *ast.AssignStmt:
+			for i, lhs := range n.Lhs {
+				id, ok := lhs.(*ast.Ident)
+				if ok && n.Tok == token.DEFINE && len(n.Rhs) == len(n.Lhs) && c.isProcCmdValue(dir, n.Rhs[i]) {
+					add(id)
+				}
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// isCmdPath is whether e is the Path of a local proc.Cmd variable.
+func (c *checker) isCmdPath(dir string, e ast.Expr, cmds map[types.Object]bool) bool {
+	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Path" {
+		return false
+	}
+	id, ok := ast.Unparen(sel.X).(*ast.Ident)
+	return ok && cmds[c.infos[dir].Uses[id]]
 }
 
 // checker type-checks the module's packages from source, each once.

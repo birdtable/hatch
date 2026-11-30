@@ -159,7 +159,7 @@ func TestTheMembersOfATierAreTheTaskfilesTasks(t *testing.T) {
 	for _, s := range systems {
 		named[s.os] = true
 	}
-	for _, name := range []string{"lint", "taskfile", "second-consumer"} {
+	for _, name := range []string{"lint", "taskfile", "second-consumer", "charter"} {
 		m := members[name]
 		if m.goArgs == nil {
 			t.Errorf("member %s is not one go command", name)
