@@ -171,6 +171,12 @@ func (r *runner) spans(refs, baseRef string) ([]span, string, error) {
 		if !ok || !full(l) || !full(remote) {
 			return nil, "", fmt.Errorf("%s holds an entry that is not <sha>:<sha>", RefsVar)
 		}
+		// An annotated tag is pushed as its tag object: the commit it names is what is pushed.
+		peeled, err := r.git.Out(r.ctx, r.top, "rev-parse", "--verify", "--quiet", l+"^{commit}")
+		if err != nil {
+			return nil, "", errors.New("a pushed object is no commit and names none, so the pushed range is unknown")
+		}
+		l = strings.TrimSpace(peeled)
 		if l != head {
 			return nil, "", errors.New("a pushed commit is not this run's HEAD, so what names and secrets read is not what is pushed")
 		}
@@ -240,6 +246,25 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 		files, hits, err := scanDiff(classes, diff)
 		if err != nil {
 			return exitError, err.Error()
+		}
+		// git prints no ---, +++ or rename line for an empty file, so scanDiff never sees its path: read the
+		// paths the range changes by name too, and scan each the diff did not show.
+		paths, err := r.git.Out(r.ctx, r.top, "-c", "core.quotePath=false", "diff", "--name-only", "-z", "--no-ext-diff", "--diff-filter=d", "-M", s.base, s.head)
+		if err != nil {
+			return exitError, fmt.Sprintf("the range's paths cannot be read: %v", gitrun.Bare(err))
+		}
+		for _, p := range strings.Split(paths, "\x00") {
+			if p == "" || slices.Contains(files, p) {
+				continue
+			}
+			hs, err := scan(classes, p)
+			if err != nil {
+				return exitError, err.Error()
+			}
+			files = append(files, p)
+			for _, h := range hs {
+				hits = append(hits, placed{len(files) - 1, 0, h.cls})
+			}
 		}
 		nfiles += len(files)
 		named := map[int]bool{}

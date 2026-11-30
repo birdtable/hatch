@@ -552,6 +552,12 @@ func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 			p.deleted = append(p.deleted, ref)
 			continue
 		}
+		// An annotated tag is pushed as its tag object, whose sha is no commit: read the commit it names.
+		peeled, err := h.out(ctx, "rev-parse", "--verify", sha+"^{commit}")
+		if err != nil {
+			return p, fmt.Errorf("the pushed object %s of %s is no commit and names none: %w", sha, ref, err)
+		}
+		sha = strings.TrimSpace(peeled)
 		if hidden != "" {
 			return p, fmt.Errorf("the index marks %s assume-unchanged or skip-worktree, so git reads neither its change nor whether the hook sources differ, and the task would not run on what is pushed: clear the flag (git update-index --no-assume-unchanged --no-skip-worktree), or push from a checkout with none", hidden)
 		}
