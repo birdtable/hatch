@@ -1,0 +1,3 @@
+kind: Added
+body: 'hatch census prints the census of the standard library for the go on PATH: every identifier that differs by system, one line each of four tab-split fields, with why. It moves from go-testkit, where it was cmd/census, with its tests and fuzz corpus; its output and exit codes are the same (0 printed, 1 the go tool or a file failed, 2 arguments it does not take), and it starts go through go-proc.'
+time: 2026-11-30T13:00:00.000000+01:00
