@@ -1,0 +1,7 @@
+a plain line
+a path under /Us!ers/jane/x and one under /Us!ers/<user>/x
+a Windows path C:\Us!ers\jane\x and C:/Us!ers/someone/x
+mail jane@cor!p.io and jane@example.com and 12+jane@users.noreply.github.com and noreply@anthropic.com
+a decision ID PD!-225 and DL!-12 and BSD-3 and GD!-5 but not ABC!D-1
+a session claude.ai/code/ses!sion_ and ses!sion_0123456789abcdefXY
+a version tag pkg@v1.2.3 and pkg@v1.2.3-rc.1 and host@localhost

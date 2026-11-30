@@ -81,13 +81,13 @@ func TestTheBudgetRowFollowsTheKindOfHost(t *testing.T) {
 		onRunner, hasSession bool
 		want                 string
 	}{
-		{"the file's own kind of host", "Darwin-arm64", "Darwin-arm64", "pre-push", false, false, "pre-push"},
+		{"the file's own kind of host", "Darwin-arm64", "Darwin-arm64", "pre-commit", false, false, "pre-commit"},
 		{"the file's kind on a runner", "Darwin-arm64", "Darwin-arm64", "release", true, true, "release"},
 		{"a Linux release session", "Linux-x86_64", "Darwin-arm64", "release", false, true, "release-session"},
 		{"a Windows release session", "Windows-x86_64", "Darwin-arm64", "release", false, true, "release-session"},
 		{"a hosted runner has none", "Linux-x86_64", "Darwin-arm64", "release", true, true, ""},
-		{"no -session row has none", "Linux-x86_64", "Darwin-arm64", "pre-push", false, false, ""},
-		{"an Intel Mac has none", "Darwin-x86_64", "Darwin-arm64", "pre-push", false, true, ""},
+		{"no -session row has none", "Linux-x86_64", "Darwin-arm64", "pre-commit", false, false, ""},
+		{"an Intel Mac has none", "Darwin-x86_64", "Darwin-arm64", "pre-commit", false, true, ""},
 		{"Linux on arm has none", "Linux-arm64", "Darwin-arm64", "release", false, true, ""},
 	} {
 		if got := budgetID(c.kind, c.host, c.tier, c.onRunner, c.hasSession); got != c.want {
@@ -246,25 +246,27 @@ func TestATierRunsItsMembersTogetherAndStopsAtAFailure(t *testing.T) {
 	}
 }
 
-// The pre-push tier is held to no budget: its members are a command of their own,
-// `gates members <tier>`, which runs them together and judges nothing, and a tier that is none is a usage error. The
-// pre-push tier's test member is the one run with -short, the release tier's the one without.
+// The tiers gates runs are pre-commit alone: the pre-push tier is hatch leak's, and a tier that is none is a usage
+// error. No tier runs the tests: a push tests nothing, and public CI runs them on every pull request.
 //
-// What it costs when this fails: a command that is no tier's members is run, or the push tier runs
-// the rows on the real gitleaks that the release tier is to hold alone.
-func TestThePushTierRunsItsMembersApartAndWithShortTests(t *testing.T) {
+// What it costs when this fails: a tier the Taskfile no longer holds still runs by name, or a tier tests on a push
+// what public CI is to test.
+func TestNoTierRunsTheTestsAndOnlyPreCommitIsLeft(t *testing.T) {
 	t.Parallel()
-	if code, _, errb := runGates(t, "members", "no-such-tier"); code != 2 || !strings.Contains(errb, "usage") {
-		t.Errorf("members of a tier that is none: exit %d, want 2 with the usage\n%s", code, errb)
+	if code, _, errb := runGates(t, "tier", "no-such-tier"); code != 2 || !strings.Contains(errb, "usage") {
+		t.Errorf("a tier that is none: exit %d, want 2 with the usage\n%s", code, errb)
 	}
-	if code, _, _ := runGates(t, "members"); code != 2 {
-		t.Errorf("members of no tier: exit %d, want 2", code)
+	if code, _, _ := runGates(t, "tier", "pre-push"); code != 2 {
+		t.Errorf("the pre-push tier is hatch leak's: exit %d, want 2", code)
 	}
-	if got := tiers["pre-push"]; !slicesHas(got, "test-push") || slicesHas(got, "test") {
-		t.Errorf("the pre-push tier holds %v, want test-push and not test", got)
+	if code, _, _ := runGates(t, "members", "pre-commit"); code != 2 {
+		t.Errorf("members is no command: exit %d, want 2", code)
 	}
-	if got := tiers["pre-commit"]; slicesHas(got, "test") || slicesHas(got, "test-push") {
+	if got := tiers["pre-commit"]; slicesHas(got, "test") {
 		t.Errorf("the pre-commit tier holds %v, which runs no tests", got)
+	}
+	if len(tiers) != 1 {
+		t.Errorf("tiers holds %d tiers, want pre-commit alone", len(tiers))
 	}
 }
 
@@ -278,8 +280,7 @@ func slicesHas(list []string, s string) bool {
 }
 
 // A member of a tier sees the go variables its caller set, each unchanged: GOMODCACHE, GOCACHE, GOPROXY,
-// GOPRIVATE and GOFLAGS, read back by go env, which a member starts as start starts every go step. The
-// pre-push tier runs its members apart.
+// GOPRIVATE and GOFLAGS, read back by go env, which a member starts as start starts every go step.
 //
 // What it costs when this fails: a push with a fresh GOMODCACHE builds and tests from the default cache, so
 // a "fresh cache" proof through the hook is not fresh.
@@ -310,38 +311,5 @@ func TestAMemberSeesTheCallersGoVariablesUnchanged(t *testing.T) {
 		if got[i] != v[1] {
 			t.Errorf("%s as a member: got %q, want the caller's %q", v[0], got[i], v[1])
 		}
-	}
-}
-
-// The pre-push tier is held to no budget: with members that pass and a budgets.yaml that has no row for it,
-// the tier is green and prints no budget line, whatever the time or the CPU its members took.
-//
-// What it costs when this fails: a push is refused, or held to a row, for the time its tests took on a loaded
-// host, where the change is no fault of the pusher's.
-func TestThePushTierIsHeldToNoBudget(t *testing.T) {
-	// serial: it changes the working folder and the tier tables.
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "budgets.yaml"), []byte("host: Darwin-arm64\npre-commit: 2\nrelease: 20\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(dir)
-	was, had := members["ran"]
-	members["ran"] = step(func(_ context.Context, o, _ io.Writer) int { fmt.Fprintln(o, "ran"); return 0 })
-	wasTier := tiers["pre-push"]
-	tiers["pre-push"] = []string{"ran"}
-	t.Cleanup(func() {
-		tiers["pre-push"] = wasTier
-		if had {
-			members["ran"] = was
-		} else {
-			delete(members, "ran")
-		}
-	})
-	var out, errb bytes.Buffer
-	if code := tier(context.Background(), "pre-push", &out, &errb); code != 0 {
-		t.Fatalf("the pre-push tier with passing members exits %d, want 0\n%s%s", code, out.String(), errb.String())
-	}
-	if strings.Contains(out.String()+errb.String(), "budget") {
-		t.Errorf("the pre-push tier says something of a budget:\n%s%s", out.String(), errb.String())
 	}
 }

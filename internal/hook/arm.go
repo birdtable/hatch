@@ -30,7 +30,9 @@ const armedHook = "pre-push"
 
 // armUsage is arm's and armed's part of the usage, after the hooks'.
 const armUsage = `arm installs the hooks folder of a ref, origin/main's by default, into
-hatch-hooks in the clone's git dir, and sets core.hooksPath there in the
+hatch-hooks in the clone's git dir, with a hatch built from that ref's
+commit beside them (hatch, and hatch.sha, the commit it was built from),
+which the hooks run, so no branch's own code is the check on the branch, and sets core.hooksPath there in the
 clone's own config, so the clone and its worktrees run those hooks. It
 never reads the work tree, so checking out, merging or rebasing a branch
 runs none of that branch's hooks. Run it again after main moves. armed
@@ -100,6 +102,8 @@ type arming struct {
 	git       gitrun.Git
 	top       string
 	installed string
+	commit    string   // the ref's commit, read once
+	environ   []string // the caller's environment, which the build's allowlist is cut from
 	stdout    io.Writer
 	stderr    io.Writer
 	// rename is os.Rename when nil; a test sets it to fail the swap.
@@ -137,7 +141,7 @@ func runArm(ctx context.Context, name, dir string, environ, args []string, stdou
 	if *from == "" || strings.HasPrefix(*from, "-") {
 		return usageErr(errors.New("--from is a ref, refs/remotes/origin/main say"))
 	}
-	a := &arming{name: name, folder: *folder, from: *from, stdout: stdout, stderr: stderr}
+	a := &arming{name: name, folder: *folder, from: *from, environ: environ, stdout: stdout, stderr: stderr}
 	if v := redirected(environ); v != "" {
 		return a.refuse("%s is set: it could point git at another repository or another config, so what %s reads or writes is not this clone's: unset it", v, name)
 	}
@@ -203,6 +207,7 @@ func (a *arming) read(ctx context.Context) ([]hookFile, error) {
 		return nil, fmt.Errorf("%s names no commit here: fetch it first", a.from)
 	}
 	commit = strings.TrimSpace(commit)
+	a.commit = commit
 	res, err := a.git.Run(ctx, a.top, "ls-tree", "-z", "--end-of-options", commit+":"+a.folder)
 	if err != nil {
 		return nil, err
@@ -224,6 +229,9 @@ func (a *arming) read(ctx context.Context) ([]hookFile, error) {
 		rel := a.folder + "/" + name
 		if !local(name) || strings.ContainsAny(name, `/:`) {
 			return nil, fmt.Errorf("%s of %s is not a name a folder can hold", rel, a.from)
+		}
+		if reserved(name) {
+			return nil, fmt.Errorf("%s of %s is a name the install keeps for the armed hatch", rel, a.from)
 		}
 		mode, oid := fields[0], fields[2]
 		if mode != "100644" && mode != "100755" {
@@ -346,7 +354,11 @@ func (a *arming) arm(ctx context.Context, values []string, files []hookFile) int
 			return a.refuse("core.hooksPath is already %q, not %s or %s: arm replaces those alone and never another value; a person looks at it first", v, a.folder, filepath.ToSlash(a.installed))
 		}
 	}
-	if err := a.install(files); err != nil {
+	built, err := a.buildFiles(ctx)
+	if err != nil {
+		return a.refuse("the hatch of %s cannot be built, so nothing is installed: %v", a.from, err)
+	}
+	if err := a.install(append(files, built...)); err != nil {
 		return a.refuse("%v", err)
 	}
 	if len(values) != 1 || !a.isInstalled(values[0]) {
@@ -510,11 +522,35 @@ func (a *arming) armed(values []string, files []hookFile) int {
 			return no("%s/%s has mode %v, and %s commits it %s: run hatch hook arm", at, f.name, fi.Mode().Perm(), a.from, map[bool]string{true: "as a program", false: "as a plain file"}[f.exec])
 		}
 	}
+	if msg := a.builtHatch(at); msg != "" {
+		return no("%s", msg)
+	}
 	for _, n := range names {
+		if reserved(n) {
+			continue
+		}
 		if !slices.ContainsFunc(files, func(f hookFile) bool { return f.name == n }) {
 			return no("%s/%s is installed, and %s does not hold it: run hatch hook arm", at, n, a.from)
 		}
 	}
 	fmt.Fprintf(a.stdout, "hatch hook armed: armed: %s/ of %s is what this clone runs, from %s\n", a.folder, a.from, at)
 	return exitDone
+}
+
+// builtHatch is why the install's hatch is not the ref's, or "": the program is not there, or not a program,
+// or its recorded commit is not the ref's now. The program's bytes are not compared: a build is not a file the
+// ref holds, and the recorded commit is what says what it was built from.
+func (a *arming) builtHatch(at string) string {
+	recorded, err := os.ReadFile(filepath.Join(a.installed, shaName))
+	if err != nil {
+		return fmt.Sprintf("%s/%s is not there, so no hatch was built from %s: run hatch hook arm", at, shaName, a.from)
+	}
+	if got := strings.TrimSpace(string(recorded)); got != a.commit {
+		return fmt.Sprintf("%s/%s was built from %s and %s is at %s: run hatch hook arm", at, binaryName(), got, a.from, a.commit)
+	}
+	fi, err := os.Lstat(filepath.Join(a.installed, binaryName()))
+	if err != nil || !fi.Mode().IsRegular() || runsByMode() && fi.Mode().Perm()&0o100 == 0 {
+		return fmt.Sprintf("%s/%s is not a program: run hatch hook arm", at, binaryName())
+	}
+	return ""
 }
