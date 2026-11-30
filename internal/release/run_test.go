@@ -91,7 +91,17 @@ func toolZip(t *testing.T, member string) []byte {
 	return b.Bytes()
 }
 
-// unpacked are the folders --run left in the account's temp folder.
+// ownTemp gives the test a temp folder of its own, so the folders it counts are its run's alone and
+// no other run, or an earlier one killed half way, can turn it red; TMP and TEMP are Windows'.
+func ownTemp(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	for _, k := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(k, dir)
+	}
+}
+
+// unpacked are the folders --run left in the test's own temp folder.
 func unpacked(t *testing.T) []string {
 	t.Helper()
 	tmp, err := appdirs.Temp("hatch")
@@ -114,6 +124,7 @@ func unpacked(t *testing.T) []string {
 func TestRunUnpacksTheMemberRunsItAndRemovesItsFolder(t *testing.T) {
 	for _, kind := range []string{"tar.gz", "zip"} {
 		t.Run(kind, func(t *testing.T) {
+			ownTemp(t)
 			name := hostName("." + kind)
 			data := toolTgz(t, toolName())
 			if kind == "zip" {
@@ -136,6 +147,7 @@ func TestRunUnpacksTheMemberRunsItAndRemovesItsFolder(t *testing.T) {
 }
 
 func TestRunPassesTheArgumentsAfterTheDashesAsGiven(t *testing.T) {
+	ownTemp(t)
 	name := hostName(".tar.gz")
 	d := dist(t, map[string][]byte{name: toolTgz(t, toolName())}, name)
 	code, _, stderr := check(t, d, nil, name, "--run", name+"="+toolName(), "--run-timeout", "30s",
@@ -146,6 +158,7 @@ func TestRunPassesTheArgumentsAfterTheDashesAsGiven(t *testing.T) {
 }
 
 func TestRunIsRedWhenTheProgramExitsNonZeroAndNamesTheArtifact(t *testing.T) {
+	ownTemp(t)
 	name := hostName(".tar.gz")
 	d := dist(t, map[string][]byte{name: toolTgz(t, toolName())}, name)
 	code, _, stderr := check(t, d, nil, name, "--run", name+"="+toolName(), "--run-timeout", "30s", "--", "fail")
@@ -159,6 +172,7 @@ func TestRunIsRedWhenTheProgramExitsNonZeroAndNamesTheArtifact(t *testing.T) {
 }
 
 func TestRunIsRedWhenTheProgramPassesTheTimeoutAndItsFolderIsGone(t *testing.T) {
+	ownTemp(t)
 	name := hostName(".tar.gz")
 	d := dist(t, map[string][]byte{name: toolTgz(t, toolName())}, name)
 	code, _, stderr := check(t, d, nil, name, "--run", name+"="+toolName(), "--run-timeout", "1s", "--", "sleep")
@@ -169,6 +183,7 @@ func TestRunIsRedWhenTheProgramPassesTheTimeoutAndItsFolderIsGone(t *testing.T) 
 }
 
 func TestRunIsRedWhenTheOutputDoesNotMatch(t *testing.T) {
+	ownTemp(t)
 	name := hostName(".tar.gz")
 	d := dist(t, map[string][]byte{name: toolTgz(t, toolName())}, name)
 	code, _, stderr := check(t, d, nil, name, "--run", name+"="+toolName(), "--run-timeout", "30s",
@@ -177,6 +192,7 @@ func TestRunIsRedWhenTheOutputDoesNotMatch(t *testing.T) {
 }
 
 func TestRunIsRedWhenTheMemberIsNotInTheArchive(t *testing.T) {
+	ownTemp(t)
 	name := hostName(".tar.gz")
 	d := dist(t, map[string][]byte{name: toolTgz(t, toolName())}, name)
 	code, _, stderr := check(t, d, nil, name, "--run", name+"=other", "--run-timeout", "30s", "--", "version")
@@ -187,17 +203,19 @@ func TestRunIsRedWhenTheMemberIsNotInTheArchive(t *testing.T) {
 }
 
 func TestRunIsRedWhenTheProgramWritesPastTheOutputCap(t *testing.T) {
+	ownTemp(t)
 	name := hostName(".tar.gz")
 	d := dist(t, map[string][]byte{name: toolTgz(t, toolName())}, name)
 	code, _, stderr := check(t, d, func(j *job) { j.lim.out = 64 }, name, "--run", name+"="+toolName(),
 		"--run-timeout", "30s", "--", "flood")
-	wantRed(t, code, stderr, "the artifact "+name+", run: "+toolName()+" did not run")
+	wantRed(t, code, stderr, "the artifact "+name+", run: "+toolName()+" was killed at the output cap of 64 bytes")
 	if left := unpacked(t); len(left) != 0 {
 		t.Errorf("the unpacked folder is still there: %v", left)
 	}
 }
 
 func TestRunGivesTheProgramABareEnvironment(t *testing.T) {
+	ownTemp(t)
 	t.Setenv("HATCH_RELEASE_TEST_LEAK", "secret")
 	name := hostName(".tar.gz")
 	d := dist(t, map[string][]byte{name: toolTgz(t, toolName())}, name)
@@ -209,6 +227,7 @@ func TestRunGivesTheProgramABareEnvironment(t *testing.T) {
 }
 
 func TestRunWaitsForTheOtherChecksAndRunsNothingWhenOneIsRed(t *testing.T) {
+	ownTemp(t)
 	name := hostName(".tar.gz")
 	files := map[string][]byte{name: toolTgz(t, toolName()), "b.zip": zipOf(t, "", "", "b/")}
 	d := dist(t, files, name) // b.zip has no line in the checksum file
@@ -220,6 +239,7 @@ func TestRunWaitsForTheOtherChecksAndRunsNothingWhenOneIsRed(t *testing.T) {
 }
 
 func TestRunIsRefusedForAnArchiveNotNamedForTheHost(t *testing.T) {
+	ownTemp(t)
 	foreign := "darwin_arm64"
 	if goos, goarch := host(); goos == "darwin" && goarch == "arm64" {
 		foreign = "linux_amd64"

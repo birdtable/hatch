@@ -187,6 +187,8 @@ func smoke(ctx context.Context, s *runSpec, kind string, data []byte, lim limits
 	switch {
 	case errors.As(err, &ended) && ended.Why == proc.WhyDeadline:
 		return fmt.Errorf("%s was killed at --run-timeout %s", s.member, s.timeout)
+	case errors.As(err, &ended) && ended.Why == proc.WhyCap:
+		return fmt.Errorf("%s was killed at the output cap of %d bytes", s.member, lim.out)
 	case err != nil:
 		return fmt.Errorf("%s did not run: %w", s.member, err)
 	case res.Code != 0:
