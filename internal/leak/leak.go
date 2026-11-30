@@ -6,11 +6,12 @@
 //	hooks        a change under hooks/ is refused, unless HATCH_ALLOW_HOOKS=1 allows it and names the files
 //	public-text  the lines, paths and commit messages and identities the range adds, against the shared
 //	             patterns.json (home path, email, decision id, session link, agent name, private tracker)
-//	names        hatch names over the commits past the base, with the list the --names-list-env variable names
+//	names        the same reading against the private-names list the --names-list-env variable names, one
+//	             regular expression a line, read without case; a name never prints
 //	secrets      hatch secrets over the range, with the gitleaks that tools/gitleaks.mod pins
 //	build        go build and go vet of the packages the range changes, on this system
 //
-// Built on: the standard library, internal/gitrun, internal/names, internal/secrets, github.com/dlclark/regexp2
+// Built on: the standard library, internal/gitrun, internal/secrets, github.com/dlclark/regexp2
 // (ECMAScript mode, for the lookbehind the shared patterns use) and go-proc's proc.Run.
 // Adds: the pushed range, the changed packages, and the refusal of anything it cannot read: no variable, a base
 // that is no commit, a pushed commit that is not the run's HEAD, and a pattern that runs past its time are exit 2,
@@ -36,7 +37,6 @@ import (
 	"github.com/birdtable/go-proc/proc"
 
 	"github.com/birdtable/hatch/internal/gitrun"
-	"github.com/birdtable/hatch/internal/names"
 	"github.com/birdtable/hatch/internal/secrets"
 )
 
@@ -215,6 +215,12 @@ func (r *runner) publicText(spans []span, _, _ string) (int, string) {
 	if err != nil {
 		return exitError, err.Error()
 	}
+	return r.scanRange(classes, spans)
+}
+
+// scanRange reads what each range adds, its paths, lines, commit messages and identities, against classes,
+// and refuses on a hit. A hit prints its place and what it is, never the text.
+func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 	var found []string
 	nfiles, ncommits := 0, 0
 	for _, s := range spans {
@@ -277,23 +283,14 @@ func (r *runner) publicText(spans []span, _, _ string) (int, string) {
 	return exitOK, fmt.Sprintf(", %d files and %d commits", nfiles, ncommits)
 }
 
-// names runs hatch names over the commits of each range, by the package, with the list the caller's variable names.
+// names reads what each range adds against the private-names list the caller's variable names, in the list's
+// own format: one regular expression a line, read without case, as the fleet's names.mjs reads it.
 func (r *runner) names(spans []span, _, list string) (int, string) {
-	mounts, err := names.Mounts(value(r.environ, names.MountsVar))
+	classes, err := loadNames(list, r.top)
 	if err != nil {
 		return exitError, err.Error()
 	}
-	for _, s := range spans {
-		var out, errs bytes.Buffer
-		switch code := names.Run(r.ctx, []string{"--list", list, "--dir", r.top, "--base", s.base}, strings.NewReader(""), &out, &errs, mounts...); code {
-		case 0:
-		case 1:
-			return exitRefused, strings.TrimSpace(out.String())
-		default:
-			return exitError, strings.TrimSpace(errs.String())
-		}
-	}
-	return exitOK, ""
+	return r.scanRange(classes, spans)
 }
 
 // secrets runs hatch secrets over each range, with the gitleaks tools/gitleaks.mod pins, built on first use.

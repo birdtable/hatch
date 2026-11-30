@@ -119,3 +119,28 @@ func TestARunThatCannotReadTheRangeIsExit2(t *testing.T) {
 		}
 	}
 }
+
+// A name on the private list, one regular expression a line, is exit 1 at the names step with its place, and neither
+// the name nor its entry is printed; a text with none passes the step.
+//
+// What it costs when this fails: a push publishes a name the list holds, or the refusal prints the list's entry.
+func TestANameOnTheListIsRefusedAndNeverPrinted(t *testing.T) {
+	word := "zork" + "mid"
+	dir, refs := push(t, map[string]string{"a.txt": "fine\nsay " + strings.ToUpper(word) + " here\n"}, "add a")
+	list := filepath.Join(t.TempDir(), "names.txt")
+	if err := os.WriteFile(list, []byte("# the list\nzork(mid|end)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+list)
+	if code != 1 || !strings.Contains(out, "names refused") || !strings.Contains(errb, "a.txt, line 2: a name on the private list") {
+		t.Fatalf("exit %d\nout %s\nerr %s", code, out, errb)
+	}
+	if all := strings.ToLower(out + errb); strings.Contains(all, word) || strings.Contains(all, "zork(") {
+		t.Errorf("the refusal printed the name or its entry:\n%s%s", out, errb)
+	}
+	clean, refs2 := push(t, map[string]string{"b.txt": "fine\n"}, "add b")
+	_, out, _ = leak(t, clean, RefsVar+"="+refs2, "NAMES_FILE="+list)
+	if !strings.Contains(out, "names ok") {
+		t.Errorf("a clean range passes the names step:\n%s", out)
+	}
+}
