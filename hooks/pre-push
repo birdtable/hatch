@@ -1,8 +1,23 @@
 #!/bin/sh
-# The pre-push tier of the Taskfile: what leaves, and no test (hatch leak). hatch hook gives the task the pushed refs.
+# The pre-push tier: what leaves, and no test. The check is the hatch that hatch hook arm built from
+# origin/main and installed beside this hook, never one built from the branch that is being pushed.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
-exec go run ./cmd/hatch hook pre-push "$@" \
-  --sources hooks/pre-commit,hooks/pre-push,tools/task.mod,tools/task.sum \
+d=$(cd "$(dirname "$0")" && pwd)
+h="$d/hatch"
+want=$(git rev-parse --verify --quiet "refs/remotes/origin/main^{commit}") || {
+  echo "hatch hook pre-push: refs/remotes/origin/main names no commit here: fetch it first" >&2
+  exit 2
+}
+# origin/main moved past the commit the build records, or there is no build: build from origin/main again.
+if [ ! -x "$h" ] || [ "$(cat "$d/hatch.sha" 2>/dev/null || true)" != "$want" ]; then
+  echo "hatch hook pre-push: the armed hatch is not origin/main's ($want), so it is built again" >&2
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE "$h" hook arm >&2 || {
+    echo "hatch hook pre-push: the hatch of origin/main cannot be built, so the push is not checked: refused" >&2
+    exit 2
+  }
+fi
+exec "$h" hook pre-push "$@" \
+  --sources hooks/pre-commit,hooks/pre-push \
   --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE,HATCH_MOUNTS \
-  -- go tool -modfile=tools/task.mod task pre-push
+  -- "$h" leak --names-list-env GRAGAS_NAMES_FILE

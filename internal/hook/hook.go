@@ -82,8 +82,10 @@ The task runs at the top of the work tree, with no stdin.
 --sources      pre-push: the files, from the top of the tree and separated by commas, that a pushed
                commit must carry as the work tree holds them: the hook files and what they run (the
                module files that pin hatch among them). A commit that carries others is refused, and
-               each must be in the work tree. The hook file that runs, when core.hooksPath puts it in
-               the tree and git tracks it, is held too, named or not
+               each must be in the work tree. This holds the push to the checkout: it does not hold it to the
+               armed ref, and a hook that must not be the branch's own runs from hatch hook arm's install.
+               The hook file that runs, when core.hooksPath puts it in the tree and git tracks it, is held
+               too, named or not
 --keep         names of variables, separated by commas, the task gets besides the allowlist, in any case;
                a GIT_ name and a name hatch sets are refused
 --tools        a folder, from the top of the tree, whose bin folder goes first on the task's PATH; at a
