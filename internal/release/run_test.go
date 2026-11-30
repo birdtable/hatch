@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -45,7 +44,7 @@ func tool(args []string) int {
 
 // toolName is the member the test program is stored as.
 func toolName() string {
-	if runtime.GOOS == "windows" {
+	if goos, _ := host(); goos == "windows" {
 		return "tool.exe"
 	}
 	return "tool"
@@ -53,7 +52,8 @@ func toolName() string {
 
 // hostName is an artifact name for this host, in goreleaser's shape, with suffix.
 func hostName(suffix string) string {
-	return fmt.Sprintf("hatch_1.2.3_%s_%s%s", runtime.GOOS, runtime.GOARCH, suffix)
+	goos, goarch := host()
+	return fmt.Sprintf("hatch_1.2.3_%s_%s%s", goos, goarch, suffix)
 }
 
 var testBinary = sync.OnceValue(func() []byte {
@@ -221,7 +221,7 @@ func TestRunWaitsForTheOtherChecksAndRunsNothingWhenOneIsRed(t *testing.T) {
 
 func TestRunIsRefusedForAnArchiveNotNamedForTheHost(t *testing.T) {
 	foreign := "darwin_arm64"
-	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+	if goos, goarch := host(); goos == "darwin" && goarch == "arm64" {
 		foreign = "linux_amd64"
 	}
 	name := "hatch_1.2.3_" + foreign + ".tar.gz"
