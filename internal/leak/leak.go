@@ -68,7 +68,12 @@ const (
 )
 
 // span is one pushed ref's range.
-type span struct{ base, head string }
+// A span is a pushed range. tags holds the text of each annotated tag object the push names for it (a tag of a
+// tag included), which no commit of the range carries.
+type span struct {
+	base, head string
+	tags       []string
+}
 
 type runner struct {
 	ctx     context.Context
@@ -176,6 +181,10 @@ func (r *runner) spans(refs, baseRef string) ([]span, string, error) {
 		if err != nil {
 			return nil, "", errors.New("a pushed object is no commit and names none, so the pushed range is unknown")
 		}
+		tags, err := r.tagTexts(l)
+		if err != nil {
+			return nil, "", err
+		}
 		l = strings.TrimSpace(peeled)
 		if l != head {
 			return nil, "", errors.New("a pushed commit is not this run's HEAD, so what names and secrets read is not what is pushed")
@@ -190,7 +199,7 @@ func (r *runner) spans(refs, baseRef string) ([]span, string, error) {
 		} else if _, err := r.git.Out(r.ctx, r.top, "rev-parse", "--verify", "--quiet", remote+"^{commit}"); err != nil {
 			return nil, "", errors.New("the remote's commit is not in this clone, so the pushed range is unknown: fetch first")
 		}
-		out = append(out, span{base, l})
+		out = append(out, span{base: base, head: l, tags: tags})
 	}
 	return out, head, nil
 }
@@ -281,6 +290,17 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 				found = append(found, fmt.Sprintf("file %d of the diff, line %d: %s", h.file+1, h.line, h.cls.what))
 			default:
 				found = append(found, fmt.Sprintf("%s, line %d: %s", files[h.file], h.line, h.cls.what))
+			}
+		}
+		for i, text := range s.tags {
+			for n, line := range strings.Split(text, "\n") {
+				hs, err := scan(classes, line)
+				if err != nil {
+					return exitError, err.Error()
+				}
+				for _, h := range hs {
+					found = append(found, fmt.Sprintf("the pushed tag object %d, line %d: %s", i+1, n+1, h.cls.what))
+				}
 			}
 		}
 		log, err := r.git.Out(r.ctx, r.top, "log", "-z", "--no-show-signature", "--format=%H%n%an <%ae>%n%cn <%ce>%n%B", s.base+".."+s.head)
@@ -511,4 +531,31 @@ func (r *runner) pinFrom(dir string) (string, error) {
 		}
 	}
 	return filepath.Join(dir, "go.mod"), nil
+}
+
+// tagTexts is the text of each annotated tag object obj is, and of each tag it names in turn, until a commit: a
+// tag's name, tagger and message are published by a push and no commit of the range holds them. A commit is none.
+func (r *runner) tagTexts(obj string) ([]string, error) {
+	var texts []string
+	for range 16 {
+		kind, err := r.git.Out(r.ctx, r.top, "cat-file", "-t", obj)
+		if err != nil {
+			return nil, fmt.Errorf("a pushed object cannot be read: %v", gitrun.Bare(err))
+		}
+		if strings.TrimSpace(kind) != "tag" {
+			return texts, nil
+		}
+		text, err := r.git.Out(r.ctx, r.top, "cat-file", "tag", obj)
+		if err != nil {
+			return nil, fmt.Errorf("a pushed tag cannot be read: %v", gitrun.Bare(err))
+		}
+		texts = append(texts, text)
+		first, _, _ := strings.Cut(text, "\n")
+		next, ok := strings.CutPrefix(first, "object ")
+		if !ok || !full(next) {
+			return nil, errors.New("a pushed tag names no object this check can read")
+		}
+		obj = next
+	}
+	return nil, errors.New("a pushed tag names tags more than 16 deep")
 }

@@ -552,12 +552,15 @@ func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 			p.deleted = append(p.deleted, ref)
 			continue
 		}
+		obj := sha
 		// An annotated tag is pushed as its tag object, whose sha is no commit: read the commit it names.
 		peeled, err := h.out(ctx, "rev-parse", "--verify", sha+"^{commit}")
 		if err != nil {
 			return p, fmt.Errorf("the pushed object %s of %s is no commit and names none: %w", sha, ref, err)
 		}
 		sha = strings.TrimSpace(peeled)
+		// The task and leak are given the object pushed (an annotated tag's own text is read by leak), and this
+		// hook reads the commit it names for its own checks.
 		if hidden != "" {
 			return p, fmt.Errorf("the index marks %s assume-unchanged or skip-worktree, so git reads neither its change nor whether the hook sources differ, and the task would not run on what is pushed: clear the flag (git update-index --no-assume-unchanged --no-skip-worktree), or push from a checkout with none", hidden)
 		}
@@ -576,7 +579,7 @@ func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 			p.full = "1"
 		}
 		if seen[tree] {
-			p.addRef(keyOf[tree], sha, f[3])
+			p.addRef(keyOf[tree], obj, f[3])
 			continue
 		}
 		seen[tree] = true
@@ -588,7 +591,7 @@ func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 			p.away = append(p.away, sha)
 			keyOf[tree] = sha
 		}
-		p.addRef(keyOf[tree], sha, f[3])
+		p.addRef(keyOf[tree], obj, f[3])
 	}
 	if err := lines.Err(); err != nil {
 		return p, fmt.Errorf("git's ref lines cannot be read: %w", err)

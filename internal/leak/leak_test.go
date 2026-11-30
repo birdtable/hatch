@@ -385,3 +385,52 @@ func TestAnEmptyFileWhoseNameHoldsAPrivateNameIsRefused(t *testing.T) {
 		t.Errorf("the refusal printed the name:\n%s%s", out, errb)
 	}
 }
+
+// An annotated tag's own text, its name, tagger and message, is read as a commit's is: a session link in the
+// message is refused at public-text and a name on the list at names, each by its place and never printed, and a
+// tag of a tag is read through to its last message. A clean tag passes.
+//
+// What it costs when this fails: a release tag whose message names a session, an agent or a private name is
+// published by a push every step passed, as the range of a tag of main's tip holds no commit.
+func TestAnAnnotatedTagsOwnTextIsReadByPublicTextAndNames(t *testing.T) {
+	word := "zork" + "mid"
+	link := "https://claude.ai/code/" + "session_01abcdef"
+	list := filepath.Join(t.TempDir(), "names.txt")
+	if err := os.WriteFile(list, []byte("# the list\nzork(mid|end)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	zero := strings.Repeat("0", 40)
+	cases := []struct {
+		name, message, outer, refused string
+	}{
+		{"a session link", "release " + link, "", "public-text refused"},
+		{"a listed name", "release " + word, "", "names refused"},
+		{"a tag of a tag", "release", "see " + word, "names refused"},
+		{"a clean tag", "release v1", "", ""},
+	}
+	for _, c := range cases {
+		dir, refs := push(t, map[string]string{"a.txt": "fine\n"}, "add a")
+		head, base, _ := strings.Cut(refs, ":")
+		git(t, dir, "update-ref", "refs/remotes/origin/main", base)
+		git(t, dir, "tag", "-a", "-m", c.message, "v1.0.0", head)
+		pushed := git(t, dir, "rev-parse", "refs/tags/v1.0.0")
+		if c.outer != "" {
+			git(t, dir, "tag", "-a", "-m", c.outer, "v1.0.0-outer", "refs/tags/v1.0.0")
+			pushed = git(t, dir, "rev-parse", "refs/tags/v1.0.0-outer")
+		}
+		code, out, errb := leak(t, dir, RefsVar+"="+pushed+":"+zero, "NAMES_FILE="+list)
+		all := out + errb
+		if c.refused == "" {
+			if !strings.Contains(out, "names ok") || strings.Contains(all, "refused") {
+				t.Errorf("%s: a clean tag was refused: exit %d\n%s", c.name, code, all)
+			}
+			continue
+		}
+		if code != 1 || !strings.Contains(out, c.refused) || !strings.Contains(errb, "the pushed tag object") {
+			t.Errorf("%s: exit %d\nout %s\nerr %s", c.name, code, out, errb)
+		}
+		if strings.Contains(strings.ToLower(all), word) || strings.Contains(all, "session_01abcdef") {
+			t.Errorf("%s: the refusal printed the text:\n%s", c.name, all)
+		}
+	}
+}

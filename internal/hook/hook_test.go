@@ -1209,7 +1209,7 @@ func TestThePushedRefsReachTheTask(t *testing.T) {
 
 // TestAnAnnotatedTagPushReachesTheTaskAsTheCommitItNames: git hands a pushed
 // annotated tag to the hook as the tag object, and the task is given the
-// commit it names, as for a branch or a lightweight tag.
+// object pushed, so leak can read the tag's own text, and the hook reads the commit it names for its checks.
 //
 // What it costs when this fails: the task reads a tag object's sha as a
 // commit, and no release can be tagged.
@@ -1225,7 +1225,7 @@ func TestAnAnnotatedTagPushReachesTheTaskAsTheCommitItNames(t *testing.T) {
 	before := len(tr.calls(t))
 	args := append([]string{"pre-push", "--sources", "tools.mod", "--"}, tr.task(t, "pre-push")...)
 	code, out := hookRun(t, tr.top, baseEnv(), stdin, args...)
-	want := "pre-push " + RefsVar + "=" + tr.second + ":" + zero + " @top"
+	want := "pre-push " + RefsVar + "=" + obj + ":" + zero + " @top"
 	if got := tr.calls(t)[before:]; code != 0 || !slices.Equal(got, []string{want}) {
 		t.Errorf("exit %d, the task ran as %q, want %q:\n%s", code, got, want, out)
 	}
