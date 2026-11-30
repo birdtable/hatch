@@ -14,9 +14,10 @@ type limits struct {
 	entry   int64 // one entry's bytes as read, decompressed
 	total   int64 // all of an archive's entries' bytes as read, decompressed
 	entries int   // an archive's entries, folders included
+	out     int   // bytes kept of each stream of the --run program, which is killed past them
 }
 
-var caps = limits{file: 256 << 20, entry: 256 << 20, total: 256 << 20, entries: 100_000}
+var caps = limits{file: 256 << 20, entry: 256 << 20, total: 256 << 20, entries: 100_000, out: outCap}
 
 // entries holds what an archive's entries are as they are met: their names, by fold, the bytes
 // read, and the folder every one must be under when --wrapped is set.
