@@ -72,6 +72,12 @@ tasks:
       - cmd: go test -count=1 -run '^TestSecondConsumer' ./...
         timeout: 5m
 
+  charter:
+    desc: the README's tagline is the charter line, and it names the module's public packages and only them
+    cmds:
+      - cmd: go run ./cmd/hatch charter
+        timeout: 2m
+
   taskfile:
     desc: testkit's lint holds this Taskfile.yml to Go - no shell utility, pipe, redirection, shell loop or /tmp path
     cmds:
