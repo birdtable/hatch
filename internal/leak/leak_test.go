@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/birdtable/go-proc/proc"
+
+	"github.com/birdtable/hatch/internal/gitrun"
 )
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -161,4 +163,53 @@ func TestWithoutRefsTheRangeIsHeadAgainstTheBase(t *testing.T) {
 	if code != 1 || !strings.Contains(errb, "hooks/pre-push") || !strings.Contains(out, "hooks refused") {
 		t.Errorf("refused without refs? exit %d\nout %s\nerr %s", code, out, errb)
 	}
+}
+
+// The gitleaks pin is the base ref's tools/gitleaks.mod and sum, and a branch that edits them is not read.
+//
+// What it costs when this fails: a branch names its own program as gitleaks and passes its own secrets step.
+func TestTheGitleaksPinIsTheBaseRefsNotTheBranchs(t *testing.T) {
+	dir := t.TempDir()
+	git(t, dir, "init", "-q", "-b", "main")
+	write := func(name, text string) {
+		p := filepath.Join(dir, "tools", name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		git(t, dir, "add", "tools/"+name)
+	}
+	write("gitleaks.mod", "module pinned\n")
+	write("gitleaks.sum", "pinned sum\n")
+	git(t, dir, "commit", "-q", "-m", "pin")
+	git(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	write("gitleaks.mod", "module planted\n\nreplace x => ./mine\n")
+	write("gitleaks.sum", "planted sum\n")
+	git(t, dir, "commit", "-q", "-m", "plant")
+	r := &runner{ctx: context.Background(), git: gitrun.Git{Path: mustGit(t), Timeout: time.Minute, MaxOutput: 1 << 24}, top: dir, baseRef: "refs/remotes/origin/main"}
+	out := t.TempDir()
+	mod, err := r.pinFrom(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(mod)
+	sum, _ := os.ReadFile(filepath.Join(out, "gitleaks.sum"))
+	if string(got) != "module pinned\n" || string(sum) != "pinned sum\n" {
+		t.Errorf("the pin read is %q and %q, want the base ref's", got, sum)
+	}
+	r.baseRef = "refs/remotes/origin/none"
+	if _, err := r.pinFrom(t.TempDir()); err == nil {
+		t.Errorf("a base ref with no pin is not an error")
+	}
+}
+
+func mustGit(t *testing.T) string {
+	t.Helper()
+	p, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git is not on PATH")
+	}
+	return p
 }

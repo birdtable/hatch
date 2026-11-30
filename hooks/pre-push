@@ -13,7 +13,7 @@ want=$(git rev-parse --verify --quiet "refs/remotes/origin/main^{commit}") || {
 if [ ! -x "$h" ] || [ "$(cat "$d/hatch.sha" 2>/dev/null || true)" != "$want" ]; then
   echo "hatch hook pre-push: the armed hatch is not origin/main's ($want), so it is built again" >&2
   env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE "$h" hook arm >&2 || {
-    echo "hatch hook pre-push: the hatch of origin/main cannot be built, so the push is not checked: refused" >&2
+    echo "hatch hook pre-push: the hatch of origin/main cannot be built (an install made before arm built one has none: run hatch hook arm by hand with a hatch built from origin/main), so the push is not checked: refused" >&2
     exit 2
   }
 fi
