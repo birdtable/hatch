@@ -26,11 +26,20 @@ func armTree(t *testing.T) string {
 	gitT(t, top, "init", "-q", "-b", "main")
 	putHook(t, top, "pre-commit", mainPreCommit)
 	putHook(t, top, "pre-push", mainPrePush)
+	putProgram(t, top, "main's")
 	gitT(t, top, "add", "-A")
 	gitT(t, top, "update-index", "--chmod=+x", "hooks/pre-commit", "hooks/pre-push")
 	gitT(t, top, "commit", "-q", "-m", "hooks")
 	fetched(t, top)
 	return top
+}
+
+// putProgram writes the smallest module with a cmd/hatch, which arm builds: its
+// one line says whose it is.
+func putProgram(t *testing.T, top, who string) {
+	t.Helper()
+	put(t, top, "go.mod", "module armtest\n\ngo 1.21\n")
+	put(t, top, "cmd/hatch/main.go", "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"hatch of "+who+"\") }\n")
 }
 
 // fetched moves origin/main to HEAD, as a fetch of a main at HEAD would.
@@ -585,5 +594,63 @@ func link(t *testing.T, target, at string) {
 	t.Helper()
 	if err := os.Symlink(target, at); err != nil {
 		t.Skipf("no symbolic link here: %v", err)
+	}
+}
+
+// TestArmBuildsTheHatchOfTheRefAndArmedProvesItsCommit: arm builds cmd/hatch at
+// the ref's commit into the install, beside the hooks, and records the commit;
+// the built program is the ref's and never the work tree's; armed refuses an
+// install built from an older commit, a missing program, a missing record; a
+// ref whose hatch does not build installs nothing.
+func TestArmBuildsTheHatchOfTheRefAndArmedProvesItsCommit(t *testing.T) {
+	t.Parallel()
+	top := armTree(t)
+	// The work tree's own cmd/hatch differs from origin/main's, and is never what is built.
+	putProgram(t, top, "the branch's")
+	if code, out := hookRun(t, top, baseEnv(), "", "arm"); code != exitDone {
+		t.Fatalf("arm: exit %d:\n%s", code, out)
+	}
+	at := installedOf(t, top)
+	built := filepath.Join(at, binaryName())
+	res, err := proc.Run(t.Context(), proc.Cmd{Path: built, Dir: top, Env: os.Environ(), Timeout: time.Minute, MaxOutput: 1 << 16, Drain: proc.DefaultDrain})
+	if err != nil || res.Code != 0 || !strings.Contains(string(res.Stdout), "hatch of main's") {
+		t.Fatalf("the installed hatch printed %q (%v), want the ref's", res.Stdout, err)
+	}
+	wantInstalled(t, top, shaName, gitOut(t, top, "rev-parse", "refs/remotes/origin/main")+"\n")
+	if code, out := hookRun(t, top, baseEnv(), "", "armed"); code != exitDone {
+		t.Fatalf("armed after arm: exit %d:\n%s", code, out)
+	}
+	// origin/main moves: the install is built from an older commit.
+	putProgram(t, top, "the next")
+	commitAll(t, top, "next")
+	fetched(t, top)
+	if code, out := hookRun(t, top, baseEnv(), "", "armed"); code != exitNotArmed || !strings.Contains(out, "was built from") {
+		t.Errorf("armed with origin/main moved: exit %d, want %d and a stale build:\n%s", code, exitNotArmed, out)
+	}
+	if code, out := hookRun(t, top, baseEnv(), "", "arm"); code != exitDone {
+		t.Fatalf("arm again: exit %d:\n%s", code, out)
+	}
+	if code, out := hookRun(t, top, baseEnv(), "", "armed"); code != exitDone {
+		t.Errorf("armed after the second arm: exit %d:\n%s", code, out)
+	}
+	must(t, os.Remove(filepath.Join(at, shaName)))
+	if code, out := hookRun(t, top, baseEnv(), "", "armed"); code != exitNotArmed || !strings.Contains(out, shaName+" is not there") {
+		t.Errorf("armed with no record: exit %d:\n%s", code, out)
+	}
+}
+
+// TestArmWithAHatchThatDoesNotBuildInstallsNothing: a ref with no buildable
+// cmd/hatch is exit 2, and the install is not made.
+func TestArmWithAHatchThatDoesNotBuildInstallsNothing(t *testing.T) {
+	t.Parallel()
+	top := armTree(t)
+	put(t, top, "cmd/hatch/main.go", "package main\n\nfunc main() { notDeclared() }\n")
+	commitAll(t, top, "broken")
+	fetched(t, top)
+	if code, out := hookRun(t, top, baseEnv(), "", "arm"); code != exitRefused || !strings.Contains(out, "cannot be built") {
+		t.Errorf("arm of a hatch that does not build: exit %d, want %d:\n%s", code, exitRefused, out)
+	}
+	if exists(installedOf(t, top)) {
+		t.Errorf("an install was made for a hatch that does not build")
 	}
 }

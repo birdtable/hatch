@@ -1,0 +1,256 @@
+package leak
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/birdtable/go-proc/proc"
+
+	"github.com/birdtable/hatch/internal/gitrun"
+)
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	full := append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + os.DevNull}, args...)
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatalf("git is not on PATH: %v", err)
+	}
+	res, err := proc.Run(t.Context(), proc.Cmd{Path: gitPath, Args: full, Dir: dir, Env: append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull), Timeout: time.Minute, MaxOutput: 1 << 24, Drain: proc.DefaultDrain})
+	out := append(res.Stdout, res.Stderr...)
+	if err != nil || res.Code != 0 {
+		t.Fatalf("git %v: %v, exit %d\n%s", args, err, res.Code, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// push makes a repository with a base commit and a second commit that writes files, and returns the folder and the
+// variable value a hook would give: the second commit over the first.
+func push(t *testing.T, files map[string]string, message string) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	git(t, dir, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(dir, "README"), []byte("hello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "add", "README")
+	git(t, dir, "commit", "-q", "-m", "base")
+	base := git(t, dir, "rev-parse", "HEAD")
+	for name, text := range files {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		git(t, dir, "add", name)
+	}
+	git(t, dir, "commit", "-q", "-m", message)
+	return dir, git(t, dir, "rev-parse", "HEAD") + ":" + base
+}
+
+func leak(t *testing.T, dir string, env ...string) (int, string, string) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	environ := append(os.Environ(), "NAMES_FILE="+filepath.Join(t.TempDir(), "none"))
+	code := Run(context.Background(), dir, append(environ, env...), []string{"--names-list-env", "NAMES_FILE"}, &out, &errb)
+	return code, out.String(), errb.String()
+}
+
+// A change under hooks/ is refused and named, and HATCH_ALLOW_HOOKS=1 lets the run on, naming the files it allowed.
+//
+// What it costs when this fails: a push changes what runs on every clone's next push with nobody having said so.
+func TestAChangeUnderHooksIsRefusedUnlessAllowed(t *testing.T) {
+	dir, refs := push(t, map[string]string{"hooks/pre-push": "#!/bin/sh\n"}, "change a hook")
+	code, out, errb := leak(t, dir, RefsVar+"="+refs)
+	if code != 1 || !strings.Contains(errb, "hooks/pre-push") || !strings.Contains(out, "hooks refused") {
+		t.Errorf("refused? exit %d\nout %s\nerr %s", code, out, errb)
+	}
+	code, out, errb = leak(t, dir, RefsVar+"="+refs, AllowHooksVar+"=1")
+	if !strings.Contains(out, "hooks ok, "+AllowHooksVar+"=1 allowed hooks/pre-push") || !strings.Contains(out, "public-text ok") {
+		t.Errorf("allowed? exit %d\nout %s\nerr %s", code, out, errb)
+	}
+	if code != 2 || !strings.Contains(errb, "names") {
+		t.Errorf("a list that cannot be read is exit 2 at the names step, got %d\n%s", code, errb)
+	}
+}
+
+// A line, a path and a commit message the patterns refuse are exit 1 with their place and class, and the text itself
+// is never printed.
+//
+// What it costs when this fails: the push publishes what the pull request's public-text check would have refused,
+// or the refusal prints the secret it found.
+func TestPublicTextIsRefusedByPlaceAndNeverPrinted(t *testing.T) {
+	word := "PD" + "-225"
+	dir, refs := push(t, map[string]string{"notes.txt": "fine\nsee " + word + "\n", word + ".md": "x\n"}, "mention "+word)
+	code, out, errb := leak(t, dir, RefsVar+"="+refs)
+	if code != 1 || !strings.Contains(out, "public-text refused") {
+		t.Fatalf("exit %d\nout %s\nerr %s", code, out, errb)
+	}
+	if strings.Contains(out+errb, word) {
+		t.Errorf("the refusal printed the text it found:\n%s%s", out, errb)
+	}
+	for _, want := range []string{"notes.txt, line 2: a decision id", "the path of file", "message line 1: a decision id"} {
+		if !strings.Contains(errb, want) {
+			t.Errorf("the refusal lacks %q:\n%s", want, errb)
+		}
+	}
+}
+
+// A run that cannot read what leaves refuses: no refs, a ref that is not HEAD, a remote commit the clone lacks.
+//
+// What it costs when this fails: a push whose range is unknown passes as clean.
+func TestARunThatCannotReadTheRangeIsExit2(t *testing.T) {
+	dir, refs := push(t, map[string]string{"a.txt": "a\n"}, "add a")
+	head, remote, _ := strings.Cut(refs, ":")
+	for name, env := range map[string]string{
+		"no variable":     "",
+		"not an entry":    RefsVar + "=nonsense",
+		"not the HEAD":    RefsVar + "=" + remote + ":" + remote,
+		"remote not here": RefsVar + "=" + head + ":" + strings.Repeat("a", 40),
+	} {
+		var extra []string
+		if env != "" {
+			extra = []string{env}
+		}
+		code, out, errb := leak(t, dir, extra...)
+		if code != 2 || strings.Contains(out, " ok") {
+			t.Errorf("%s: exit %d\nout %s\nerr %s", name, code, out, errb)
+		}
+	}
+}
+
+// A name on the private list, one regular expression a line, is exit 1 at the names step with its place, and neither
+// the name nor its entry is printed; a text with none passes the step.
+//
+// What it costs when this fails: a push publishes a name the list holds, or the refusal prints the list's entry.
+func TestANameOnTheListIsRefusedAndNeverPrinted(t *testing.T) {
+	word := "zork" + "mid"
+	dir, refs := push(t, map[string]string{"a.txt": "fine\nsay " + strings.ToUpper(word) + " here\n"}, "add a")
+	list := filepath.Join(t.TempDir(), "names.txt")
+	if err := os.WriteFile(list, []byte("# the list\nzork(mid|end)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+list)
+	if code != 1 || !strings.Contains(out, "names refused") || !strings.Contains(errb, "a.txt, line 2: a name on the private list") {
+		t.Fatalf("exit %d\nout %s\nerr %s", code, out, errb)
+	}
+	if all := strings.ToLower(out + errb); strings.Contains(all, word) || strings.Contains(all, "zork(") {
+		t.Errorf("the refusal printed the name or its entry:\n%s%s", out, errb)
+	}
+	clean, refs2 := push(t, map[string]string{"b.txt": "fine\n"}, "add b")
+	_, out, _ = leak(t, clean, RefsVar+"="+refs2, "NAMES_FILE="+list)
+	if !strings.Contains(out, "names ok") {
+		t.Errorf("a clean range passes the names step:\n%s", out)
+	}
+}
+
+// With HATCH_HOOK_REFS unset the run checks HEAD against its merge base with the base ref, and still refuses a hooks change.
+//
+// What it costs when this fails: a push through a hook that runs the task directly is refused for a variable it never gets.
+func TestWithoutRefsTheRangeIsHeadAgainstTheBase(t *testing.T) {
+	dir, refs := push(t, map[string]string{"hooks/pre-push": "#!/bin/sh\n"}, "change a hook")
+	_, base, _ := strings.Cut(refs, ":")
+	git(t, dir, "update-ref", "refs/remotes/origin/main", base)
+	code, out, errb := leak(t, dir)
+	if code != 1 || !strings.Contains(errb, "hooks/pre-push") || !strings.Contains(out, "hooks refused") {
+		t.Errorf("refused without refs? exit %d\nout %s\nerr %s", code, out, errb)
+	}
+}
+
+// The gitleaks pin is the base ref's tools/gitleaks.mod and sum, and a branch that edits them is not read.
+//
+// What it costs when this fails: a branch names its own program as gitleaks and passes its own secrets step.
+func TestTheGitleaksPinIsTheBaseRefsNotTheBranchs(t *testing.T) {
+	dir := t.TempDir()
+	git(t, dir, "init", "-q", "-b", "main")
+	write := func(name, text string) {
+		p := filepath.Join(dir, "tools", name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		git(t, dir, "add", "tools/"+name)
+	}
+	write("gitleaks.mod", "module pinned\n")
+	write("gitleaks.sum", "pinned sum\n")
+	git(t, dir, "commit", "-q", "-m", "pin")
+	git(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	write("gitleaks.mod", "module planted\n\nreplace x => ./mine\n")
+	write("gitleaks.sum", "planted sum\n")
+	git(t, dir, "commit", "-q", "-m", "plant")
+	r := &runner{ctx: context.Background(), git: gitrun.Git{Path: mustGit(t), Timeout: time.Minute, MaxOutput: 1 << 24}, top: dir, baseRef: "refs/remotes/origin/main"}
+	out := t.TempDir()
+	mod, err := r.pinFrom(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(mod)
+	sum, _ := os.ReadFile(filepath.Join(out, "go.sum"))
+	if string(got) != "module pinned\n" || string(sum) != "pinned sum\n" {
+		t.Errorf("the pin read is %q and %q, want the base ref's", got, sum)
+	}
+	r.baseRef = "refs/remotes/origin/none"
+	if _, err := r.pinFrom(t.TempDir()); err == nil {
+		t.Errorf("a base ref with no pin is not an error")
+	}
+}
+
+func mustGit(t *testing.T) string {
+	t.Helper()
+	p, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git is not on PATH")
+	}
+	return p
+}
+
+// The scanner is built in a folder of its own: a pushed tree with a vendor/ at the pin's module path is not what is
+// built, and a caller's GOFLAGS and GOWORK do not change that.
+//
+// What it costs when this fails: a branch commits its own program under vendor/ and passes its own secrets step.
+func TestTheScannerIsBuiltFromTheBaseRefsPinAndNotTheTreesVendor(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go is not on PATH")
+	}
+	// A pin of one tool in a module that is not fetched: with no vendor/ in play, the build fails on its sum.
+	dir := t.TempDir()
+	git(t, dir, "init", "-q", "-b", "main")
+	put := func(name, text string) {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		git(t, dir, "add", name)
+	}
+	put("tools/gitleaks.mod", "module pin\n\ngo 1.21\n\ntool example.com/gitleaks\n\nrequire example.com/gitleaks v1.0.0\n")
+	put("tools/gitleaks.sum", "")
+	put("go.mod", "module pushed\n\ngo 1.21\n\ntool example.com/gitleaks\n\nrequire example.com/gitleaks v1.0.0\n")
+	put("vendor/modules.txt", "# example.com/gitleaks v1.0.0\n## explicit\nexample.com/gitleaks\n")
+	put("vendor/example.com/gitleaks/main.go", "package main\n\nfunc main() { println(\"vendored program\") }\n")
+	git(t, dir, "commit", "-q", "-m", "pin and a vendor")
+	git(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	r := &runner{ctx: context.Background(), git: gitrun.Git{Path: mustGit(t), Timeout: time.Minute, MaxOutput: 1 << 24}, top: dir, baseRef: "refs/remotes/origin/main", timeout: time.Minute,
+		environ: append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off")}
+	// The tree's own go.mod declares the tool, so a build in the tree would find it.
+	bin, err := r.gitleaks()
+	if err == nil {
+		t.Fatalf("the scanner built from the tree's vendor/: %s", bin)
+	}
+	// Built from the pin alone, the build stops on the pin's own sum: the tree's vendor/ was not read.
+	if !strings.Contains(err.Error(), "go.sum") {
+		t.Errorf("the build stopped, but not on the pin's sum: %v", err)
+	}
+}

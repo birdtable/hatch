@@ -1,0 +1,440 @@
+// Package leak is the leak tier of a push: what a library's pre-push task runs in place of its tests. It
+// guards what leaves, and tests nothing. It reads the pushed range from HATCH_HOOK_REFS, which hatch hook
+// pre-push gives the task, and runs these steps in order, each printing one line, the first refusal ending
+// the run:
+//
+//	hooks        a change under hooks/ is refused, unless HATCH_ALLOW_HOOKS=1 allows it and names the files
+//	public-text  the lines, paths and commit messages and identities the range adds, against the shared
+//	             patterns.json (home path, email, decision id, session link, agent name, private tracker)
+//	names        the same reading against the private-names list the --names-list-env variable names, one
+//	             regular expression a line, read without case; a name never prints
+//	secrets      hatch secrets over the range, with the gitleaks that tools/gitleaks.mod pins
+//	build        go build and go vet of the packages the range changes, on this system
+//
+// Built on: the standard library, internal/gitrun, internal/secrets, github.com/dlclark/regexp2
+// (ECMAScript mode, for the lookbehind the shared patterns use) and go-proc's proc.Run.
+// Adds: the pushed range, the changed packages, and the refusal of anything it cannot read: no variable, a base
+// that is no commit, a pushed commit that is not the run's HEAD, and a pattern that runs past its time are exit 2,
+// never a pass.
+// Configured by: the caller, in the flags of the Taskfile's line, and the variables the hook keeps.
+package leak
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/birdtable/go-proc/proc"
+
+	"github.com/birdtable/hatch/internal/ending"
+	"github.com/birdtable/hatch/internal/gitrun"
+	"github.com/birdtable/hatch/internal/secrets"
+)
+
+// RefsVar is the variable the pushed refs come in; the hook's own name for it.
+const RefsVar = "HATCH_HOOK_REFS"
+
+// AllowHooksVar allows a change under hooks/ at one push, when the person sets it to 1.
+const AllowHooksVar = "HATCH_ALLOW_HOOKS"
+
+const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--timeout <duration>]
+  --names-list-env  the variable that holds the absolute path of the private-names list. Required: a
+                    variable that is unset, or a list that cannot be read, is exit 2. Nothing of the list prints.
+  --base-ref        the ref a new branch is measured from (refs/remotes/origin/main by default)
+  --timeout         how long each program run may take (30m by default)
+
+hatch leak runs at a push, from the pre-push task, and reads the pushed refs from HATCH_HOOK_REFS, or, with it unset, checks HEAD against its merge base with --base-ref. It runs the
+hooks, public-text, names, secrets and build steps and prints one line for each. A change under hooks/ is
+refused unless HATCH_ALLOW_HOOKS=1 is set on the push, and then the files it allowed are printed.
+exit codes: 0 nothing leaks, 1 a step refused, 2 a usage error or a check that could not run
+`
+
+const (
+	exitOK      = 0
+	exitRefused = 1
+	exitError   = 2
+	zeros       = "0000000000000000000000000000000000000000"
+)
+
+// span is one pushed ref's range.
+type span struct{ base, head string }
+
+type runner struct {
+	ctx     context.Context
+	git     gitrun.Git
+	top     string
+	environ []string
+	stdout  io.Writer
+	stderr  io.Writer
+	timeout time.Duration
+	baseRef string // the ref the gitleaks pin is read from: the armed one, never the pushed tree
+}
+
+// Run runs hatch leak in dir with environ, as the pre-push task, and returns its exit code.
+func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr io.Writer) int {
+	fl := flag.NewFlagSet("leak", flag.ContinueOnError)
+	fl.SetOutput(io.Discard)
+	var listVar, baseRef string
+	timeout := 30 * time.Minute
+	fl.StringVar(&listVar, "names-list-env", "", "")
+	fl.StringVar(&baseRef, "base-ref", "refs/remotes/origin/main", "")
+	fl.DurationVar(&timeout, "timeout", timeout, "")
+	if err := fl.Parse(args); err != nil || fl.NArg() != 0 || listVar == "" || timeout <= 0 {
+		if err == nil {
+			err = errors.New("--names-list-env is required, and --timeout more than zero, and no argument follows")
+		}
+		fmt.Fprintln(stderr, "hatch leak:", err)
+		io.WriteString(stderr, usage)
+		return exitError
+	}
+	fail := func(format string, a ...any) int {
+		fmt.Fprintf(stderr, "hatch leak: "+format+"\n", a...)
+		return exitError
+	}
+	gp, err := gitrun.Find()
+	if err != nil {
+		return fail("%v", err)
+	}
+	r := &runner{ctx: ctx, git: gitrun.Git{Path: gp, Timeout: timeout, MaxOutput: 1 << 28}, environ: environ, stdout: stdout, stderr: stderr, timeout: timeout, baseRef: baseRef}
+	if r.top, err = r.git.Top(ctx, dir); err != nil {
+		return fail("the work tree's top cannot be read: %v", gitrun.Bare(err))
+	}
+	list := value(environ, listVar)
+	if list == "" {
+		return fail("%s is not set: the private-names list is required", listVar)
+	}
+	refs := value(environ, RefsVar)
+	if refs == "" {
+		// No pushed refs (a hook that runs the task directly): the range is HEAD against its merge base with
+		// --base-ref, the same as a new ref's. A range that cannot be resolved is exit 2 in spans.
+		head, err := r.git.Out(ctx, r.top, "rev-parse", "--verify", "HEAD^{commit}")
+		if err != nil {
+			return fail("%s is not set and HEAD is no commit: %v", RefsVar, gitrun.Bare(err))
+		}
+		refs = strings.TrimSpace(head) + ":" + strings.Repeat("0", 40)
+	}
+	spans, head, err := r.spans(refs, baseRef)
+	if err != nil {
+		return fail("%v", err)
+	}
+	for _, step := range []struct {
+		name string
+		run  func(*runner, []span, string, string) (int, string)
+	}{{"hooks", (*runner).hooks}, {"public-text", (*runner).publicText}, {"names", (*runner).names}, {"secrets", (*runner).secrets}, {"build", (*runner).build}} {
+		code, line := step.run(r, spans, head, list)
+		if code != exitOK {
+			fmt.Fprintf(stderr, "hatch leak: %s: %s\n", step.name, line)
+			if code == exitRefused {
+				fmt.Fprintf(stdout, "hatch leak: %s refused\n", step.name)
+			}
+			return code
+		}
+		fmt.Fprintf(stdout, "hatch leak: %s ok%s\n", step.name, line)
+	}
+	fmt.Fprintf(stdout, "hatch leak: %d refs, no test, race, vulnerability or lint step run\n", len(spans))
+	return exitOK
+}
+
+// value is the last value of name in environ, "" when it holds none.
+func value(environ []string, name string) string {
+	v := ""
+	for _, kv := range environ {
+		if k, val, ok := strings.Cut(kv, "="); ok && k == name {
+			v = val
+		}
+	}
+	return v
+}
+
+// spans reads the pairs of RefsVar into ranges. A new ref's base is the merge base with baseRef. Every
+// pushed commit must be the run's HEAD, which is what names and secrets read; anything else is refused.
+func (r *runner) spans(refs, baseRef string) ([]span, string, error) {
+	headOut, err := r.git.Out(r.ctx, r.top, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return nil, "", fmt.Errorf("HEAD is no commit: %v", gitrun.Bare(err))
+	}
+	head := strings.TrimSpace(headOut)
+	var out []span
+	for _, pair := range strings.Split(refs, ",") {
+		l, remote, ok := strings.Cut(pair, ":")
+		if !ok || !full(l) || !full(remote) {
+			return nil, "", fmt.Errorf("%s holds an entry that is not <sha>:<sha>", RefsVar)
+		}
+		if l != head {
+			return nil, "", errors.New("a pushed commit is not this run's HEAD, so what names and secrets read is not what is pushed")
+		}
+		base := remote
+		if strings.Trim(remote, "0") == "" {
+			mb, err := r.git.Out(r.ctx, r.top, "merge-base", l, baseRef)
+			if err != nil {
+				return nil, "", fmt.Errorf("a new ref has no merge base with %s, so its range is unknown: %v", baseRef, gitrun.Bare(err))
+			}
+			base = strings.TrimSpace(mb)
+		} else if _, err := r.git.Out(r.ctx, r.top, "rev-parse", "--verify", "--quiet", remote+"^{commit}"); err != nil {
+			return nil, "", errors.New("the remote's commit is not in this clone, so the pushed range is unknown: fetch first")
+		}
+		out = append(out, span{base, l})
+	}
+	return out, head, nil
+}
+
+func full(s string) bool {
+	return (len(s) == 40 || len(s) == 64) && strings.Trim(s, "0123456789abcdef") == ""
+}
+
+// hooks refuses a change under hooks/, unless the person allowed it.
+func (r *runner) hooks(spans []span, _, _ string) (int, string) {
+	var files []string
+	for _, s := range spans {
+		out, err := r.git.Out(r.ctx, r.top, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", s.base, s.head, "--", "hooks/")
+		if err != nil {
+			return exitError, fmt.Sprintf("the range's hooks/ cannot be read: %v", gitrun.Bare(err))
+		}
+		for _, f := range strings.Split(out, "\x00") {
+			if f != "" && !slices.Contains(files, f) {
+				files = append(files, f)
+			}
+		}
+	}
+	if len(files) == 0 {
+		return exitOK, ""
+	}
+	sort.Strings(files)
+	list := strings.Join(files, ", ")
+	if value(r.environ, AllowHooksVar) == "1" {
+		return exitOK, ", " + AllowHooksVar + "=1 allowed " + list
+	}
+	return exitRefused, "the push changes " + list + "; set " + AllowHooksVar + "=1 on the push only when your lead authorized it"
+}
+
+// publicText reads the text the range would publish against the shared patterns.
+func (r *runner) publicText(spans []span, _, _ string) (int, string) {
+	classes, err := loadClasses(patternsJSON)
+	if err != nil {
+		return exitError, err.Error()
+	}
+	return r.scanRange(classes, spans)
+}
+
+// scanRange reads what each range adds, its paths, lines, commit messages and identities, against classes,
+// and refuses on a hit. A hit prints its place and what it is, never the text.
+func (r *runner) scanRange(classes []class, spans []span) (int, string) {
+	var found []string
+	nfiles, ncommits := 0, 0
+	for _, s := range spans {
+		diff, err := r.git.Out(r.ctx, r.top, "-c", "core.quotePath=false", "diff", "--text", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=0", "-M", s.base, s.head)
+		if err != nil {
+			return exitError, fmt.Sprintf("the range's diff cannot be read: %v", gitrun.Bare(err))
+		}
+		files, hits, err := scanDiff(classes, diff)
+		if err != nil {
+			return exitError, err.Error()
+		}
+		nfiles += len(files)
+		named := map[int]bool{}
+		for _, h := range hits {
+			if h.line == 0 {
+				named[h.file] = true
+			}
+		}
+		for _, h := range hits {
+			switch {
+			case h.line == 0:
+				found = append(found, fmt.Sprintf("the path of file %d of the diff: %s", h.file+1, h.cls.what))
+			case named[h.file]:
+				found = append(found, fmt.Sprintf("file %d of the diff, line %d: %s", h.file+1, h.line, h.cls.what))
+			default:
+				found = append(found, fmt.Sprintf("%s, line %d: %s", files[h.file], h.line, h.cls.what))
+			}
+		}
+		log, err := r.git.Out(r.ctx, r.top, "log", "-z", "--no-show-signature", "--format=%H%n%an <%ae>%n%cn <%ce>%n%B", s.base+".."+s.head)
+		if err != nil {
+			return exitError, fmt.Sprintf("the range's commits cannot be read: %v", gitrun.Bare(err))
+		}
+		for _, rec := range strings.Split(log, "\x00") {
+			if rec == "" {
+				continue
+			}
+			parts := strings.SplitN(rec, "\n", 4)
+			if len(parts) < 3 || !full(parts[0]) {
+				return exitError, "git log wrote a record the check cannot read"
+			}
+			ncommits++
+			msg := ""
+			if len(parts) == 4 {
+				msg = parts[3]
+			}
+			for _, t := range []struct{ place, text string }{{"author", parts[1]}, {"committer", parts[2]}, {"message", msg}} {
+				hs, err := scan(classes, t.text)
+				if err != nil {
+					return exitError, err.Error()
+				}
+				for _, h := range hs {
+					found = append(found, fmt.Sprintf("commit %s, %s line %d: %s", parts[0], t.place, h.line, h.cls.what))
+				}
+			}
+		}
+	}
+	if len(found) > 0 {
+		return exitRefused, fmt.Sprintf("%d hits, none of them printed:\n  %s", len(found), strings.Join(found, "\n  "))
+	}
+	return exitOK, fmt.Sprintf(", %d files and %d commits", nfiles, ncommits)
+}
+
+// names reads what each range adds against the private-names list the caller's variable names, in the list's
+// own format: one regular expression a line, read without case, as the fleet's names.mjs reads it.
+func (r *runner) names(spans []span, _, list string) (int, string) {
+	classes, err := loadNames(list, r.top)
+	if err != nil {
+		return exitError, err.Error()
+	}
+	return r.scanRange(classes, spans)
+}
+
+// secrets runs hatch secrets over each range, with the gitleaks tools/gitleaks.mod pins, built on first use.
+func (r *runner) secrets(spans []span, _, _ string) (int, string) {
+	bin, err := r.gitleaks()
+	if err != nil {
+		return exitError, err.Error()
+	}
+	for _, s := range spans {
+		var out, errs bytes.Buffer
+		switch code := secrets.Run(r.ctx, []string{"--range", s.base + ".." + s.head, "--gitleaks", bin, "--dir", r.top, "--timeout", r.timeout.String()}, &out, &errs); code {
+		case 0:
+		case 1:
+			return exitRefused, strings.TrimSpace(out.String())
+		default:
+			return exitError, strings.TrimSpace(errs.String())
+		}
+	}
+	return exitOK, ""
+}
+
+// gitleaks is the path of the program the base ref's tools/gitleaks.mod pins: go builds it on first use and keeps
+// it in its cache. The pin is read from the base ref's objects, never the pushed tree, so a branch that edits
+// tools/gitleaks.mod and its sum is still scanned by the ref's gitleaks.
+func (r *runner) gitleaks() (string, error) {
+	dir, err := os.MkdirTemp("", "hatch-leak-gitleaks-")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	if _, err := r.pinFrom(dir); err != nil {
+		return "", err
+	}
+	// The pin is the module of a folder of its own, so no file of the pushed tree is read: a vendor/ there is
+	// not built as gitleaks. GOWORK is off and GOFLAGS is -mod=readonly whatever the caller set.
+	res, err := r.goRunIn(dir, []string{"GOWORK=off", "GOFLAGS=-mod=readonly"}, "tool", "-n", "gitleaks")
+	if err != nil {
+		return "", fmt.Errorf("the pinned gitleaks could not be built: %w: %s", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	bin := strings.TrimSpace(string(res.Stdout))
+	if bin == "" || strings.ContainsAny(bin, "\r\n") || !filepath.IsAbs(bin) {
+		return "", errors.New("go tool -n named no program for the pinned gitleaks")
+	}
+	return bin, nil
+}
+
+// build runs go build and go vet over the packages the ranges change.
+func (r *runner) build(spans []span, _, _ string) (int, string) {
+	dirs := map[string]bool{}
+	all := false
+	for _, s := range spans {
+		out, err := r.git.Out(r.ctx, r.top, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--diff-filter=ACMRT", s.base, s.head)
+		if err != nil {
+			return exitError, fmt.Sprintf("the range's files cannot be read: %v", gitrun.Bare(err))
+		}
+		for _, f := range strings.Split(out, "\x00") {
+			switch base := path.Base(f); {
+			case f == "":
+			case base == "go.mod" || base == "go.sum" || base == "go.work" || base == "go.work.sum" || strings.HasPrefix(f, "tools/") && strings.HasSuffix(f, ".mod"):
+				all = true
+			case strings.HasSuffix(f, ".go"):
+				dirs[path.Dir(f)] = true
+			}
+		}
+	}
+	var pkgs []string
+	switch {
+	case all:
+		pkgs = []string{"./..."}
+	default:
+		for d := range dirs {
+			if st, err := os.Stat(filepath.Join(r.top, filepath.FromSlash(d))); err != nil || !st.IsDir() {
+				continue
+			}
+			pkgs = append(pkgs, "./"+d)
+		}
+		sort.Strings(pkgs)
+	}
+	if len(pkgs) == 0 {
+		return exitOK, ", no Go package changed"
+	}
+	for _, verb := range []string{"build", "vet"} {
+		if res, err := r.goRun(append([]string{verb}, pkgs...)...); err != nil {
+			text := strings.TrimSpace(string(res.Stdout) + string(res.Stderr))
+			if text == "" {
+				text = err.Error()
+			}
+			var ended proc.Ended
+			if errors.As(err, &ended) || res.Code == 0 {
+				return exitError, "go " + verb + ": " + err.Error()
+			}
+			return exitRefused, "go " + verb + " refused:\n" + text
+		}
+	}
+	return exitOK, fmt.Sprintf(", go build and go vet of %d packages", len(pkgs))
+}
+
+// goRun runs go with args in the tree's top; a non-zero exit is an error, with the result.
+func (r *runner) goRun(args ...string) (proc.Result, error) {
+	return r.goRunIn(r.top, nil, args...)
+}
+
+// goRunIn runs go with args in dir. Each name set in extra replaces the caller's value of it, in any case.
+func (r *runner) goRunIn(dir string, extra []string, args ...string) (proc.Result, error) {
+	gp, err := goPath()
+	if err != nil {
+		return proc.Result{}, err
+	}
+	env := append(os.Environ(), "GOENV=off")
+	if len(r.environ) > 0 {
+		env = append(slices.Clone(r.environ), "GOENV=off")
+	}
+	env = slices.DeleteFunc(env, func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+		return slices.ContainsFunc(extra, func(e string) bool { n, _, _ := strings.Cut(e, "="); return strings.EqualFold(n, k) })
+	})
+	env = append(env, extra...)
+	res, err := proc.Run(r.ctx, ending.Graced(proc.Cmd{Path: gp, Args: args, Dir: dir, Env: env, Timeout: r.timeout, Drain: 10 * time.Second, MaxOutput: 1 << 26}))
+	if err == nil && res.Code != 0 {
+		err = fmt.Errorf("go %s exited %d", args[0], res.Code)
+	}
+	return res, err
+}
+
+// pinFrom writes the base ref's tools/gitleaks.mod and tools/gitleaks.sum into dir as go.mod and go.sum, read as
+// blobs (no textconv), and returns the go.mod's path. A ref that holds no pin is an error: there is no gitleaks
+// to trust.
+func (r *runner) pinFrom(dir string) (string, error) {
+	for _, name := range []string{"gitleaks.mod", "gitleaks.sum"} {
+		res, err := r.git.Run(r.ctx, r.top, "cat-file", "blob", r.baseRef+":tools/"+name)
+		if err != nil || res.Code != 0 {
+			return "", fmt.Errorf("%s has no tools/%s, so there is no pinned gitleaks to build", r.baseRef, name)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "go"+filepath.Ext(name)), res.Stdout, 0o600); err != nil {
+			return "", err
+		}
+	}
+	return filepath.Join(dir, "go.mod"), nil
+}
