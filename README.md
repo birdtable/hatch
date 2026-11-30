@@ -131,9 +131,9 @@ Linux, macOS and Windows, on amd64 and arm64. On Windows there is no load averag
 
 ## Stability
 
-v0: the API may change between minor versions. hatch has no public Go package yet: it is a command, run with `go tool`, and every package of it is internal, so there is no API to hold and no `api/` folder.
+v0: the API may change between minor versions. hatch is a command, run with `go tool`, and its one public Go package is `github.com/birdtable/hatch/layers`: it reads a module's layer table, holds it to itself, and answers what may import what. Everything else is internal: `cmd/hatch` is a main package, and every other package sits under `internal/`.
 
-`github.com/birdtable/hatch/layers` is hatch's one public Go package: it reads a module's layer table, holds it to itself, and answers what may import what. Everything else is internal. The package's exported surface is held to the files in `api/` by the api gate (`task api`, a member of the release tier): the same on Linux, macOS and Windows, and each break since the last tag written down. A change to an exported name is a line of the changelog.
+The surface of `layers` is held by the files in `api/`: `systems.txt` (what differs between the systems) and `marks.txt` (each exported name with a mark other than experimental), and, from the first break after a tag, one file per version in `api/breaks/`. The api gate (`task api`, a member of the release tier) holds the package to them: the same on Linux, macOS and Windows, and each break since the last tag written down. A change to an exported name is a line of the changelog.
 
 ## Contributing
 
