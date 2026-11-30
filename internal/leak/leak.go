@@ -36,6 +36,7 @@ import (
 
 	"github.com/birdtable/go-proc/proc"
 
+	"github.com/birdtable/hatch/internal/ending"
 	"github.com/birdtable/hatch/internal/gitrun"
 	"github.com/birdtable/hatch/internal/secrets"
 )
@@ -415,7 +416,7 @@ func (r *runner) goRunIn(dir string, extra []string, args ...string) (proc.Resul
 		return slices.ContainsFunc(extra, func(e string) bool { n, _, _ := strings.Cut(e, "="); return strings.EqualFold(n, k) })
 	})
 	env = append(env, extra...)
-	res, err := proc.Run(r.ctx, proc.Cmd{Path: gp, Args: args, Dir: dir, Env: env, Timeout: r.timeout, Grace: 10 * time.Second, Drain: 10 * time.Second, MaxOutput: 1 << 26})
+	res, err := proc.Run(r.ctx, ending.Graced(proc.Cmd{Path: gp, Args: args, Dir: dir, Env: env, Timeout: r.timeout, Drain: 10 * time.Second, MaxOutput: 1 << 26}))
 	if err == nil && res.Code != 0 {
 		err = fmt.Errorf("go %s exited %d", args[0], res.Code)
 	}
