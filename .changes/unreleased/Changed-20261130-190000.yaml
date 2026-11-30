@@ -1,0 +1,3 @@
+kind: Changed
+body: 'hatch leak''s hooks step leaves out a hooks file whose mode and content equal the base ref''s, as last fetched, and names it on the ok line: a branch that merges main after a hooks change no longer needs HATCH_ALLOW_HOOKS=1 for main''s own file. A file that differs, a new path, a deletion and another mode are refused as before, naming only what differs, and a base ref that is no commit is exit 2 when a hooks file is listed.'
+time: 2026-11-30T19:00:00.000000+01:00

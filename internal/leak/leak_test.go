@@ -69,6 +69,8 @@ func leak(t *testing.T, dir string, env ...string) (int, string, string) {
 // What it costs when this fails: a push changes what runs on every clone's next push with nobody having said so.
 func TestAChangeUnderHooksIsRefusedUnlessAllowed(t *testing.T) {
 	dir, refs := push(t, map[string]string{"hooks/pre-push": "#!/bin/sh\n"}, "change a hook")
+	_, base, _ := strings.Cut(refs, ":")
+	git(t, dir, "update-ref", "refs/remotes/origin/main", base)
 	code, out, errb := leak(t, dir, RefsVar+"="+refs)
 	if code != 1 || !strings.Contains(errb, "hooks/pre-push") || !strings.Contains(out, "hooks refused") {
 		t.Errorf("refused? exit %d\nout %s\nerr %s", code, out, errb)
@@ -252,5 +254,199 @@ func TestTheScannerIsBuiltFromTheBaseRefsPinAndNotTheTreesVendor(t *testing.T) {
 	// Built from the pin alone, the build stops on the pin's own sum: the tree's vendor/ was not read.
 	if !strings.Contains(err.Error(), "go.sum") {
 		t.Errorf("the build stopped, but not on the pin's sum: %v", err)
+	}
+}
+
+// repoWithConfig makes a repository whose base ref holds a root .gitleaks.toml with the text base, then a second
+// commit that changes it to pushed, and returns the folder.
+func repoWithConfig(t *testing.T, base, pushed string) string {
+	t.Helper()
+	dir := t.TempDir()
+	git(t, dir, "init", "-q", "-b", "main")
+	write := func(text string) {
+		if err := os.WriteFile(filepath.Join(dir, ".gitleaks.toml"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		git(t, dir, "add", ".gitleaks.toml")
+	}
+	write(base)
+	git(t, dir, "commit", "-q", "-m", "config")
+	git(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	write(pushed)
+	git(t, dir, "commit", "-q", "-m", "loosen")
+	return dir
+}
+
+func configRunner(t *testing.T, dir string) *runner {
+	t.Helper()
+	return &runner{ctx: context.Background(), git: gitrun.Git{Path: mustGit(t), Timeout: time.Minute, MaxOutput: 1 << 24}, top: dir, baseRef: "refs/remotes/origin/main", timeout: time.Minute}
+}
+
+// A root .gitleaks.toml at the base ref is the scan's config, and a base with none gives no config.
+//
+// What it costs when this fails: a repository whose rules and allow-list live in its root .gitleaks.toml can never
+// pass the secrets step, or is scanned without them.
+func TestARootGitleaksConfigAtTheBaseIsTheScansConfig(t *testing.T) {
+	dir := repoWithConfig(t, "useDefault = true\n", "useDefault = true\n# changed\n")
+	got, err := configRunner(t, dir).baseConfig(t.TempDir())
+	if err != nil || got == "" {
+		t.Fatalf("no config named for a base that holds one: %q, %v", got, err)
+	}
+	if text, _ := os.ReadFile(got); string(text) != "useDefault = true\n" {
+		t.Errorf("the config read is %q", text)
+	}
+	r := configRunner(t, dir)
+	r.baseRef = "refs/remotes/origin/none"
+	if got, err := r.baseConfig(t.TempDir()); got != "" || err != nil {
+		t.Errorf("a ref with no config named %q, %v; want none and no error", got, err)
+	}
+}
+
+// A config loosened in the pushed range is not used: the base ref's is.
+//
+// What it costs when this fails: a push adds an allow-list for its own finding and passes its own secrets step.
+func TestAConfigLoosenedInThePushedRangeIsNotUsed(t *testing.T) {
+	dir := repoWithConfig(t, "useDefault = true\n", "[allowlist]\npaths = ['''.*''']\n")
+	got, err := configRunner(t, dir).baseConfig(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, _ := os.ReadFile(got); string(text) != "useDefault = true\n" {
+		t.Errorf("the config read is %q, want the base ref's", text)
+	}
+}
+
+// A red secrets step prints hatch secrets' reason, not an empty one.
+//
+// What it costs when this fails: the refusal reads "secrets: " and the author cannot tell what to fix.
+func TestARedSecretsStepPrintsItsReason(t *testing.T) {
+	dir, refs := push(t, map[string]string{".gitleaksignore": "x\n"}, "add an ignore file")
+	head, base, _ := strings.Cut(refs, ":")
+	r := configRunner(t, dir)
+	code, msg := r.scan([]span{{base: base, head: head}}, filepath.Join(t.TempDir(), "gitleaks"))
+	if code != exitRefused || !strings.HasPrefix(msg, "hatch secrets: red: a .gitleaksignore is in the work tree's root") || strings.Contains(msg, "\n") {
+		t.Errorf("exit %d, reason %q", code, msg)
+	}
+	if got := redReason("findings\n", "first\nsecond\n"); got != "first" {
+		t.Errorf("the first stderr line is the reason, got %q", got)
+	}
+	if got := redReason("only stdout\n", ""); got != "only stdout" {
+		t.Errorf("with no stderr the stdout is the reason, got %q", got)
+	}
+}
+
+// A push of an annotated tag hands the hook the tag object's sha, and the run reads the commit it names: the tag
+// of HEAD passes the spans as the commit does (the run reaches the names step), a lightweight tag (the commit's
+// own sha) still does, and a tag of another commit is still refused as not HEAD.
+//
+// What it costs when this fails: no release can be tagged, every library's tags being annotated.
+func TestAnAnnotatedTagPushIsReadAsTheCommitItNames(t *testing.T) {
+	dir, refs := push(t, map[string]string{"a.txt": "fine\n"}, "add a")
+	head, base, _ := strings.Cut(refs, ":")
+	git(t, dir, "tag", "-a", "-m", "release", "v1.0.0", head)
+	git(t, dir, "tag", "-a", "-m", "older", "v0.9.0", base)
+	git(t, dir, "update-ref", "refs/remotes/origin/main", base)
+	tagObj := git(t, dir, "rev-parse", "refs/tags/v1.0.0")
+	older := git(t, dir, "rev-parse", "refs/tags/v0.9.0")
+	if tagObj == head {
+		t.Fatal("the tag is not an annotated object")
+	}
+	list := filepath.Join(t.TempDir(), "names.txt")
+	if err := os.WriteFile(list, []byte("# the list\nzork(mid|end)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	zero := strings.Repeat("0", 40)
+	for name, pushed := range map[string]string{"annotated": tagObj + ":" + zero, "lightweight": head + ":" + zero} {
+		_, out, errb := leak(t, dir, RefsVar+"="+pushed, "NAMES_FILE="+list)
+		if !strings.Contains(out, "names ok") || strings.Contains(errb, "HEAD") {
+			t.Errorf("%s tag push did not reach the names step:\nout %s\nerr %s", name, out, errb)
+		}
+	}
+	code, out, errb := leak(t, dir, RefsVar+"="+older+":"+zero, "NAMES_FILE="+list)
+	if code != 2 || !strings.Contains(errb, "not this run's HEAD") {
+		t.Errorf("a tag of another commit: exit %d\nout %s\nerr %s", code, out, errb)
+	}
+}
+
+// A new empty file whose path holds a name on the list is refused at the names step by its place, and the name is
+// never printed: git prints no path line for an empty file, so the diff alone never shows it.
+//
+// What it costs when this fails: a push publishes a private name in the path of a file with no content.
+func TestAnEmptyFileWhoseNameHoldsAPrivateNameIsRefused(t *testing.T) {
+	word := "zork" + "mid"
+	dir, refs := push(t, map[string]string{"dir/" + word + ".txt": ""}, "add an empty file")
+	list := filepath.Join(t.TempDir(), "names.txt")
+	if err := os.WriteFile(list, []byte("# the list\nzork(mid|end)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+list)
+	if code != 1 || !strings.Contains(out, "names refused") || !strings.Contains(errb, "the path of file") {
+		t.Fatalf("exit %d\nout %s\nerr %s", code, out, errb)
+	}
+	if all := strings.ToLower(out + errb); strings.Contains(all, word) {
+		t.Errorf("the refusal printed the name:\n%s%s", out, errb)
+	}
+}
+
+// An annotated tag's own text, its name, tagger and message, is read as a commit's is: a session link in the
+// message is refused at public-text and a name on the list at names, each by its place and never printed, and a
+// tag of a tag is read through to its last message. A clean tag passes.
+//
+// What it costs when this fails: a release tag whose message names a session, an agent or a private name is
+// published by a push every step passed, as the range of a tag of main's tip holds no commit.
+func TestAnAnnotatedTagsOwnTextIsReadByPublicTextAndNames(t *testing.T) {
+	word := "zork" + "mid"
+	link := "https://claude.ai/code/" + "session_01abcdef"
+	list := filepath.Join(t.TempDir(), "names.txt")
+	if err := os.WriteFile(list, []byte("# the list\nzork(mid|end)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	zero := strings.Repeat("0", 40)
+	cases := []struct {
+		name, message, outer, refused string
+	}{
+		{"a session link", "release " + link, "", "public-text refused"},
+		{"a listed name", "release " + word, "", "names refused"},
+		{"a tag of a tag", "release", "see " + word, "names refused"},
+		{"a clean tag", "release v1", "", ""},
+	}
+	for _, c := range cases {
+		dir, refs := push(t, map[string]string{"a.txt": "fine\n"}, "add a")
+		head, base, _ := strings.Cut(refs, ":")
+		git(t, dir, "update-ref", "refs/remotes/origin/main", base)
+		git(t, dir, "tag", "-a", "-m", c.message, "v1.0.0", head)
+		pushed := git(t, dir, "rev-parse", "refs/tags/v1.0.0")
+		if c.outer != "" {
+			git(t, dir, "tag", "-a", "-m", c.outer, "v1.0.0-outer", "refs/tags/v1.0.0")
+			pushed = git(t, dir, "rev-parse", "refs/tags/v1.0.0-outer")
+		}
+		code, out, errb := leak(t, dir, RefsVar+"="+pushed+":"+zero, "NAMES_FILE="+list)
+		all := out + errb
+		if c.refused == "" {
+			if !strings.Contains(out, "names ok") || strings.Contains(all, "refused") {
+				t.Errorf("%s: a clean tag was refused: exit %d\n%s", c.name, code, all)
+			}
+			continue
+		}
+		if code != 1 || !strings.Contains(out, c.refused) || !strings.Contains(errb, "the pushed tag object") {
+			t.Errorf("%s: exit %d\nout %s\nerr %s", c.name, code, out, errb)
+		}
+		if strings.Contains(strings.ToLower(all), word) || strings.Contains(all, "session_01abcdef") {
+			t.Errorf("%s: the refusal printed the text:\n%s", c.name, all)
+		}
+	}
+}
+
+// A pushed tag of a tree names no commit: the run is exit 2 and reads no step as passed.
+//
+// What it costs when this fails: an object that is no commit is read as a pushed range.
+func TestAPushedTagOfNoCommitIsExit2(t *testing.T) {
+	dir, refs := push(t, map[string]string{"a.txt": "fine\n"}, "add a")
+	head, _, _ := strings.Cut(refs, ":")
+	git(t, dir, "tag", "-a", "-m", "tree", "tree-tag", head+"^{tree}")
+	obj := git(t, dir, "rev-parse", "refs/tags/tree-tag")
+	code, out, errb := leak(t, dir, RefsVar+"="+obj+":"+strings.Repeat("0", 40))
+	if code != 2 || strings.Contains(out, " ok") {
+		t.Errorf("exit %d\nout %s\nerr %s", code, out, errb)
 	}
 }
