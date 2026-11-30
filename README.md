@@ -76,6 +76,12 @@ The first command is also a Go example test in this repository, so it is checked
 | `hatch size` | Counts the non-test Go lines of the files git knows (tracked, or untracked and not ignored) and is red above the ceiling you name. `--exclude` takes a git pathspec, `--by-module` adds a line for each `go.mod`. The number is yours: hatch holds none. |
 | `hatch fmt` | Runs `gofmt -l` and is red on each file it would change. |
 | `hatch each` | Runs one command once for each system you name, all together, with `GOOS` and `GOARCH` set, each system's output held and written whole when it ends, and a line for each: ok or red. The systems and the program are yours. |
+| `hatch census` | Lists every identifier of the standard library that differs by system, for the `go` on PATH, one line each with why. A report, not a gate. |
+| `hatch apigate` | Holds a module's public API on macOS, Linux and Windows, from one host: what differs between the systems, the breaks since the last tag and the marks, each against its file in `api/`. |
+
+One public package:
+
+- [`layers`](layers/README.md) reads a module's layer table, holds it to itself, and answers what may import what.
 
 Every flag, exit code and rule is in the [command reference](docs/commands.md). Run a command with no flag to see its usage.
 
@@ -120,7 +126,8 @@ hatch asks little of your module. Its direct requirements are:
 
 - [go-proc](https://github.com/birdtable/go-proc) starts every program hatch runs, in a tree it can kill, and reads the load.
 - [go-files](https://github.com/birdtable/go-files) lists a tree by handle, without following a link, reads a trusted file, places a fetched program whole, and makes a throwaway tree's fresh folder and its link to the tools.
-- [go-testkit/taskfile](https://github.com/birdtable/go-testkit) and [go.yaml.in/yaml/v3](https://pkg.go.dev/go.yaml.in/yaml/v3) read the Taskfile in hatch's own tests.
+- [go.yaml.in/yaml/v3](https://pkg.go.dev/go.yaml.in/yaml/v3) reads the layer table for `layers`, the pins file for `hatch tools`, and the Taskfile in hatch's own tests.
+- [go-testkit/taskfile](https://github.com/birdtable/go-testkit) reads the Taskfile in hatch's own tests.
 - [golang.org/x/mod](https://pkg.go.dev/golang.org/x/mod) tells a pseudo-version from a release for `hatch age`.
 - [dlclark/regexp2](https://github.com/dlclark/regexp2) reads the shared public-text patterns, which are JavaScript regular expressions, for `hatch leak`.
 - [gotest.tools/gotestsum](https://pkg.go.dev/gotest.tools/gotestsum) reads the events of `go test -json` for `hatch tests`.
