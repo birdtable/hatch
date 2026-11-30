@@ -171,3 +171,26 @@ func mustGo(t *testing.T, dir string) Go {
 	}
 	return g
 }
+
+// TestAGoCommandThatExitsNonzeroExitsOneAndSaysWhatGoWrote: in a folder whose go.mod asks for a go no
+// toolchain here is, go env still answers but go list exits 1; the command exits 1 with nothing on
+// stdout, and its stderr names that go command, its exit status and the line go wrote.
+func TestAGoCommandThatExitsNonzeroExitsOneAndSaysWhatGoWrote(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x\ngo 9.99.99\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := Run(context.Background(), []string{"-C", dir}, &out, &errOut); code != 1 {
+		t.Fatalf("Run exits %d, want 1; stderr:\n%s", code, errOut.String())
+	}
+	for _, want := range []string{"census: go list ", "exit status 1", "go.mod requires go >= 9.99.99"} {
+		if !strings.Contains(errOut.String(), want) {
+			t.Errorf("stderr is:\n%s\nwant it to hold %q", errOut.String(), want)
+		}
+	}
+	if out.Len() != 0 {
+		t.Errorf("stdout is:\n%s\nwant nothing", out.String())
+	}
+}
