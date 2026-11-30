@@ -157,7 +157,10 @@ func TestArmedIsNotArmedOnceMainMovesThePinAndArmKeepsABuildOfTheSamePin(t *test
 	if code, out := hookRun(t, top, libEnv(fx), "", "arm"); code != exitDone {
 		t.Fatalf("arm: exit %d:\n%s", code, out)
 	}
-	// A hook moves, the pin does not: no build is needed, so a proxy that serves nothing is no matter.
+	// A hook moves, the pin does not: no build is needed, so the program is the one installed, which is marked here so a
+	// build of the same bytes cannot pass for it.
+	marked := append(mustRead(t, filepath.Join(installedOf(t, top), binaryName())), 0)
+	must(t, os.WriteFile(filepath.Join(installedOf(t, top), binaryName()), marked, 0o755))
 	putHook(t, top, "pre-push", mainPrePush+"# moved\n")
 	commitAll(t, top, "hook")
 	fetched(t, top)
@@ -167,6 +170,9 @@ func TestArmedIsNotArmedOnceMainMovesThePinAndArmKeepsABuildOfTheSamePin(t *test
 	}
 	if got := hatchSays(t, top); got != "hatch of first" {
 		t.Errorf("the kept hatch says %q", got)
+	}
+	if !bytes.Equal(mustRead(t, filepath.Join(installedOf(t, top), binaryName())), marked) {
+		t.Error("arm rebuilt a hatch of a pin it already holds")
 	}
 	wantInstalled(t, top, "pre-push", mainPrePush+"# moved\n")
 	// The pin moves to a version no run has fetched into the module cache, which no proxy serves.
@@ -257,6 +263,7 @@ func TestArmRefusesAPinThatIsNotAVersionGoSumHolds(t *testing.T) {
 		"a version replace":   {mod: pinMod("v0.99.7") + "replace github.com/birdtable/hatch v0.99.7 => github.com/birdtable/hatch v0.99.8\n", sum: sums, want: "replace"},
 		"a block replace":     {mod: pinMod("v0.99.7") + "replace (\n\tgithub.com/birdtable/hatch => ../hatch\n)\n", sum: sums, want: "replace"},
 		"a toolchain line":    {mod: pinMod("v0.99.7") + "toolchain go1.99.0\n", sum: sums, want: "toolchain"},
+		"a newer go":          {mod: strings.Replace(pinMod("v0.99.7"), "go 1.21", "go 1.99", 1), sum: sums, want: "GOTOOLCHAIN=local"},
 		"no hatch":            {mod: "module armlib/tools\n\ngo 1.21\n", sum: sums, want: "does not require"},
 		"a sum without it":    {mod: pinMod("v0.99.7"), sum: "", want: "cannot be built"},
 		"a hash that differs": {mod: pinMod("v0.99.7"), sum: badHash, want: "cannot be built"},
@@ -382,4 +389,12 @@ func TestALibrarysBranchHooksAndPinNeverRunAfterACheckout(t *testing.T) {
 	if code, out := hookRun(t, top, libEnv(fx), "", "armed"); code != exitDone {
 		t.Errorf("armed after the branch's checkout: exit %d:\n%s", code, out)
 	}
+}
+
+// mustRead is the bytes of a file.
+func mustRead(t *testing.T, p string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	must(t, err)
+	return b
 }
