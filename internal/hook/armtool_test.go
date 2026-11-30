@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -24,6 +23,8 @@ type fixture struct {
 	sum   string // go.sum text
 }
 
+// The fixture is the real module path at v0.99.x, which no release has: the pinned build puts it in the caller's real
+// module cache, and a v0.99.x that ever ships would fail closed here, by checksum, until that cache entry is cleaned.
 // hatchProxy writes a file proxy that serves github.com/birdtable/hatch at version, whose cmd/hatch prints who. The
 // versions the tests use are v0.99.*, which no release has, so the caller's module cache never holds another.
 func hatchProxy(t *testing.T, version, who string) fixture {
@@ -93,13 +94,27 @@ func libTree(t *testing.T, version string, fx fixture) string {
 // libEnv is the caller's environment with the proxy the fixture serves, and no private module, which go would fetch
 // from its source and not the proxy: the person's own GOPRIVATE is not the test's.
 func libEnv(fx fixture) []string {
-	return append(baseEnv(), "GOPROXY="+fx.proxy, "GOPRIVATE=example.invalid", "GONOPROXY=example.invalid", "GONOSUMDB=example.invalid")
+	return setEnv(baseEnv(), "GOPROXY="+fx.proxy, "GOPRIVATE=example.invalid", "GONOPROXY=example.invalid", "GONOSUMDB=example.invalid")
+}
+
+// setEnv is env with each name=value set and any earlier value of that name gone: a job that sets GOPROXY itself, as
+// CI does, is not what the test asks go for, and go reads the first entry of a name.
+func setEnv(env []string, set ...string) []string {
+	names := make(map[string]bool)
+	for _, kv := range set {
+		k, _, _ := strings.Cut(kv, "=")
+		names[strings.ToUpper(k)] = true
+	}
+	out := slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+		return names[strings.ToUpper(k)]
+	})
+	return append(out, set...)
 }
 
 // withPath is the caller's environment with PATH holding dirs alone.
 func withPath(dirs ...string) []string {
-	env := slices.DeleteFunc(baseEnv(), func(kv string) bool { return strings.HasPrefix(strings.ToUpper(kv), "PATH=") })
-	return append(env, "PATH="+strings.Join(dirs, string(os.PathListSeparator)))
+	return setEnv(baseEnv(), "PATH="+strings.Join(dirs, string(os.PathListSeparator)))
 }
 
 // hatchSays is what the installed program of top prints.
@@ -164,7 +179,7 @@ func TestArmedIsNotArmedOnceMainMovesThePinAndArmKeepsABuildOfTheSamePin(t *test
 	putHook(t, top, "pre-push", mainPrePush+"# moved\n")
 	commitAll(t, top, "hook")
 	fetched(t, top)
-	off := append(baseEnv(), "GOPROXY=off")
+	off := setEnv(baseEnv(), "GOPROXY=off")
 	if code, out := hookRun(t, top, off, "", "arm"); code != exitDone {
 		t.Fatalf("arm after a hook moved, with no proxy: exit %d:\n%s", code, out)
 	}
@@ -256,7 +271,7 @@ func TestArmRefusesAPinThatIsNotAVersionGoSumHolds(t *testing.T) {
 	cases := map[string]struct {
 		mod, sum string
 		drop     string // a file of the commit to remove
-		link     bool
+		link     string // "mod" or "sum": the file committed as a link
 		want     string
 	}{
 		"a path replace":      {mod: pinMod("v0.99.7") + "replace github.com/birdtable/hatch => ../hatch\n", sum: sums, want: "replace"},
@@ -265,27 +280,28 @@ func TestArmRefusesAPinThatIsNotAVersionGoSumHolds(t *testing.T) {
 		"a toolchain line":    {mod: pinMod("v0.99.7") + "toolchain go1.99.0\n", sum: sums, want: "toolchain"},
 		"a newer go":          {mod: strings.Replace(pinMod("v0.99.7"), "go 1.21", "go 1.99", 1), sum: sums, want: "GOTOOLCHAIN=local"},
 		"no hatch":            {mod: "module armlib/tools\n\ngo 1.21\n", sum: sums, want: "does not require"},
-		"a sum without it":    {mod: pinMod("v0.99.7"), sum: "", want: "cannot be built"},
-		"a hash that differs": {mod: pinMod("v0.99.7"), sum: badHash, want: "cannot be built"},
+		"a sum without it":    {mod: pinMod("v0.99.7"), sum: "", want: "missing go.sum entry"},
+		"a hash that differs": {mod: pinMod("v0.99.7"), sum: badHash, want: "SECURITY ERROR"},
 		"no sum file":         {mod: pinMod("v0.99.7"), sum: sums, drop: "tools/hatch.sum", want: "holds no tools/hatch.sum"},
-		"a modfile link":      {mod: pinMod("v0.99.7"), sum: sums, link: true, want: "mode 120000"},
+		"a modfile link":      {mod: pinMod("v0.99.7"), sum: sums, link: "mod", want: "mode 120000"},
+		"a sum link":          {mod: pinMod("v0.99.7"), sum: sums, link: "sum", want: "mode 120000"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if c.link && runtime.GOOS == "windows" {
-				t.Skip("a link needs a privilege here")
-			}
 			top := libTree(t, "v0.99.7", fx)
 			put(t, top, "tools/hatch.mod", c.mod)
 			put(t, top, "tools/hatch.sum", c.sum)
 			if c.drop != "" {
 				must(t, os.Remove(filepath.Join(top, filepath.FromSlash(c.drop))))
 			}
-			if c.link {
-				must(t, os.Remove(filepath.Join(top, "tools", "hatch.mod")))
-				must(t, os.Symlink("real.mod", filepath.Join(top, "tools", "hatch.mod")))
-				put(t, top, "tools/real.mod", pinMod("v0.99.7"))
+			if c.link != "" {
+				name := "hatch." + c.link
+				must(t, os.Remove(filepath.Join(top, "tools", name)))
+				if err := os.Symlink("real."+c.link, filepath.Join(top, "tools", name)); err != nil {
+					t.Skipf("no symbolic link here: %v", err)
+				}
+				put(t, top, "tools/real."+c.link, map[string]string{"mod": pinMod("v0.99.7"), "sum": sums}[c.link])
 			}
 			commitAll(t, top, "pin")
 			fetched(t, top)
