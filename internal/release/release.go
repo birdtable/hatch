@@ -2,14 +2,17 @@
 // with its checksum file both ways, and that each archive holds only entries every unpacker on
 // every system reads the same way and places inside its folder.
 //
-// Built on: the standard library's crypto/sha256, archive/tar, compress/gzip and archive/zip, and
-// go-files' confine, which opens a file without following a link.
+// Built on: the standard library's crypto/sha256, archive/tar, compress/gzip and archive/zip, go-files'
+// confine, which opens a file without following a link, and appdirs, whose temp folder a --run
+// unpacks into, and go-proc's proc.Run, which runs the unpacked program bounded in time and output.
 // Adds: one host-independent rule for a name; a checksum file read strictly, its lines held to the
 // artifacts named and to every file the held patterns match; each artifact read once, from the file
 // opened, and held to its line; a .tar.gz read as one gzip member with nothing after tar's end, and a
 // .zip walked record by record so its local records and central directory agree and tile the file;
 // and caps on bytes as read and on entries met. A green is self-consistency and safe entries, not
-// provenance: anything that can write the folder can write its checksum file.
+// provenance: anything that can write the folder can write its checksum file. Only the opt-in --run
+// runs anything: once every check is green, it unpacks one member of one archive named for this host
+// and runs it with a bare environment, a timeout and an output cap.
 // Configured by: the caller. The folder, the checksum file's name, the held patterns, the artifacts
 // and --wrapped are its flags and arguments.
 package release
@@ -35,7 +38,9 @@ const (
 	exitUsage = 2
 )
 
-const usage = `usage: hatch release check --dist <dir> [--sums <name>] [--held <pattern>]... [--wrapped] <artifact>...
+const usage = `usage: hatch release check --dist <dir> [--sums <name>] [--held <pattern>]... [--wrapped]
+                          [--run <artifact>=<member> --run-timeout <duration> [--run-expect <regexp>]]
+                          <artifact>... [-- <program args>]
 
 Holds the artifacts in --dist to the checksum file there (default checksums.txt), both ways: every
 artifact named has a line, every line is an artifact named, and every file in --dist a --held
@@ -53,12 +58,23 @@ artifact is read once from the file opened, never through a link, and held to it
   - with --wrapped, every entry is under the folder named as the archive without .tar.gz or .zip
 An artifact named as an archive of another kind (.tgz, .tar.xz, .7z, ...) is red: its entries
 would go unread.
+With --run, once every artifact holds, the one member named is extracted alone into a fresh 0700
+folder of the account's temp folder and run there, with the arguments after --, a bare environment,
+no stdin, --run-timeout (required) as its bound and 1 MiB of output kept of each stream. It is red,
+naming the artifact, when the member is missing, the program exits non-zero or is killed at the
+timeout or past the output cap, or its stdout, less one trailing line end, does not match
+--run-expect. The folder is removed after, however the run ended. The artifact must be an archive
+named for this host: its name, less .tar.gz or .zip, holds <GOOS>_<GOARCH> as two parts between
+underscores (name_1.2.3_linux_amd64.tar.gz), else the run is a usage error and nothing is unpacked.
+-- begins the program's arguments only when --run is given; otherwise it ends the flags, and every
+word after it is an artifact.
 A green says the folder is consistent and its entries safe; it is not provenance.
 
 Exit codes:
   0  every artifact holds
   1  one or more do not, each named on stderr
-  2  a usage error, a --dist that cannot be opened, or a checksum file that is missing
+  2  a usage error, a --dist that cannot be opened, a checksum file that is missing, or a --run
+     for an artifact not named for this host
 `
 
 // patterns is a repeated --held flag.
@@ -74,6 +90,7 @@ type job struct {
 	held      []string
 	wrapped   bool
 	artifacts []string
+	smoke     *runSpec
 	lim       limits
 	// opening runs between a file's Lstat and its open; tests swap the file there.
 	opening func(name string)
@@ -96,16 +113,30 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return run(ctx, j, stdout, stderr)
 }
 
-func parse(args []string, stderr io.Writer) (job, error) {
-	j := job{lim: caps, opening: func(string) {}}
-	var held patterns
+// flags is a new command's flag set, with what its flags set.
+func flags(j *job, held *patterns, rf *runFlags, stderr io.Writer) *flag.FlagSet {
 	fl := flag.NewFlagSet("hatch release check", flag.ContinueOnError)
 	fl.SetOutput(stderr)
 	fl.Usage = func() {}
 	fl.StringVar(&j.dist, "dist", "", "the folder the release was built into")
 	fl.StringVar(&j.sums, "sums", "checksums.txt", "the checksum file's name in --dist")
-	fl.Var(&held, "held", "a pattern of names in --dist that must each have a line (repeatable; *.tar.gz and *.zip when none is given)")
+	fl.Var(held, "held", "a pattern of names in --dist that must each have a line (repeatable; *.tar.gz and *.zip when none is given)")
 	fl.BoolVar(&j.wrapped, "wrapped", false, "every entry is under the folder named as its archive")
+	rf.define(fl)
+	return fl
+}
+
+func parse(args []string, stderr io.Writer) (job, error) {
+	j := job{lim: caps, opening: func(string) {}}
+	var held patterns
+	var rf runFlags
+	fl := flags(&j, &held, &rf, stderr)
+	// A -- begins the program's arguments only when --run is given; otherwise it ends the flags, as
+	// it did before --run, and every word after it is an artifact.
+	var progArgs []string
+	if before, after, found, run := splitArgs(fl, args); found && run {
+		args, progArgs = before, after
+	}
 	words, err := interspersed(fl, args)
 	if err != nil {
 		return j, err
@@ -129,6 +160,10 @@ func parse(args []string, stderr io.Writer) (job, error) {
 	}
 	j.held = held
 	j.artifacts = words
+	goos, goarch := host()
+	if j.smoke, err = rf.spec(words, progArgs, goos, goarch); err != nil {
+		return j, err
+	}
 	return j, nil
 }
 
@@ -171,6 +206,7 @@ func run(ctx context.Context, j job, stdout, stderr io.Writer) int {
 		return exitRed
 	}
 
+	var smokeData []byte // the verified bytes of the archive --run names
 	red := 0
 	fail := func(format string, a ...any) {
 		red++
@@ -256,6 +292,18 @@ func run(ctx context.Context, j job, stdout, stderr io.Writer) int {
 			continue
 		}
 		fmt.Fprintf(stdout, "release: %s sha256 %s, %d entries\n", a, got, n)
+		if j.smoke != nil && a == j.smoke.artifact {
+			smokeData = data
+		}
+	}
+
+	if red == 0 && j.smoke != nil {
+		kind, _ := archiveKind(j.smoke.artifact)
+		if err := smoke(ctx, j.smoke, kind, smokeData, j.lim); err != nil {
+			fail("the artifact %s, run: %v", j.smoke.artifact, err)
+		} else {
+			fmt.Fprintf(stdout, "release: %s ran %s\n", j.smoke.artifact, j.smoke.member)
+		}
 	}
 
 	if red > 0 {
