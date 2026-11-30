@@ -8,17 +8,22 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/birdtable/go-proc/proc"
 )
 
 func git(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	full := append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + os.DevNull}, args...)
-	cmd := exec.Command("git", full...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull)
-	out, err := cmd.CombinedOutput()
+	gitPath, err := exec.LookPath("git")
 	if err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
+		t.Fatalf("git is not on PATH: %v", err)
+	}
+	res, err := proc.Run(t.Context(), proc.Cmd{Path: gitPath, Args: full, Dir: dir, Env: append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull), Timeout: time.Minute, MaxOutput: 1 << 24, Drain: proc.DefaultDrain})
+	out := append(res.Stdout, res.Stderr...)
+	if err != nil || res.Code != 0 {
+		t.Fatalf("git %v: %v, exit %d\n%s", args, err, res.Code, out)
 	}
 	return strings.TrimSpace(string(out))
 }

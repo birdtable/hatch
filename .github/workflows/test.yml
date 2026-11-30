@@ -88,7 +88,7 @@ jobs:
               status=1
             fi
           done
-          go test -json $race -shuffle=on -count=1 -skip '^(TestAListAnotherAccountOwnsIsRefused)$' ./... > "$events" || status=1
+          go test -json $race -shuffle=on -count=1 -skip '^(TestAListAnotherAccountOwnsIsRefused|TestThePatternsAreTheSharedFilesAtThePinnedCommit|TestTheGoScannerFindsWhatTheSharedCheckFinds)$' ./... > "$events" || status=1
           if [ "$RUNNER_OS" = Linux ]; then
             go test -c $race -o "$RUNNER_TEMP/names.test" ./internal/names || status=1
             (

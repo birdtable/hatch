@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/birdtable/go-proc/proc"
 )
 
 // publicTextDir is the folder of the shared public-text check, a checkout of birdtable/.github at PatternsSHA
@@ -58,10 +61,11 @@ func TestTheGoScannerFindsWhatTheSharedCheckFinds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("node is not on PATH: %v", err)
 	}
-	out, err := exec.Command(node, filepath.Join("testdata", "parity.mjs"), dir, file).Output()
-	if err != nil {
-		t.Fatalf("parity.mjs: %v", err)
+	res, err := proc.Run(t.Context(), proc.Cmd{Path: node, Args: []string{filepath.Join("testdata", "parity.mjs"), dir, file}, Env: os.Environ(), Dir: ".", Timeout: time.Minute, MaxOutput: 1 << 24, Drain: proc.DefaultDrain})
+	if err != nil || res.Code != 0 {
+		t.Fatalf("parity.mjs: %v, exit %d\n%s", err, res.Code, res.Stderr)
 	}
+	out := res.Stdout
 	hs, err := scan(mustClasses(t), corpus)
 	if err != nil {
 		t.Fatal(err)
