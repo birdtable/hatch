@@ -787,3 +787,18 @@ func TestTheGateTakesDirAndBeforeHeadAloneAndExitsTwoOtherwise(t *testing.T) {
 		}
 	}
 }
+
+// TestTheProgramsRunInTheEnvironmentTheGateIsGiven: go, git and apidiff each start in the environment the
+// gate was given, not the process's own. A GOFLAGS go does not take, given only to the gate, stops it
+// red, and the same tree with no such variable is green.
+func TestTheProgramsRunInTheEnvironmentTheGateIsGiven(t *testing.T) {
+	t.Parallel()
+	r := plant(t)
+	r.commit()
+	if code, out := r.gate(nil, ""); code != 0 {
+		t.Fatalf("the planted tree is red with the plain environment (exit %d):\n%s", code, out)
+	}
+	if code, out := r.gate([]string{"GOFLAGS=-nosuchflag"}, ""); code != 1 {
+		t.Errorf("the gate given GOFLAGS=-nosuchflag exits %d, want 1; its lines:\n%s", code, out)
+	}
+}
