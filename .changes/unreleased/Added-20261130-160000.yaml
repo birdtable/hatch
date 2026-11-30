@@ -1,0 +1,3 @@
+kind: Added
+body: 'hatch layers plants --table <layers.yaml> --lint <.golangci.yml> --plants <folder> --golangci-lint <path> [--system <goos>]... proves a module''s layer rows are red. The linter, with depguard alone, lints the planted packages, and each issue''s file, line and rule must be those of the want lines, no more and no fewer; the table''s rows, the lint file''s layers-<path> and layers-<path>-tests rules, the folders layers-no-row leaves out and the plant folders must name the same folders. With --system it then lints the module on each system, as hatch each does. The rows, the rules and the linter are the caller''s.'
+time: 2026-11-30T16:00:00.000000+01:00

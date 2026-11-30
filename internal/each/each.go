@@ -51,6 +51,9 @@ exit codes of hatch each:
 
 var systemForm = regexp.MustCompile(`^[a-z0-9]+(/[a-z0-9]+)?$`)
 
+// ValidSystem is whether v is a system as --system takes it: linux, or linux/arm64.
+func ValidSystem(v string) bool { return systemForm.MatchString(v) }
+
 type system struct{ goos, goarch string }
 
 func (s system) String() string {
@@ -87,7 +90,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	bad := false
 	seen := map[string]bool{}
 	fl.Func("system", "", func(v string) error {
-		if !systemForm.MatchString(v) || seen[v] {
+		if !ValidSystem(v) || seen[v] {
 			bad = true
 			return nil
 		}
