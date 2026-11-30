@@ -8,6 +8,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/birdtable/go-proc/proc"
 )
 
 // gitPath is the git on PATH, or ends the test where there is none.
@@ -20,10 +23,15 @@ func gitPath(t *testing.T) string {
 	return path
 }
 
-// isolated is the environment each gate and each git of a test runs in: the process's, with git's
-// system and global configuration left out so no account's setting reaches a planted repository.
+// isolated is the environment each gate and each git of a test runs in: the process's, less every
+// GIT_ variable (a hook gives git's own, GIT_DIR and GIT_INDEX_FILE among them, which would aim a
+// planted repository's git at the repository the test runs in), and with git's system and global
+// configuration left out so no account's setting reaches a planted repository.
 func isolated() []string {
-	return append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GOTOOLCHAIN=local") //nolint:forbidigo // the environment the test process has, which the gate's go and git need
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { //nolint:forbidigo // the environment the test process has, which the gate's go and git need
+		return strings.HasPrefix(strings.ToUpper(kv), "GIT_")
+	})
+	return append(env, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GOTOOLCHAIN=local")
 }
 
 // repo is a git repository a test planted, in a folder of its own.
@@ -98,12 +106,10 @@ func (r *repo) write(files map[string]string) {
 func (r *repo) git(args ...string) string {
 	r.t.Helper()
 	ident := []string{"-c", "user.name=apigate", "-c", "user.email=apigate@example.invalid", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"}
-	c := exec.CommandContext(r.t.Context(), gitPath(r.t), append(ident, args...)...) //nolint:gosec // G204: the host's git, with the test's own arguments
-	c.Dir = r.dir
-	c.Env = isolated()
-	b, err := c.CombinedOutput()
-	if err != nil {
-		r.t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, b)
+	res, err := proc.Run(r.t.Context(), proc.Cmd{Path: gitPath(r.t), Args: append(ident, args...), Dir: r.dir, Env: isolated(), Timeout: time.Minute, MaxOutput: 1 << 24})
+	b := append(res.Stdout, res.Stderr...)
+	if err != nil || res.Code != 0 {
+		r.t.Fatalf("git %s: %v, exit %d\n%s", strings.Join(args, " "), err, res.Code, b)
 	}
 	return string(b)
 }
