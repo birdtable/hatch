@@ -93,6 +93,23 @@ func TestAKeyInAFirstPushIsRefused(t *testing.T) {
 	}
 }
 
+// A checksum-shaped line in a .sum file anywhere but directly under tools/ is refused by the real gitleaks.
+//
+// What it costs when this fails: a key written in that shape, in any file named .sum, is published by a seed.
+func TestAChecksumLineOutsideToolsIsRefused(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the real gitleaks")
+	}
+	sum := "example.com/" + "token" + " v1.0.0 h1:" + "q7Yt2LmX9vRb4KcN8pWz3HsD6fJg1AeU5oTiPnBxCy0" + "=\n"
+	for _, name := range []string{"task.sum", "docs/task.sum", "docs/tools/task.sum", "tools/deep/task.sum"} {
+		dir, refs := unpushed(t, map[string]*string{name: holds(sum)})
+		code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+namesFile(t))
+		if code != 1 || !strings.Contains(out, "names ok") || !strings.Contains(out, "secrets refused") {
+			t.Errorf("%s: exit %d\nout %s\nerr %s", name, code, out, errb)
+		}
+	}
+}
+
 // A planted name is refused, in the one commit of a first push and in a file a later commit removed, with and
 // without the refs variable.
 //
