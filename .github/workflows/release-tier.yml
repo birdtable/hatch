@@ -2,8 +2,9 @@
 # tag's sha and reads it once, and its run id is the Release tier item. It is not run by a pull request, a
 # push or a tag. It holds no secret and no publish step, and its token reads the repository's contents alone.
 # Every tool is built from its pin in tools/*.mod through the public Go module proxy, and no budget row
-# applies on a hosted runner (budgets.yaml), so the job's timeout is what holds a slow run. The timeout is a
-# placeholder of 30 minutes until the first run after landing gives the figure. A dispatch run's own head is
+# applies on a hosted runner (budgets.yaml), so the job's timeout is what holds a slow run. It is 33 minutes:
+# about three times the slowest system's task release step in a green run (654 s, windows-latest), and above
+# the test task's 29 minute hang guard with the minutes that pass before it starts. A dispatch run's own head is
 # main, not the input, so the run says the commit it ran at: the input must be 40 lowercase hex characters,
 # the checkout must be at it, and the log and the step summary print it.
 name: release-tier
@@ -27,7 +28,7 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     name: release tier, ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 33
     env:
       GOPROXY: https://proxy.golang.org
     defaults:
