@@ -113,6 +113,7 @@ func TestTheShimRunsThePinnedToolAndRefusesWhatWouldStandInForIt(t *testing.T) {
 		"the same in a block":                       "require (\n\tgithub.com/birdtable/go-proc v0.24.1-0.20261130163556-3abcedc467a5 // birdtable/x v1.0.0\n)\n",
 		"the same after a byte that is no UTF-8":    "require github.com/birdtable/go-proc v0.24.1-0.20261130163556-3abcedc467a5 // \xff birdtable/x v1.0.0\n",
 		"the same after a NUL byte in a line ahead": "\x00\nrequire github.com/birdtable/go-proc v0.24.1-0.20261130163556-3abcedc467a5\n",
+		"an owner in another case":                  "tool github.com/Birdtable/hatch/cmd/hatch\n\nrequire github.com/Birdtable/hatch v0.14.1-0.20261130163556-3abcedc467a5\n",
 	} {
 		files := standIn()
 		files[PinPath] = "module x\n\ngo 1.24\n\n" + pin
