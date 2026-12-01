@@ -56,12 +56,22 @@ func TestJSONFileOnRedAndOnTimeout(t *testing.T) {
 
 	module(t, "func TestA(t *testing.T) { time.Sleep(time.Minute) }\n")
 	file = filepath.Join(t.TempDir(), "cut.json")
-	code, out, _ := run("--timeout", "2s", "--json", file, "-timeout", "5m", "./...")
-	if code != 1 || !strings.Contains(out, "red, timed out after 2s") {
+	// The build cache is warmed first, so the deadline ends a test that has started, not its build.
+	if code, out, errs := run("--timeout", "2m", "-run", "^$", "./..."); code != 1 {
+		t.Fatalf("warming run: code %d, out %q, err %q", code, out, errs)
+	}
+	code, out, _ := run("--timeout", "20s", "--json", file, "-timeout", "5m", "./...")
+	if code != 1 || !strings.Contains(out, "red, timed out after 20s") {
 		t.Fatalf("code %d, out %q", code, out)
 	}
-	if _, err := os.Stat(file); err != nil {
+	got, err := os.ReadFile(file)
+	if err != nil {
 		t.Fatalf("no file after a timeout: %v", err)
+	}
+	for _, want := range []string{`"Action":"run"`, `"Test":"TestA"`} {
+		if !strings.Contains(string(got), want) {
+			t.Fatalf("the cut stream lacks %s, printed before the end: %q", want, got)
+		}
 	}
 }
 
