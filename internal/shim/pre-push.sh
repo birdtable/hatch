@@ -12,4 +12,4 @@ if LC_ALL=C grep -aq '["`]' tools/hatch.mod || LC_ALL=C sed 's|//.*||' tools/hat
 	echo 'pre-push: refused: tools/hatch.mod must name each github.com/birdtable module unquoted, at a release vX.Y.Z' >&2
 	exit 2
 fi
-GOWORK=off exec go tool -modfile=tools/hatch.mod hatch hook pre-push "$@"
+GOWORK=off exec go tool -modfile=tools/hatch.mod hatch hook pre-push --remote="$1" --url="$2"

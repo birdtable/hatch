@@ -40,26 +40,16 @@ func pushCheck() builtin {
 	}
 }
 
-// shimmed is the call a pre-push line with no flag and no -- makes, as hatch's shim writes it, with git's remote
-// and url as its arguments, or false for any other line. The pin's two files are held, so the hatch that runs is
+// shimCall is the call of hatch's shim's pre-push line. The pin's two files are held, so the hatch that runs is
 // the one the pushed commit pins.
-func shimmed(args []string) (call, bool) {
-	if len(args) == 0 || len(args) > 3 || args[0] != "pre-push" {
-		return call{}, false
-	}
-	for _, a := range args[1:] {
-		if strings.HasPrefix(a, "-") {
-			return call{}, false
-		}
-	}
+func shimCall() call {
 	return call{
-		name:      args[0],
-		builtin:   true,
-		sources:   []string{shim.PinPath, shim.SumPath},
-		keep:      builtinKeep(),
-		timeout:   defaultTimeout,
-		remoteArg: args[1:],
-	}, true
+		name:    "pre-push",
+		builtin: true,
+		sources: []string{shim.PinPath, shim.SumPath},
+		keep:    builtinKeep(),
+		timeout: defaultTimeout,
+	}
 }
 
 // check runs the built-in push check on the tree at dir, with env: the pin there must be a release, then each
