@@ -68,7 +68,7 @@ func TestAFirstPushRunsEveryStepOverTheCommit(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d\nout %s\nerr %s", code, out, errb)
 	}
-	for _, want := range []string{"first push: origin holds no ref", "hooks ok", "public-text ok, 3 files and 1 commits", "names ok, 3 files and 1 commits", "secrets ok, first-push rules", "build ok, go build and go vet of 1 packages"} {
+	for _, want := range []string{"first push: origin holds no ref", "hooks ok", "public-text ok, 3 files and 1 commits", "names ok, 3 files and 1 commits", "secrets ok, first-push rules"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the report lacks %q:\n%s", want, out)
 		}

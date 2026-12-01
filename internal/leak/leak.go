@@ -11,7 +11,9 @@
 //	             regular expression a line, read without case; a name never prints
 //	secrets      hatch secrets over the range, with the gitleaks that tools/gitleaks.mod pins and, when the
 //	             base ref holds a root .gitleaks.toml, that file from the base ref as its --config
-//	build        go build and go vet of the packages the range changes, on this system
+//
+// No step builds, vets or tests the pushed packages: that is CI's. The one go run is the secrets step's go tool -n,
+// which builds the pinned gitleaks when go's cache does not hold it and names it.
 //
 // A first push, to a repository whose origin holds no ref (asked with git ls-remote when the base ref names no
 // commit, every pushed ref being new), has no range: each step reads everything reachable from the pushed commit,
@@ -20,7 +22,7 @@
 //
 // Built on: the standard library, internal/gitrun, internal/secrets, github.com/dlclark/regexp2
 // (ECMAScript mode, for the lookbehind the shared patterns use) and go-proc's proc.Run.
-// Adds: the pushed range, the changed packages, and the refusal of anything it cannot read: no variable, a base
+// Adds: the pushed range, and the refusal of anything it cannot read: no variable, a base
 // that is no commit, a pushed commit that is not the run's HEAD, and a pattern that runs past its time are exit 2,
 // never a pass.
 // Configured by: the caller, in the flags of the Taskfile's line, and the variables the hook keeps.
@@ -35,7 +37,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -63,7 +64,7 @@ const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--ti
   --timeout         how long each program run may take (30m by default)
 
 hatch leak runs at a push, from the pre-push task, and reads the pushed refs from HATCH_HOOK_REFS, or, with it unset, checks HEAD against its merge base with --base-ref. It runs the
-hooks, public-text, names, secrets and build steps and prints one line for each. A change under hooks/ is
+hooks, public-text, names and secrets steps and prints one line for each. A change under hooks/ is
 refused unless HATCH_ALLOW_HOOKS=1 is set on the push, and then the files it allowed are printed. A hooks
 file whose mode and content equal the base ref's, as last fetched, is left out and named; with a base ref
 that is no commit, a push that lists a hooks file is exit 2.
@@ -156,7 +157,7 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	for _, step := range []struct {
 		name string
 		run  func(*runner, []span, string, string) (int, string)
-	}{{"hooks", (*runner).hooks}, {"public-text", (*runner).publicText}, {"names", (*runner).names}, {"secrets", (*runner).secrets}, {"build", (*runner).build}} {
+	}{{"hooks", (*runner).hooks}, {"public-text", (*runner).publicText}, {"names", (*runner).names}, {"secrets", (*runner).secrets}} {
 		code, line := step.run(r, spans, head, list)
 		if code != exitOK {
 			fmt.Fprintf(stderr, "hatch leak: %s: %s\n", step.name, line)
@@ -621,154 +622,8 @@ func (r *runner) gitleaks() (string, error) {
 	return bin, nil
 }
 
-// moduleOf is the folder, slash-separated and relative to the tree's top, of the module a folder belongs to: the
-// nearest folder at or above it that holds a go.mod, never above the top. A tree with no go.mod up to the top gives
-// the top ("."), where go says so itself.
-func (r *runner) moduleOf(dir string) string {
-	for dir != "." && dir != "/" && dir != "" {
-		if st, err := os.Stat(filepath.Join(r.top, filepath.FromSlash(dir), "go.mod")); err == nil && st.Mode().IsRegular() {
-			return dir
-		}
-		dir = path.Dir(dir)
-	}
-	return "."
-}
-
-// modPkgs is what one module's run builds: every package of it, or the folders the ranges change in it.
-type modPkgs struct {
-	all  bool
-	dirs map[string]bool
-}
-
-// build runs go build and go vet over the packages the ranges change, once for each module they change, in the
-// module's own folder with GOWORK=off and -mod=readonly, so a nested module (a folder with a go.mod of its own,
-// which is not a package of the root module) resolves from its own go.mod and go.sum.
-func (r *runner) build(spans []span, _, _ string) (int, string) {
-	mods := map[string]*modPkgs{}
-	of := func(m string) *modPkgs {
-		if mods[m] == nil {
-			mods[m] = &modPkgs{dirs: map[string]bool{}}
-		}
-		return mods[m]
-	}
-	for _, s := range spans {
-		out, err := r.git.Out(r.ctx, r.top, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--diff-filter=ACMRT", s.base, s.head)
-		if err != nil {
-			return exitError, fmt.Sprintf("the range's files cannot be read: %v", gitrun.Bare(err))
-		}
-		for _, f := range strings.Split(out, "\x00") {
-			switch base := path.Base(f); {
-			case f == "":
-			case base == "go.mod" || base == "go.sum":
-				of(r.moduleOf(path.Dir(f))).all = true
-			case base == "go.work" || base == "go.work.sum" || strings.HasPrefix(f, "tools/") && strings.HasSuffix(f, ".mod"):
-				of(".").all = true
-			case strings.HasSuffix(f, ".go"):
-				d := path.Dir(f)
-				if st, err := os.Stat(filepath.Join(r.top, filepath.FromSlash(d))); err != nil || !st.IsDir() {
-					continue
-				}
-				of(r.moduleOf(d)).dirs[d] = true
-			}
-		}
-	}
-	names := make([]string, 0, len(mods))
-	for m := range mods {
-		names = append(names, m)
-	}
-	sort.Strings(names)
-	total := 0
-	for _, m := range names {
-		var pkgs, built []string
-		if mods[m].all {
-			pkgs = []string{"./..."}
-			built = pkgs
-		} else {
-			for d := range mods[m].dirs {
-				rel := "./" + d
-				if d == m {
-					rel = "."
-				} else if m != "." {
-					rel = "./" + strings.TrimPrefix(d, m+"/")
-				}
-				src, tests, err := r.filesOf(m, rel)
-				if err != nil {
-					return exitError, "go list" + moduleWhere(m) + ": " + err.Error()
-				}
-				if src || tests {
-					pkgs = append(pkgs, rel)
-				}
-				if src {
-					built = append(built, rel)
-				}
-			}
-			sort.Strings(pkgs)
-			sort.Strings(built)
-		}
-		total += len(pkgs)
-		for _, verb := range []string{"build", "vet"} {
-			use := pkgs
-			if verb == "build" {
-				use = built
-			}
-			if len(use) == 0 {
-				continue
-			}
-			args := []string{"-C", filepath.Join(r.top, filepath.FromSlash(m)), verb}
-			if verb == "build" && len(use) == 1 {
-				main, err := r.oneMain(m, use[0])
-				if err != nil {
-					return exitError, "go list" + moduleWhere(m) + ": " + err.Error()
-				}
-				if main {
-					// go build writes a lone main package's program into the module's folder, so it goes to a
-					// folder of the step's own, removed when the step returns.
-					out, err := os.MkdirTemp("", "hatch-leak-build-")
-					if err != nil {
-						return exitError, err.Error()
-					}
-					defer func() { _ = os.RemoveAll(out) }()
-					args = append(args, "-o", filepath.Join(out, "program"))
-				}
-			}
-			res, err := r.goRunIn(r.top, []string{"GOWORK=off", "GOFLAGS=-mod=readonly"}, append(args, use...)...)
-			if err == nil {
-				continue
-			}
-			where := moduleWhere(m)
-			text := strings.TrimSpace(string(res.Stdout) + string(res.Stderr))
-			if text == "" {
-				text = err.Error()
-			}
-			var ended proc.Ended
-			if errors.As(err, &ended) || res.Code == 0 {
-				return exitError, "go " + verb + where + ": " + err.Error()
-			}
-			return exitRefused, "go " + verb + " refused" + where + ":\n" + text
-		}
-	}
-	if total == 0 {
-		return exitOK, ", no Go package changed"
-	}
-	return exitOK, fmt.Sprintf(", go build and go vet of %d packages in modules %s", total, strings.Join(names, ", "))
-}
-
-// oneMain says whether pattern, in module m, names one package go build would build and that package is a main one.
-// A package with no non-test file for this system is none, as go build leaves it out.
-func (r *runner) oneMain(m, pattern string) (bool, error) {
-	res, err := r.goRunIn(r.top, []string{"GOWORK=off", "GOFLAGS=-mod=readonly"}, "-C", filepath.Join(r.top, filepath.FromSlash(m)), "list", "-e", "-f", "{{if or .GoFiles .CgoFiles}}{{.Name}}{{end}}", pattern)
-	if err != nil {
-		return false, fmt.Errorf("%v: %s", err, strings.TrimSpace(string(res.Stderr)))
-	}
-	return slices.Equal(strings.Fields(string(res.Stdout)), []string{"main"}), nil
-}
-
-// goRun runs go with args in the tree's top; a non-zero exit is an error, with the result.
-func (r *runner) goRun(args ...string) (proc.Result, error) {
-	return r.goRunIn(r.top, nil, args...)
-}
-
-// goRunIn runs go with args in dir. Each name set in extra replaces the caller's value of it, in any case.
+// goRunIn runs go with args in dir. Each name set in extra replaces the caller's value of it, in any case. A
+// non-zero exit is an error, with the result.
 func (r *runner) goRunIn(dir string, extra []string, args ...string) (proc.Result, error) {
 	gp, err := goPath()
 	if err != nil {
@@ -785,11 +640,7 @@ func (r *runner) goRunIn(dir string, extra []string, args ...string) (proc.Resul
 	env = append(env, extra...)
 	res, err := proc.Run(r.ctx, ending.Graced(proc.Cmd{Path: gp, Args: args, Dir: dir, Env: env, Timeout: r.timeout, Drain: 10 * time.Second, MaxOutput: 1 << 26}))
 	if err == nil && res.Code != 0 {
-		verb := args[0]
-		if verb == "-C" && len(args) > 2 {
-			verb = args[2]
-		}
-		err = fmt.Errorf("go %s exited %d", verb, res.Code)
+		err = fmt.Errorf("go %s exited %d", args[0], res.Code)
 	}
 	return res, err
 }
@@ -835,27 +686,4 @@ func (r *runner) tagTexts(obj string) ([]string, error) {
 		obj = next
 	}
 	return nil, errors.New("a pushed tag names tags more than 16 deep")
-}
-
-// moduleWhere is " in module <m>" for a nested module and nothing for the top.
-func moduleWhere(m string) string {
-	if m == "." {
-		return ""
-	}
-	return " in module " + m
-}
-
-// filesOf says whether the folder rel of module m holds, for this system, a non-test Go file (src) and a test file
-// (tests). go build refuses a folder with no non-test file, and go build and go vet both refuse one whose files are
-// all left out by build constraints, so each is run only on a folder that holds files for it.
-func (r *runner) filesOf(m, rel string) (src, tests bool, err error) {
-	res, err := r.goRunIn(r.top, []string{"GOWORK=off", "GOFLAGS=-mod=readonly"}, "-C", filepath.Join(r.top, filepath.FromSlash(m)), "list", "-e", "-f", "{{len .GoFiles}} {{len .CgoFiles}} {{len .TestGoFiles}} {{len .XTestGoFiles}}", rel)
-	if err != nil {
-		return false, false, fmt.Errorf("%v: %s", err, strings.TrimSpace(string(res.Stderr)))
-	}
-	var g, c, tg, xt int
-	if _, err := fmt.Sscan(string(res.Stdout), &g, &c, &tg, &xt); err != nil {
-		return false, false, fmt.Errorf("the files of %s cannot be read: %v", rel, err)
-	}
-	return g+c > 0, tg+xt > 0, nil
 }
