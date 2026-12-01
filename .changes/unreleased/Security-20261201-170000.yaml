@@ -1,4 +1,0 @@
-kind: Security
-body: >-
-  hatch hook pre-push takes git's remote name and URL only as --remote="$1" and --url="$2", and refuses a value that starts with "-". A remote named like a flag was read as one. Hooks that pass "$@" stop working: change hooks/pre-push in the same commit that moves the pin. A pre-push line with a task now needs both flags. The shim hatch hook shim prints changed to match; its SHA-256 is a8ce21b0bc10b03e761dc07300efbdcf3705c892cf6a90e576c08858178dd4ea. A clone armed with hatch hook arm refuses the one push that rebuilds its hatch across this change; push again.
-time: 2026-12-01T17:00:00Z
