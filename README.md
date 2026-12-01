@@ -130,9 +130,9 @@ hatch asks little of your module. Its direct requirements are:
 
 - [go-proc](https://github.com/birdtable/go-proc) starts every program hatch runs, in a tree it can kill, and reads the load.
 - [go-files](https://github.com/birdtable/go-files) lists a tree by handle, without following a link, reads a trusted file, places a fetched program whole, and makes a throwaway tree's fresh folder and its link to the tools.
-- [go.yaml.in/yaml/v3](https://pkg.go.dev/go.yaml.in/yaml/v3) reads the layer table for `layers`, the pins file for `hatch tools`, and the Taskfile in hatch's own tests.
+- [go.yaml.in/yaml/v3](https://pkg.go.dev/go.yaml.in/yaml/v3) reads the layer table for `layers`, the lint file for `hatch layers plants`, the pins file for `hatch tools`, and the Taskfile in hatch's own tests.
 - [go-testkit/taskfile](https://github.com/birdtable/go-testkit) reads the Taskfile in hatch's own tests.
-- [golang.org/x/mod](https://pkg.go.dev/golang.org/x/mod) tells a pseudo-version from a release for `hatch age`.
+- [golang.org/x/mod](https://pkg.go.dev/golang.org/x/mod) tells a pseudo-version from a release for `hatch age`, and reads the pinned modfile (`tools/hatch.mod` by default) for `hatch hook arm`.
 - [dlclark/regexp2](https://github.com/dlclark/regexp2) reads the shared public-text patterns, which are JavaScript regular expressions, for `hatch leak`.
 - [gotest.tools/gotestsum](https://pkg.go.dev/gotest.tools/gotestsum) reads the events of `go test -json` for `hatch tests`.
 
