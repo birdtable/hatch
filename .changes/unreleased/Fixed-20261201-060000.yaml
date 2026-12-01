@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'hatch leak''s build step writes nothing in the pushed tree. Before, when the packages it built in a module were one main package, go build wrote that program into the module''s folder; it now goes to a temporary folder the step removes.'
-time: 2026-12-01T06:00:00.000000Z
