@@ -1,10 +1,11 @@
+//go:build !windows
+
 package main
 
 import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,8 @@ printf '%s\n' "$unformatted" >&2
 exit 1
 `
 
+// Neither test is built on Windows: git runs the hook there with its own sh, which is not on PATH for the second.
+//
 // A commit runs gofmt and no more: go vet and go test are CI's.
 //
 // What it costs when this fails: every commit starts a build or a test run on the committer's machine.
@@ -56,9 +59,6 @@ func TestThePreCommitHookRunsGofmtAlone(t *testing.T) {
 // What it costs when this fails: an unformatted file is committed, or no commit can be made.
 func TestThePreCommitHookRefusesAnUnformattedStagedFile(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("git runs the hook with its own sh, which is not on PATH here")
-	}
 	hook, err := filepath.Abs("../../hooks/pre-commit")
 	if err != nil {
 		t.Fatal(err)
