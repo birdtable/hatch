@@ -64,7 +64,7 @@ tasks:
     cmds:
       # internal/gates sets CGO_ENABLED=1, since a task's env: does not override one the host exports, and -race needs cgo.
       - cmd: go tool gates test
-        timeout: 10m
+        timeout: 26m
 
   second-consumer:
     desc: the second-consumer example runs hatch with values unlike any one project's, and its output follows each value

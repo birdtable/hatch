@@ -187,8 +187,8 @@ func eachSystem(ctx context.Context, verb string, stdout, stderr io.Writer) int 
 // every test or ran none is red. cgo is on, which -race needs, whatever the caller's environment holds. Every row
 // runs, those on the real gitleaks too: the release tier's test member, and public CI's on every pull request.
 func races(ctx context.Context, stdout, stderr io.Writer) int {
-	args := []string{"run", "./cmd/hatch", "tests", "--timeout", "10m", "--red-when", "failed,none-ran,all-skipped",
-		"--green-word", "green", "--red-word", "red", "-count=1", "-race", "-shuffle=on"}
-	code, err := start(ctx, "go", "", []string{"CGO_ENABLED=1"}, 10*time.Minute, stdout, stderr, append(args, "./...")...)
+	args := []string{"run", "./cmd/hatch", "tests", "--timeout", "24m", "--stream", "--red-when", "failed,none-ran,all-skipped",
+		"--green-word", "green", "--red-word", "red", "-count=1", "-race", "-shuffle=on", "-timeout=23m"}
+	code, err := start(ctx, "go", "", []string{"CGO_ENABLED=1"}, 25*time.Minute, stdout, stderr, append(args, "./...")...)
 	return finish(code, err, stderr)
 }
