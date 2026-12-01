@@ -76,17 +76,23 @@ const (
 )
 
 const usage = `usage: hatch hook pre-commit [--keep <names>] [--tools <folder>] [--timeout <duration>] -- <task> [args]
-       hatch hook pre-push [remote [url]] --sources <paths> [--keep <names>] [--tools <folder>] [--full-when <ref>]
-                           [--isolated] [--merges-into <ref>] [--prepare <arg>] [--timeout <duration>] -- <task> [args]
-       hatch hook pre-push [remote [url]]
+       hatch hook pre-push --remote=<name> --url=<url> --sources <paths> [--keep <names>] [--tools <folder>]
+                           [--full-when <ref>] [--isolated] [--merges-into <ref>] [--prepare <arg>]
+                           [--timeout <duration>] -- <task> [args]
+       hatch hook pre-push [--remote=<name> --url=<url>]
        hatch hook arm [--hooks <folder>] [--from <ref>] [--tool <modfile>]
        hatch hook armed [--hooks <folder>] [--from <ref>] [--tool <modfile>]
        hatch hook shim
 
-A hook is one committed line: exec <hatch> hook pre-push "$@" --sources ... -- <task> [args].
+A hook is one committed line:
+exec <hatch> hook pre-push --remote="$1" --url="$2" --sources ... -- <task> [args].
 The task runs at the top of the work tree, with no stdin.
 
-pre-push with no flag and no -- is the built-in push check, as the shim hatch hook shim prints runs
+git's remote name and url are taken only as the values of --remote and --url, each in one argument
+with =, and a value that starts with - is refused. A remote may be named like a flag, so a line that
+passes them bare, as "$@" does, is refused.
+
+pre-push with no other flag and no -- is the built-in push check, as the shim hatch hook shim prints runs
 it. It holds each pushed commit to the checkout's tools/hatch.mod, tools/hatch.sum and hook file,
 keeps GRAGAS_NAMES_FILE, HATCH_ALLOW_HOOKS and HATCH_MOUNTS besides the allowlist, and on each
 pushed tree refuses a tools/hatch.mod that is no release pin (a replace, or hatch or another
@@ -179,41 +185,40 @@ var errUsage = errors.New("usage")
 
 // call is what the hook line asks for.
 type call struct {
-	name      string
-	task      []string
-	sources   []string
-	keep      []string
-	tools     string
-	fullWhen  string
-	isolated  bool
-	merges    string // --merges-into's ref
-	prepare   string
-	timeout   time.Duration
-	remoteArg []string
-	builtin   bool // no task: hatch's own push check, as the shim runs it
+	name     string
+	task     []string
+	sources  []string
+	keep     []string
+	tools    string
+	fullWhen string
+	isolated bool
+	merges   string // --merges-into's ref
+	prepare  string
+	timeout  time.Duration
+	builtin  bool // no task: hatch's own push check, as the shim runs it
 }
 
-// parse reads the hook line: the hook's name, its flags and git's arguments
-// in any order, then -- and the task. git passes pre-push the remote's name
-// and url, which it does not read, and pre-commit nothing. A pre-push line with
-// neither is the shim's.
+// parse reads the hook line: the hook's name and its flags, then -- and the
+// task. git passes pre-push the remote's name and url, which hatch takes only
+// as the values of --remote and --url and does not otherwise read: a remote may
+// be named like a flag, so no argument of git's stands bare. A pre-push line
+// with no task and no other flag is the shim's.
 func parse(args []string) (call, error) {
-	if c, ok := shimmed(args); ok {
-		return c, nil
-	}
 	var c call
 	if len(args) == 0 || (args[0] != "pre-commit" && args[0] != "pre-push") {
 		return c, errUsage
 	}
 	c.name = args[0]
-	sep := slices.Index(args, "--")
-	if sep < 0 || sep == len(args)-1 {
-		return c, errors.New("the task is given after --, and none is")
+	line := args[1:]
+	sep := slices.Index(line, "--")
+	if sep >= 0 {
+		line, c.task = line[:sep], line[sep+1:]
 	}
-	c.task = args[sep+1:]
 	fl := flag.NewFlagSet("hook", flag.ContinueOnError)
 	fl.SetOutput(io.Discard)
-	var sources, keep string
+	var remote, url, sources, keep string
+	fl.StringVar(&remote, "remote", "", "")
+	fl.StringVar(&url, "url", "", "")
 	fl.StringVar(&sources, "sources", "", "")
 	fl.StringVar(&keep, "keep", "", "")
 	fl.StringVar(&c.tools, "tools", "", "")
@@ -222,23 +227,32 @@ func parse(args []string) (call, error) {
 	fl.StringVar(&c.merges, "merges-into", "", "")
 	fl.StringVar(&c.prepare, "prepare", "", "")
 	fl.DurationVar(&c.timeout, "timeout", defaultTimeout, "")
-	for rest := args[1:sep]; ; {
-		if err := fl.Parse(rest); err != nil {
-			return c, errUsage
-		}
-		if fl.NArg() == 0 {
-			break
-		}
-		c.remoteArg = append(c.remoteArg, fl.Arg(0))
-		rest = fl.Args()[1:]
+	if err := fl.Parse(line); err != nil {
+		return c, errUsage
+	}
+	given := map[string]bool{}
+	fl.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	switch {
+	case c.name == "pre-commit" && fl.NArg() > 0:
+		return c, errors.New("pre-commit takes no argument")
+	case fl.NArg() > 0:
+		return c, errors.New(`pre-push takes no bare argument: git's remote and url are given as --remote="$1" --url="$2"`)
+	case strings.HasPrefix(remote, "-") || strings.HasPrefix(url, "-"):
+		return c, errors.New("--remote and --url are git's remote name and url, and one that starts with - is refused: rename the remote")
+	}
+	// The shim's line: nothing but git's two values, each in one argument, or nothing at all.
+	if sep < 0 && c.name == "pre-push" && len(line) == len(given) &&
+		(len(given) == 0 || len(given) == 2 && given["remote"] && given["url"]) {
+		return shimCall(), nil
 	}
 	switch {
-	case c.name == "pre-commit" && len(c.remoteArg) > 0:
-		return c, errors.New("pre-commit takes no argument")
-	case c.name == "pre-push" && len(c.remoteArg) > 2:
-		return c, errors.New("pre-push takes git's remote and url, and nothing more")
-	case c.name == "pre-commit" && (sources != "" || c.fullWhen != "" || c.isolated || c.merges != "" || c.prepare != ""):
-		return c, errors.New("--sources, --full-when, --isolated, --merges-into and --prepare are pre-push's")
+	case len(c.task) == 0:
+		return c, errors.New("the task is given after --, and none is")
+	case c.name == "pre-commit" && (given["remote"] || given["url"] || sources != "" || c.fullWhen != "" || c.isolated || c.merges != "" || c.prepare != ""):
+		return c, errors.New("--remote, --url, --sources, --full-when, --isolated, --merges-into and --prepare are pre-push's")
+	// Both, so that a line passing git's arguments bare is refused even when each reads as a flag.
+	case c.name == "pre-push" && !(given["remote"] && given["url"]):
+		return c, errors.New(`pre-push needs --remote="$1" and --url="$2", git's remote and url`)
 	case strings.HasPrefix(c.merges, "-"):
 		return c, errors.New("--merges-into names a ref, and none starts with -")
 	case c.name == "pre-push" && sources == "":
