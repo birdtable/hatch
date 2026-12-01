@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/birdtable/go-proc/proc"
+	"github.com/birdtable/hatch/internal/gittest"
 )
 
 // gitPath is the git on PATH, or ends the test where there is none.
@@ -48,7 +49,7 @@ type repo struct {
 func plant(t *testing.T) *repo {
 	t.Helper()
 	r := &repo{t: t, dir: t.TempDir()}
-	r.git("init", "--quiet", "--ref-format=files", "--initial-branch=main")
+	gittest.Init(t, r.dir, "--ref-format=files", "--initial-branch=main")
 	files := map[string]string{
 		".gitattributes":  "* text eol=lf\n",
 		"go.mod":          "module example.com/m\n\n" + goLine(t) + "\n",
@@ -107,7 +108,7 @@ func (r *repo) write(files map[string]string) {
 // git runs git with args at the top and is its output, failing the test where git fails.
 func (r *repo) git(args ...string) string {
 	r.t.Helper()
-	ident := []string{"-c", "user.name=apigate", "-c", "user.email=apigate@example.invalid", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"}
+	ident := []string{"-c", "user.name=apigate", "-c", "user.email=apigate@example.invalid", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"}
 	res, err := proc.Run(r.t.Context(), proc.Cmd{Path: gitPath(r.t), Args: append(ident, args...), Dir: r.dir, Env: isolated(), Timeout: time.Minute, MaxOutput: 1 << 24})
 	b := append(res.Stdout, res.Stderr...)
 	if err != nil || res.Code != 0 {
@@ -321,6 +322,7 @@ func TestEachCheckOfTheGateIsRedUnderItsBreak(t *testing.T) {
 				r.commit()
 				clone := filepath.Join(r.t.TempDir(), "clone")
 				r.git("clone", "--quiet", "--depth=1", "file:///"+strings.TrimPrefix(filepath.ToSlash(r.dir), "/"), clone)
+				gittest.Quiet(r.t, clone)
 				r.dir = clone
 			},
 			code:  1,

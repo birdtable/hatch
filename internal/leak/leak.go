@@ -536,10 +536,36 @@ func (r *runner) gitleaks() (string, error) {
 	return bin, nil
 }
 
-// build runs go build and go vet over the packages the ranges change.
+// moduleOf is the folder, slash-separated and relative to the tree's top, of the module a folder belongs to: the
+// nearest folder at or above it that holds a go.mod, never above the top. A tree with no go.mod up to the top gives
+// the top ("."), where go says so itself.
+func (r *runner) moduleOf(dir string) string {
+	for dir != "." && dir != "/" && dir != "" {
+		if st, err := os.Stat(filepath.Join(r.top, filepath.FromSlash(dir), "go.mod")); err == nil && st.Mode().IsRegular() {
+			return dir
+		}
+		dir = path.Dir(dir)
+	}
+	return "."
+}
+
+// modPkgs is what one module's run builds: every package of it, or the folders the ranges change in it.
+type modPkgs struct {
+	all  bool
+	dirs map[string]bool
+}
+
+// build runs go build and go vet over the packages the ranges change, once for each module they change, in the
+// module's own folder with GOWORK=off and -mod=readonly, so a nested module (a folder with a go.mod of its own,
+// which is not a package of the root module) resolves from its own go.mod and go.sum.
 func (r *runner) build(spans []span, _, _ string) (int, string) {
-	dirs := map[string]bool{}
-	all := false
+	mods := map[string]*modPkgs{}
+	of := func(m string) *modPkgs {
+		if mods[m] == nil {
+			mods[m] = &modPkgs{dirs: map[string]bool{}}
+		}
+		return mods[m]
+	}
 	for _, s := range spans {
 		out, err := r.git.Out(r.ctx, r.top, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--diff-filter=ACMRT", s.base, s.head)
 		if err != nil {
@@ -548,43 +574,82 @@ func (r *runner) build(spans []span, _, _ string) (int, string) {
 		for _, f := range strings.Split(out, "\x00") {
 			switch base := path.Base(f); {
 			case f == "":
-			case base == "go.mod" || base == "go.sum" || base == "go.work" || base == "go.work.sum" || strings.HasPrefix(f, "tools/") && strings.HasSuffix(f, ".mod"):
-				all = true
+			case base == "go.mod" || base == "go.sum":
+				of(r.moduleOf(path.Dir(f))).all = true
+			case base == "go.work" || base == "go.work.sum" || strings.HasPrefix(f, "tools/") && strings.HasSuffix(f, ".mod"):
+				of(".").all = true
 			case strings.HasSuffix(f, ".go"):
-				dirs[path.Dir(f)] = true
+				d := path.Dir(f)
+				if st, err := os.Stat(filepath.Join(r.top, filepath.FromSlash(d))); err != nil || !st.IsDir() {
+					continue
+				}
+				of(r.moduleOf(d)).dirs[d] = true
 			}
 		}
 	}
-	var pkgs []string
-	switch {
-	case all:
-		pkgs = []string{"./..."}
-	default:
-		for d := range dirs {
-			if st, err := os.Stat(filepath.Join(r.top, filepath.FromSlash(d))); err != nil || !st.IsDir() {
+	names := make([]string, 0, len(mods))
+	for m := range mods {
+		names = append(names, m)
+	}
+	sort.Strings(names)
+	total := 0
+	for _, m := range names {
+		var pkgs, built []string
+		if mods[m].all {
+			pkgs = []string{"./..."}
+			built = pkgs
+		} else {
+			for d := range mods[m].dirs {
+				rel := "./" + d
+				if d == m {
+					rel = "."
+				} else if m != "." {
+					rel = "./" + strings.TrimPrefix(d, m+"/")
+				}
+				src, tests, err := r.filesOf(m, rel)
+				if err != nil {
+					return exitError, "go list" + moduleWhere(m) + ": " + err.Error()
+				}
+				if src || tests {
+					pkgs = append(pkgs, rel)
+				}
+				if src {
+					built = append(built, rel)
+				}
+			}
+			sort.Strings(pkgs)
+			sort.Strings(built)
+		}
+		total += len(pkgs)
+		for _, verb := range []string{"build", "vet"} {
+			use := pkgs
+			if verb == "build" {
+				use = built
+			}
+			if len(use) == 0 {
 				continue
 			}
-			pkgs = append(pkgs, "./"+d)
-		}
-		sort.Strings(pkgs)
-	}
-	if len(pkgs) == 0 {
-		return exitOK, ", no Go package changed"
-	}
-	for _, verb := range []string{"build", "vet"} {
-		if res, err := r.goRun(append([]string{verb}, pkgs...)...); err != nil {
+			args := append([]string{"-C", filepath.Join(r.top, filepath.FromSlash(m)), verb}, use...)
+			res, err := r.goRunIn(r.top, []string{"GOWORK=off", "GOFLAGS=-mod=readonly"}, args...)
+			if err == nil {
+				continue
+			}
+			where := moduleWhere(m)
 			text := strings.TrimSpace(string(res.Stdout) + string(res.Stderr))
 			if text == "" {
 				text = err.Error()
 			}
 			var ended proc.Ended
 			if errors.As(err, &ended) || res.Code == 0 {
-				return exitError, "go " + verb + ": " + err.Error()
+				return exitError, "go " + verb + where + ": " + err.Error()
 			}
-			return exitRefused, "go " + verb + " refused:\n" + text
+			return exitRefused, "go " + verb + " refused" + where + ":\n" + text
 		}
 	}
-	return exitOK, fmt.Sprintf(", go build and go vet of %d packages", len(pkgs))
+	if total == 0 {
+		return exitOK, ", no Go package changed"
+	}
+	return exitOK, fmt.Sprintf(", go build and go vet of %d packages in modules %s", total, strings.Join(names, ", "))
 }
 
 // goRun runs go with args in the tree's top; a non-zero exit is an error, with the result.
@@ -609,7 +674,11 @@ func (r *runner) goRunIn(dir string, extra []string, args ...string) (proc.Resul
 	env = append(env, extra...)
 	res, err := proc.Run(r.ctx, ending.Graced(proc.Cmd{Path: gp, Args: args, Dir: dir, Env: env, Timeout: r.timeout, Drain: 10 * time.Second, MaxOutput: 1 << 26}))
 	if err == nil && res.Code != 0 {
-		err = fmt.Errorf("go %s exited %d", args[0], res.Code)
+		verb := args[0]
+		if verb == "-C" && len(args) > 2 {
+			verb = args[2]
+		}
+		err = fmt.Errorf("go %s exited %d", verb, res.Code)
 	}
 	return res, err
 }
@@ -655,4 +724,27 @@ func (r *runner) tagTexts(obj string) ([]string, error) {
 		obj = next
 	}
 	return nil, errors.New("a pushed tag names tags more than 16 deep")
+}
+
+// moduleWhere is " in module <m>" for a nested module and nothing for the top.
+func moduleWhere(m string) string {
+	if m == "." {
+		return ""
+	}
+	return " in module " + m
+}
+
+// filesOf says whether the folder rel of module m holds, for this system, a non-test Go file (src) and a test file
+// (tests). go build refuses a folder with no non-test file, and go build and go vet both refuse one whose files are
+// all left out by build constraints, so each is run only on a folder that holds files for it.
+func (r *runner) filesOf(m, rel string) (src, tests bool, err error) {
+	res, err := r.goRunIn(r.top, []string{"GOWORK=off", "GOFLAGS=-mod=readonly"}, "-C", filepath.Join(r.top, filepath.FromSlash(m)), "list", "-e", "-f", "{{len .GoFiles}} {{len .CgoFiles}} {{len .TestGoFiles}} {{len .XTestGoFiles}}", rel)
+	if err != nil {
+		return false, false, fmt.Errorf("%v: %s", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	var g, c, tg, xt int
+	if _, err := fmt.Sscan(string(res.Stdout), &g, &c, &tg, &xt); err != nil {
+		return false, false, fmt.Errorf("the files of %s cannot be read: %v", rel, err)
+	}
+	return g+c > 0, tg+xt > 0, nil
 }

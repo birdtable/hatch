@@ -75,8 +75,8 @@ const (
 const usage = `usage: hatch hook pre-commit [--keep <names>] [--tools <folder>] [--timeout <duration>] -- <task> [args]
        hatch hook pre-push [remote [url]] --sources <paths> [--keep <names>] [--tools <folder>] [--full-when <ref>]
                            [--isolated] [--merges-into <ref>] [--prepare <arg>] [--timeout <duration>] -- <task> [args]
-       hatch hook arm [--hooks <folder>] [--from <ref>]
-       hatch hook armed [--hooks <folder>] [--from <ref>]
+       hatch hook arm [--hooks <folder>] [--from <ref>] [--tool <modfile>]
+       hatch hook armed [--hooks <folder>] [--from <ref>] [--tool <modfile>]
 
 A hook is one committed line: exec <hatch> hook pre-push "$@" --sources ... -- <task> [args].
 The task runs at the top of the work tree, with no stdin.

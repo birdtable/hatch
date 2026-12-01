@@ -21,6 +21,7 @@ import (
 	"github.com/birdtable/go-proc/proc"
 
 	"github.com/birdtable/hatch/internal/gitrun"
+	"github.com/birdtable/hatch/internal/gittest"
 )
 
 const zero = "0000000000000000000000000000000000000000"
@@ -156,7 +157,7 @@ type tree struct {
 func newTree(t *testing.T, cfg standinCfg) tree {
 	t.Helper()
 	tr := tree{top: t.TempDir()}
-	gitT(t, tr.top, "init", "-q", "-b", "topic")
+	gittest.Init(t, tr.top, "-b", "topic")
 	put(t, tr.top, "hooks/pre-push", "the hook\n")
 	put(t, tr.top, "tools.mod", "the pin\n")
 	put(t, tr.top, "a.txt", "one\n")
@@ -1152,8 +1153,7 @@ func put(t *testing.T, dir, name, body string) {
 // gitArgs are the settings every test git call gets: an author, no signing, no
 // background work, and no hook of the test repository's own.
 func gitArgs(args []string) []string {
-	return append([]string{"-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
-		"-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "core.hooksPath=/dev/null"}, args...)
+	return append([]string{"-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"}, args...)
 }
 
 // gitOut runs git in dir through gitrun, with no hook, and is its stdout, trimmed.

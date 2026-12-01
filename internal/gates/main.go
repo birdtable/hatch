@@ -186,9 +186,15 @@ func eachSystem(ctx context.Context, verb string, stdout, stderr io.Writer) int 
 // races runs the tests with the race detector, shuffled, judged by hatch tests itself: a run that skipped
 // every test or ran none is red. cgo is on, which -race needs, whatever the caller's environment holds. Every row
 // runs, those on the real gitleaks too: the release tier's test member, and public CI's on every pull request.
+//
+// Its deadlines guard against a hang and judge no speed. On a hosted windows-latest runner, with the release
+// tier's members beside it, the member took 9m02s in a green run and passed 10m in two others, so hatch tests
+// has 27m, three times the green run. The deadline here is 28m and the Taskfile's 29m, each longer than the
+// one inside it, so that hatch tests ends a hung run itself and prints what the run wrote. go test's limit on
+// each package, 10m unless set, is 20m: under the 27m, so a package that hangs early is named with its stacks.
 func races(ctx context.Context, stdout, stderr io.Writer) int {
-	args := []string{"run", "./cmd/hatch", "tests", "--timeout", "10m", "--red-when", "failed,none-ran,all-skipped",
-		"--green-word", "green", "--red-word", "red", "-count=1", "-race", "-shuffle=on"}
-	code, err := start(ctx, "go", "", []string{"CGO_ENABLED=1"}, 10*time.Minute, stdout, stderr, append(args, "./...")...)
+	args := []string{"run", "./cmd/hatch", "tests", "--timeout", "27m", "--red-when", "failed,none-ran,all-skipped",
+		"--green-word", "green", "--red-word", "red", "-count=1", "-race", "-shuffle=on", "-timeout=20m"}
+	code, err := start(ctx, "go", "", []string{"CGO_ENABLED=1"}, 28*time.Minute, stdout, stderr, append(args, "./...")...)
 	return finish(code, err, stderr)
 }

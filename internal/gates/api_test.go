@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/birdtable/hatch/internal/gittest"
 )
 
 // apiModule is a module of its own in a git repository of its own, with the apidiff pin hatch holds, a
@@ -26,7 +28,7 @@ func apiModule(t *testing.T) string {
 	writeAt(t, dir, "p/p.go", "// Package p is two names.\npackage p\n\n// A is one.\nfunc A() {}\n\n// B is the other.\nfunc B() {}\n")
 	writeAt(t, dir, "api/systems.txt", "# what differs between the systems\n")
 	writeAt(t, dir, "api/marks.txt", "# each name marked other than experimental\n")
-	gitAt(t, dir, "init", "-q", "-b", "main")
+	gittest.Init(t, dir, "-b", "main")
 	commitAll(t, dir, "the module")
 	return dir
 }
@@ -144,6 +146,7 @@ func TestTheAPIGateHoldsTheTreeToItsFiles(t *testing.T) {
 	t.Run("a shallow clone", func(t *testing.T) {
 		clone := filepath.Join(t.TempDir(), "c")
 		gitAt(t, dir, "clone", "-q", "--depth", "1", "file://"+filepath.ToSlash(dir), clone)
+		gittest.Quiet(t, clone)
 		apiAt(t, clone, exitRed, "this clone is shallow")
 	})
 }

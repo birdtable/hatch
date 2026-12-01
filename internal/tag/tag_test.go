@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/birdtable/hatch/internal/gitrun"
+	"github.com/birdtable/hatch/internal/gittest"
 )
 
 // gitT runs git in dir as a person who commits unsigned, with no configuration of the machine's, and fails the
@@ -21,7 +22,7 @@ func gitT(t *testing.T, dir string, args ...string) {
 		t.Fatal("git is not on PATH")
 	}
 	g := gitrun.Git{Path: p, Timeout: time.Minute, MaxOutput: 1 << 20}
-	full := append([]string{"-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"}, args...)
+	full := append([]string{"-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"}, args...)
 	res, err := g.Run(context.Background(), dir, full...)
 	if err != nil || res.Code != 0 {
 		t.Fatalf("git %s failed: %v\n%s", args[0], err, res.Stderr)
@@ -35,8 +36,8 @@ func repoFor(t *testing.T, branch string) (work, other string) {
 	dir := t.TempDir()
 	remote := filepath.Join(dir, "remote.git")
 	work, other = filepath.Join(dir, "work"), filepath.Join(dir, "other")
-	gitT(t, dir, "init", "-q", "--bare", "-b", branch, remote)
-	gitT(t, dir, "init", "-q", "-b", branch, work)
+	gittest.Init(t, remote, "--bare", "-b", branch)
+	gittest.Init(t, work, "-b", branch)
 	if err := os.WriteFile(filepath.Join(work, "a.txt"), []byte("a\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -45,6 +46,7 @@ func repoFor(t *testing.T, branch string) (work, other string) {
 	gitT(t, work, "remote", "add", "origin", remote)
 	gitT(t, work, "push", "-q", "origin", branch)
 	gitT(t, dir, "clone", "-q", remote, other)
+	gittest.Quiet(t, other)
 	return work, other
 }
 

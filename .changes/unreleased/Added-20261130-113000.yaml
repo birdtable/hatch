@@ -1,3 +1,0 @@
-kind: Added
-body: 'hatch charter holds a library''s charter line to its packages. The line is the tagline of the README, "<summary>: <part>, <part>"; each public package is a part of it by the first element of its path, and each part is a package. A package the line does not name, a part that is no package, a part named twice and a tagline with no parts are each a line on stdout and exit 1. hatch''s own pre-commit and pre-push tiers run it, and its README tagline is now in that form.'
-time: 2026-11-30T11:30:00.000000+01:00

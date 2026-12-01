@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/birdtable/hatch/internal/gitrun"
+	"github.com/birdtable/hatch/internal/gittest"
 )
 
 func gitT(t *testing.T, dir string, args ...string) {
@@ -19,7 +20,7 @@ func gitT(t *testing.T, dir string, args ...string) {
 		t.Skip("git is not on PATH")
 	}
 	g := gitrun.Git{Path: p, Timeout: time.Minute, MaxOutput: 1 << 20}
-	full := append([]string{"-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"}, args...)
+	full := append([]string{"-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"}, args...)
 	res, err := g.Run(context.Background(), dir, full...)
 	if err != nil || res.Code != 0 {
 		t.Fatalf("git %s failed: %v\n%s", args[0], err, res.Stderr)
@@ -31,7 +32,7 @@ func gitT(t *testing.T, dir string, args ...string) {
 func module(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
-	gitT(t, dir, "init", "-q", "-b", "main")
+	gittest.Init(t, dir, "-b", "main")
 	all := map[string]string{"go.mod": "module " + testModule + "\n\ngo 1.22\n"}
 	for k, v := range files {
 		all[k] = v
