@@ -46,8 +46,8 @@ const (
 
 // CheckPin is the version of hatch the modfile pins, or why the shim is not to be trusted with it: a replace
 // (of any module), no tool line for hatch's command, no require of hatch, or a require of any
-// github.com/birdtable module, hatch or another, at a version that is not a release. go builds hatch with the
-// versions the modfile selects, so another library raised there is code in the push check. A release is a tagged
+// github.com/birdtable module (in any letter case), hatch or another, at a version that is not a release. go builds
+// hatch with the versions the modfile selects, so another library raised there is code in the push check. A release is a tagged
 // vX.Y.Z: a pseudo-version names a commit no tag vouches for, and a pre-release is not one. That a release's
 // bytes are the ones first published is go's check, against the sum file.
 //
@@ -70,7 +70,8 @@ func CheckPin(body []byte) (string, error) {
 	}
 	version := ""
 	for _, r := range f.Require {
-		if !strings.HasPrefix(r.Mod.Path, libraries) {
+		// In any letter case, as the shim reads the owner: GitHub serves it in each.
+		if p := r.Mod.Path; len(p) < len(libraries) || !strings.EqualFold(p[:len(libraries)], libraries) {
 			continue
 		}
 		v := r.Mod.Version
