@@ -82,6 +82,8 @@ hooks/ at every pushed head holds hatch's shim alone (hatch hook shim prints it)
 A push that adds or changes the root .gitleaks.toml is refused by the secrets step, unless
 HATCH_ALLOW_LEAK_RULES=1 is set on the push. The push is then scanned by the base ref's .gitleaks.toml, or by
 gitleaks' default rules where it holds none, never by the pushed file, whose own text the default rules skip.
+A base ref's .gitleaks.toml whose [extend] table holds more than useDefault, or that holds the word extend
+elsewhere or a \u, \U or \x escape outside a comment line, is exit 2: it could name another file.
 A first push (the base ref left at its default and naming no commit, every pushed ref new, and git ls-remote
 origin listing no ref) reads every commit reachable from the pushed commit through every step, lists every hooks
 file as new, and scans with hatch's own gitleaks pin and default rules, obeying no config of the push.
@@ -670,6 +672,9 @@ func (r *runner) baseConfig(dir string) (string, error) {
 	res, err := r.git.Run(r.ctx, r.top, "cat-file", "blob", r.baseRef+":.gitleaks.toml")
 	if err != nil || res.Code != 0 {
 		return "", fmt.Errorf("%s has a .gitleaks.toml that cannot be read", r.baseRef)
+	}
+	if err := noExtendPath(res.Stdout); err != nil {
+		return "", fmt.Errorf("%s has a .gitleaks.toml that is refused: %w", r.baseRef, err)
 	}
 	p := filepath.Join(dir, "gitleaks.toml")
 	if err := os.WriteFile(p, res.Stdout, 0o600); err != nil {
