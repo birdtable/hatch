@@ -11,6 +11,7 @@ import (
 
 	"github.com/birdtable/go-proc/proc"
 	"github.com/birdtable/hatch/internal/gitrun"
+	"github.com/birdtable/hatch/internal/gittest"
 	"github.com/birdtable/hatch/internal/names"
 )
 
@@ -44,7 +45,8 @@ func TestHatchNamesReadsTheTrustedMountsFromHatchMounts(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("clean\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "a.txt"}, {"-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "first"}} {
+	gittest.Init(t, dir, "-b", "main")
+	for _, args := range [][]string{{"add", "a.txt"}, {"-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "first"}} {
 		if _, err := git.Out(context.Background(), dir, args...); err != nil {
 			t.Fatalf("git %s: %v", args[0], err)
 		}

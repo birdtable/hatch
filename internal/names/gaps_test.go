@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/birdtable/hatch/internal/gittest"
 )
 
 // --list is read only from an absolute, clean path: a relative one, read
@@ -52,7 +54,7 @@ func TestAListInsideTheTreeIsRefusedInAnyCase(t *testing.T) {
 	if err := os.Mkdir(dir, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	gitT(t, dir, "init", "-q", "-b", "main")
+	gittest.Init(t, dir, "-b", "main")
 	write(t, dir, "a.txt", "clean\n")
 	gitT(t, dir, "add", "a.txt")
 	gitT(t, dir, "commit", "-q", "-m", "first")

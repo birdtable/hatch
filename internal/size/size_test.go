@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/birdtable/hatch/internal/gitrun"
+	"github.com/birdtable/hatch/internal/gittest"
 )
 
 func gitT(t *testing.T, dir string, args ...string) {
@@ -30,7 +31,7 @@ func gitT(t *testing.T, dir string, args ...string) {
 func plant(t *testing.T, files map[string]string, tracked ...string) string {
 	t.Helper()
 	dir := t.TempDir()
-	gitT(t, dir, "init", "-q")
+	gittest.Init(t, dir)
 	for name, body := range files {
 		full := filepath.Join(dir, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {

@@ -13,6 +13,7 @@ import (
 	"github.com/birdtable/go-proc/proc"
 
 	"github.com/birdtable/hatch/internal/gitrun"
+	"github.com/birdtable/hatch/internal/gittest"
 )
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -35,7 +36,7 @@ func git(t *testing.T, dir string, args ...string) string {
 func push(t *testing.T, files map[string]string, message string) (string, string) {
 	t.Helper()
 	dir := t.TempDir()
-	git(t, dir, "init", "-q", "-b", "main")
+	gittest.Init(t, dir, "-b", "main")
 	if err := os.WriteFile(filepath.Join(dir, "README"), []byte("hello\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +173,7 @@ func TestWithoutRefsTheRangeIsHeadAgainstTheBase(t *testing.T) {
 // What it costs when this fails: a branch names its own program as gitleaks and passes its own secrets step.
 func TestTheGitleaksPinIsTheBaseRefsNotTheBranchs(t *testing.T) {
 	dir := t.TempDir()
-	git(t, dir, "init", "-q", "-b", "main")
+	gittest.Init(t, dir, "-b", "main")
 	write := func(name, text string) {
 		p := filepath.Join(dir, "tools", name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -226,7 +227,7 @@ func TestTheScannerIsBuiltFromTheBaseRefsPinAndNotTheTreesVendor(t *testing.T) {
 	}
 	// A pin of one tool in a module that is not fetched: with no vendor/ in play, the build fails on its sum.
 	dir := t.TempDir()
-	git(t, dir, "init", "-q", "-b", "main")
+	gittest.Init(t, dir, "-b", "main")
 	put := func(name, text string) {
 		p := filepath.Join(dir, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -262,7 +263,7 @@ func TestTheScannerIsBuiltFromTheBaseRefsPinAndNotTheTreesVendor(t *testing.T) {
 func repoWithConfig(t *testing.T, base, pushed string) string {
 	t.Helper()
 	dir := t.TempDir()
-	git(t, dir, "init", "-q", "-b", "main")
+	gittest.Init(t, dir, "-b", "main")
 	write := func(text string) {
 		if err := os.WriteFile(filepath.Join(dir, ".gitleaks.toml"), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
