@@ -1,3 +1,0 @@
-kind: Added
-body: '`hatch hook arm` arms a library clone: with no `cmd/hatch` in origin/main''s commit it builds the hatch `tools/hatch.mod` pins there (`--tool` names another modfile), from that file and its sum file alone, read from git''s objects, with `-mod=readonly`, `GOTOOLCHAIN=local` and the caller''s `GOPROXY`, and records both hashes and the version in `hatch.pin`; a `replace`, a `toolchain` line, no require of hatch, a link or a missing sum file is exit 2. With neither it copies the hatch on PATH and records its sha256. A build of the same pin is kept when only a hook moved. `hatch hook armed` proves the record is the commit''s files now and names the hatch by version and hashes.'
-time: 2026-11-30T19:00:00.000000Z
