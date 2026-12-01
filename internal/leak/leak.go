@@ -629,8 +629,23 @@ func (r *runner) build(spans []span, _, _ string) (int, string) {
 			if len(use) == 0 {
 				continue
 			}
-			args := append([]string{"-C", filepath.Join(r.top, filepath.FromSlash(m)), verb}, use...)
-			res, err := r.goRunIn(r.top, []string{"GOWORK=off", "GOFLAGS=-mod=readonly"}, args...)
+			args := []string{"-C", filepath.Join(r.top, filepath.FromSlash(m)), verb}
+			if verb == "build" && len(use) == 1 {
+				main, err := r.oneMain(m, use[0])
+				if err != nil {
+					return exitError, "go list" + moduleWhere(m) + ": " + err.Error()
+				}
+				if main {
+					// go build writes a lone main package's program into the module's folder, so it goes to a
+					// folder of the step's own, removed when the step returns.
+					out, err := os.MkdirTemp("", "hatch-leak-build-")
+					if err != nil {
+						return exitError, err.Error()
+					}
+					args = append(args, "-o", filepath.Join(out, "program"))
+				}
+			}
+			res, err := r.goRunIn(r.top, []string{"GOWORK=off", "GOFLAGS=-mod=readonly"}, append(args, use...)...)
 			if err == nil {
 				continue
 			}
@@ -650,6 +665,16 @@ func (r *runner) build(spans []span, _, _ string) (int, string) {
 		return exitOK, ", no Go package changed"
 	}
 	return exitOK, fmt.Sprintf(", go build and go vet of %d packages in modules %s", total, strings.Join(names, ", "))
+}
+
+// oneMain says whether pattern, in module m, names one package go build would build and that package is a main one.
+// A package with no non-test file for this system is none, as go build leaves it out.
+func (r *runner) oneMain(m, pattern string) (bool, error) {
+	res, err := r.goRunIn(r.top, []string{"GOWORK=off", "GOFLAGS=-mod=readonly"}, "-C", filepath.Join(r.top, filepath.FromSlash(m)), "list", "-e", "-f", "{{if or .GoFiles .CgoFiles}}{{.Name}}{{end}}", pattern)
+	if err != nil {
+		return false, fmt.Errorf("%v: %s", err, strings.TrimSpace(string(res.Stderr)))
+	}
+	return slices.Equal(strings.Fields(string(res.Stdout)), []string{"main"}), nil
 }
 
 // goRun runs go with args in the tree's top; a non-zero exit is an error, with the result.
