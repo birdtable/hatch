@@ -3,9 +3,11 @@ package leak
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -57,7 +59,31 @@ func push(t *testing.T, files map[string]string, message string) (string, string
 	return dir, git(t, dir, "rev-parse", "HEAD") + ":" + base
 }
 
+// topic is the name of the ref a test pushes unless it names another: refs/heads/topic, as the hex a hook gives.
+var topic = hex.EncodeToString([]byte("refs/heads/topic"))
+
+// leak runs the check. A pair of the refs variable given as two shas is given the name topic, so a test that is
+// not about the name reads as it did; leakExact gives the value as it is.
 func leak(t *testing.T, dir string, env ...string) (int, string, string) {
+	t.Helper()
+	env = slices.Clone(env)
+	for i, kv := range env {
+		v, ok := strings.CutPrefix(kv, RefsVar+"=")
+		if !ok {
+			continue
+		}
+		pairs := strings.Split(v, ",")
+		for j, p := range pairs {
+			if strings.Count(p, ":") == 1 && full(strings.Split(p, ":")[0]) {
+				pairs[j] = p + ":" + topic
+			}
+		}
+		env[i] = RefsVar + "=" + strings.Join(pairs, ",")
+	}
+	return leakExact(t, dir, env...)
+}
+
+func leakExact(t *testing.T, dir string, env ...string) (int, string, string) {
 	t.Helper()
 	var out, errb bytes.Buffer
 	environ := append(os.Environ(), "NAMES_FILE="+filepath.Join(t.TempDir(), "none"))
@@ -449,6 +475,77 @@ func TestAPushedTagOfNoCommitIsExit2(t *testing.T) {
 	code, out, errb := leak(t, dir, RefsVar+"="+obj+":"+strings.Repeat("0", 40))
 	if code != 2 || strings.Contains(out, " ok") {
 		t.Errorf("exit %d\nout %s\nerr %s", code, out, errb)
+	}
+}
+
+// The name of a pushed ref is what the push publishes: a branch's and a lightweight tag's name is read by
+// public-text and by names, by its place and never its text, and a clean name passes.
+//
+// What it costs when this fails: a branch or tag named for a private tracker item, an agent or a listed name is
+// published by a push every step passed, as no step is given a ref's name.
+func TestAPushedRefNameIsReadByPublicTextAndNames(t *testing.T) {
+	word := "zork" + "mid"
+	decision := "P" + "D-182"
+	list := filepath.Join(t.TempDir(), "names.txt")
+	if err := os.WriteFile(list, []byte("# the list\nzork(mid|end)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	zero := strings.Repeat("0", 40)
+	cases := []struct {
+		name, ref, refused string
+	}{
+		{"a branch holding a decision id", "refs/heads/fix-" + decision, "public-text refused"},
+		{"a branch holding a listed name", "refs/heads/" + word + "-fix", "names refused"},
+		{"a lightweight tag holding a decision id", "refs/tags/v1-" + decision, "public-text refused"},
+		{"a lightweight tag holding a listed name", "refs/tags/" + word, "names refused"},
+		{"a clean branch", "refs/heads/fix-leak", ""},
+		{"a clean lightweight tag", "refs/tags/v1.0.0", ""},
+		{"a name with a comma", "refs/heads/a,b", ""},
+	}
+	for _, c := range cases {
+		dir, refs := push(t, map[string]string{"a.txt": "fine\n"}, "add a")
+		head, base, _ := strings.Cut(refs, ":")
+		git(t, dir, "update-ref", "refs/remotes/origin/main", base)
+		pair := head + ":" + zero + ":" + hex.EncodeToString([]byte(c.ref))
+		code, out, errb := leakExact(t, dir, RefsVar+"="+pair, "NAMES_FILE="+list)
+		all := out + errb
+		if c.refused == "" {
+			if !strings.Contains(out, "names ok") || strings.Contains(all, "refused") {
+				t.Errorf("%s: a clean name was refused: exit %d\n%s", c.name, code, all)
+			}
+			continue
+		}
+		if code != 1 || !strings.Contains(out, c.refused) || !strings.Contains(errb, "the pushed ref name 1") {
+			t.Errorf("%s: exit %d\nout %s\nerr %s", c.name, code, out, errb)
+		}
+		if strings.Contains(strings.ToLower(all), word) || strings.Contains(all, decision) {
+			t.Errorf("%s: the refusal printed the name:\n%s", c.name, all)
+		}
+	}
+}
+
+// A pair with no name, or a name that is not lower-case hex of a non-empty UTF-8 name, is exit 2 and no step passes.
+//
+// What it costs when this fails: a hook and a leak that disagree on the pair read the push with no name, and the
+// gap is open with no sign.
+func TestAPairWithoutAReadableNameIsExit2(t *testing.T) {
+	dir, refs := push(t, map[string]string{"a.txt": "a\n"}, "add a")
+	head, base, _ := strings.Cut(refs, ":")
+	zero := strings.Repeat("0", 40)
+	for name, pair := range map[string]string{
+		"two fields":    head + ":" + base,
+		"an empty name": head + ":" + base + ":",
+		"upper-case":    head + ":" + base + ":" + strings.ToUpper(topic),
+		"not hex":       head + ":" + base + ":zz",
+		"odd length":    head + ":" + base + ":abc",
+		"a NUL":         head + ":" + base + ":" + hex.EncodeToString([]byte("refs/heads/a\x00b")),
+		"not UTF-8":     head + ":" + base + ":" + hex.EncodeToString([]byte("refs/heads/\xff")),
+		"a fourth":      head + ":" + zero + ":" + topic + ":" + topic,
+	} {
+		code, out, errb := leakExact(t, dir, RefsVar+"="+pair)
+		if code != 2 || strings.Contains(out, " ok") {
+			t.Errorf("%s: exit %d\nout %s\nerr %s", name, code, out, errb)
+		}
 	}
 }
 

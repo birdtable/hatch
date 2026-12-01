@@ -24,6 +24,7 @@ package leak
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -35,6 +36,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/birdtable/go-proc/proc"
 
@@ -75,6 +77,7 @@ const (
 // tag included), which no commit of the range carries.
 type span struct {
 	base, head string
+	ref        string // the remote ref name the push publishes
 	tags       []string
 }
 
@@ -123,6 +126,7 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 		return fail("%s is not set: the private-names list is required", listVar)
 	}
 	refs := value(environ, RefsVar)
+	unnamed := false
 	if refs == "" {
 		// No pushed refs (a hook that runs the task directly): the range is HEAD against its merge base with
 		// --base-ref, the same as a new ref's. A range that cannot be resolved is exit 2 in spans.
@@ -131,8 +135,9 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 			return fail("%s is not set and HEAD is no commit: %v", RefsVar, gitrun.Bare(err))
 		}
 		refs = strings.TrimSpace(head) + ":" + strings.Repeat("0", 40)
+		unnamed = true
 	}
-	spans, head, err := r.spans(refs, baseRef)
+	spans, head, err := r.spans(refs, baseRef, unnamed)
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -167,7 +172,8 @@ func value(environ []string, name string) string {
 
 // spans reads the pairs of RefsVar into ranges. A new ref's base is the merge base with baseRef. Every
 // pushed commit must be the run's HEAD, which is what names and secrets read; anything else is refused.
-func (r *runner) spans(refs, baseRef string) ([]span, string, error) {
+// With unnamed, no ref is pushed and each entry is two shas: there is no name to read.
+func (r *runner) spans(refs, baseRef string, unnamed bool) ([]span, string, error) {
 	headOut, err := r.git.Out(r.ctx, r.top, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
 		return nil, "", fmt.Errorf("HEAD is no commit: %v", gitrun.Bare(err))
@@ -175,9 +181,20 @@ func (r *runner) spans(refs, baseRef string) ([]span, string, error) {
 	head := strings.TrimSpace(headOut)
 	var out []span
 	for _, pair := range strings.Split(refs, ",") {
-		l, remote, ok := strings.Cut(pair, ":")
-		if !ok || !full(l) || !full(remote) {
-			return nil, "", fmt.Errorf("%s holds an entry that is not <sha>:<sha>", RefsVar)
+		l, rest, ok := strings.Cut(pair, ":")
+		remote, enc, ok2 := strings.Cut(rest, ":")
+		if unnamed {
+			remote, ok2 = rest, true
+		}
+		if !ok || !ok2 || !full(l) || !full(remote) {
+			return nil, "", fmt.Errorf("%s holds an entry that is not <sha>:<sha>:<hex of the ref name>", RefsVar)
+		}
+		name := ""
+		if !unnamed {
+			var err error
+			if name, err = refName(enc); err != nil {
+				return nil, "", err
+			}
 		}
 		// An annotated tag is pushed as its tag object: the commit it names is what is pushed.
 		peeled, err := r.git.Out(r.ctx, r.top, "rev-parse", "--verify", "--quiet", l+"^{commit}")
@@ -202,9 +219,18 @@ func (r *runner) spans(refs, baseRef string) ([]span, string, error) {
 		} else if _, err := r.git.Out(r.ctx, r.top, "rev-parse", "--verify", "--quiet", remote+"^{commit}"); err != nil {
 			return nil, "", errors.New("the remote's commit is not in this clone, so the pushed range is unknown: fetch first")
 		}
-		out = append(out, span{base: base, head: l, tags: tags})
+		out = append(out, span{base: base, head: l, ref: name, tags: tags})
 	}
 	return out, head, nil
+}
+
+// refName reads the remote ref name a pair carries: lower-case hex of its bytes, not empty, UTF-8, no NUL.
+func refName(enc string) (string, error) {
+	b, err := hex.DecodeString(enc)
+	if err != nil || enc != hex.EncodeToString(b) || len(b) == 0 || !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
+		return "", fmt.Errorf("%s holds a ref name that is not lower-case hex of a non-empty UTF-8 name", RefsVar)
+	}
+	return string(b), nil
 }
 
 func full(s string) bool {
@@ -310,7 +336,7 @@ func (r *runner) publicText(spans []span, _, _ string) (int, string) {
 func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 	var found []string
 	nfiles, ncommits := 0, 0
-	for _, s := range spans {
+	for si, s := range spans {
 		diff, err := r.git.Out(r.ctx, r.top, "-c", "core.quotePath=false", "diff", "--text", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=0", "-M", s.base, s.head)
 		if err != nil {
 			return exitError, fmt.Sprintf("the range's diff cannot be read: %v", gitrun.Bare(err))
@@ -354,6 +380,14 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 			default:
 				found = append(found, fmt.Sprintf("%s, line %d: %s", files[h.file], h.line, h.cls.what))
 			}
+		}
+		// The name the push publishes for this ref, read as a commit message is: its place, never its text.
+		nameHits, err := scan(classes, s.ref)
+		if err != nil {
+			return exitError, err.Error()
+		}
+		for _, h := range nameHits {
+			found = append(found, fmt.Sprintf("the pushed ref name %d: %s", si+1, h.cls.what))
 		}
 		for i, text := range s.tags {
 			for n, line := range strings.Split(text, "\n") {
