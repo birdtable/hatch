@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/birdtable/go-proc/proc"
+	"github.com/birdtable/hatch/internal/gittest"
 	"golang.org/x/mod/sumdb/dirhash"
 )
 
@@ -79,7 +80,7 @@ func pinMod(version string) string {
 func libTree(t *testing.T, version string, fx fixture) string {
 	t.Helper()
 	top := t.TempDir()
-	gitT(t, top, "init", "-q", "-b", "main")
+	gittest.Init(t, top, "-b", "main")
 	putHook(t, top, "pre-commit", mainPreCommit)
 	putHook(t, top, "pre-push", mainPrePush)
 	put(t, top, "tools/hatch.mod", pinMod(version))
@@ -347,7 +348,7 @@ func TestArmCopiesTheHatchOnPathWhenARefPinsNoneAndArmedProvesItWhole(t *testing
 	must(t, os.WriteFile(filepath.Join(bin, binaryName()), body, 0o755))
 	onPath := withPath(bin)
 	top := t.TempDir()
-	gitT(t, top, "init", "-q", "-b", "main")
+	gittest.Init(t, top, "-b", "main")
 	putHook(t, top, "pre-commit", mainPreCommit)
 	putHook(t, top, "pre-push", mainPrePush)
 	gitT(t, top, "add", "-A")
