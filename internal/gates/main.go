@@ -193,7 +193,7 @@ func eachSystem(ctx context.Context, verb string, stdout, stderr io.Writer) int 
 // one inside it, so that hatch tests ends a hung run itself and prints what the run wrote. go test's limit on
 // each package, 10m unless set, is 20m: under the 27m, so a package that hangs early is named with its stacks.
 func races(ctx context.Context, stdout, stderr io.Writer) int {
-	args := []string{"run", "./cmd/hatch", "tests", "--timeout", "27m", "--red-when", "failed,none-ran,all-skipped",
+	args := []string{"run", "./cmd/hatch", "tests", "--timeout", "5m", "--red-when", "failed,none-ran,all-skipped",
 		"--green-word", "green", "--red-word", "red", "-count=1", "-race", "-shuffle=on", "-timeout=20m"}
 	code, err := start(ctx, "go", "", []string{"CGO_ENABLED=1"}, 28*time.Minute, stdout, stderr, append(args, "./...")...)
 	return finish(code, err, stderr)
