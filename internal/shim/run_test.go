@@ -28,7 +28,9 @@ func TestTheShimRunsThePinnedToolAndRefusesWhatWouldStandInForIt(t *testing.T) {
 	}
 	env := gitenv.Repo(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0",
 		"GIT_AUTHOR_NAME=T", "GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=T", "GIT_COMMITTER_EMAIL=t@example.invalid",
-		"GOFLAGS=", "GOPROXY=off", "GOTOOLCHAIN=local")
+		"GOFLAGS=", "GOPROXY=off", "GOTOOLCHAIN=local",
+		// A UTF-8 locale, where a tool of the shim's may stop at a byte that is none.
+		"LC_ALL=en_US.UTF-8")
 	attempt := func(dir string, args ...string) (int, string) {
 		t.Helper()
 		res, err := proc.Run(t.Context(), proc.Cmd{
@@ -89,9 +91,10 @@ func TestTheShimRunsThePinnedToolAndRefusesWhatWouldStandInForIt(t *testing.T) {
 	}
 
 	for name, files := range map[string]map[string]string{
-		"a replace in the pin": standIn(),
-		"an indented replace":  {PinPath: "module x\n\n  replace(\n\ta => ./a\n)\n"},
-		"a vendor folder":      {PinPath: "module x\n", "vendor/modules.txt": "# x\n"},
+		"a replace in the pin":                     standIn(),
+		"an indented replace":                      {PinPath: "module x\n\n  replace(\n\ta => ./a\n)\n"},
+		"a vendor folder":                          {PinPath: "module x\n", "vendor/modules.txt": "# x\n"},
+		"a replace before a byte that is no UTF-8": {PinPath: "module x\n\nreplace a => ./a // \xff\n"},
 	} {
 		code, out := attempt(repo(Text, files), "push", "origin", "main")
 		if code == 0 || !strings.Contains(out, "pre-push: refused: vendor/ or a replace") || strings.Contains(out, "stand-in ran") {
@@ -100,12 +103,15 @@ func TestTheShimRunsThePinnedToolAndRefusesWhatWouldStandInForIt(t *testing.T) {
 	}
 
 	for name, pin := range map[string]string{
-		"a pseudo-version":           "require github.com/birdtable/go-proc v0.24.1-0.20261130163556-3abcedc467a5 // indirect\n",
-		"a pre-release in a block":   "require (\n\tgithub.com/birdtable/hatch v0.14.0\n\tgithub.com/birdtable/go-files v0.17.0-rc.1\n)\n",
-		"a nested module's":          "require github.com/birdtable/go-testkit/taskfile v0.1.2-0.20261130163556-3abcedc467a5\n",
-		"a version that is a branch": "require github.com/birdtable/go-proc main\n",
-		"a quoted path":              "require \"github.com/birdtable/go-pro\\x63\" v0.24.1-0.20261130163556-3abcedc467a5\n",
-		"a back-quoted path":         "require `github.com/birdtable/go-proc` v0.24.0\n",
+		"a pseudo-version":                       "require github.com/birdtable/go-proc v0.24.1-0.20261130163556-3abcedc467a5 // indirect\n",
+		"a pre-release in a block":               "require (\n\tgithub.com/birdtable/hatch v0.14.0\n\tgithub.com/birdtable/go-files v0.17.0-rc.1\n)\n",
+		"a nested module's":                      "require github.com/birdtable/go-testkit/taskfile v0.1.2-0.20261130163556-3abcedc467a5\n",
+		"a version that is a branch":             "require github.com/birdtable/go-proc main\n",
+		"a quoted path":                          "require \"github.com/birdtable/go-pro\\x63\" v0.24.1-0.20261130163556-3abcedc467a5\n",
+		"a back-quoted path":                     "require `github.com/birdtable/go-proc` v0.24.0\n",
+		"a release in the comment":               "require github.com/birdtable/go-proc v0.24.1-0.20261130163556-3abcedc467a5 // birdtable/x v1.0.0\n",
+		"the same in a block":                    "require (\n\tgithub.com/birdtable/go-proc v0.24.1-0.20261130163556-3abcedc467a5 // birdtable/x v1.0.0\n)\n",
+		"the same after a byte that is no UTF-8": "require github.com/birdtable/go-proc v0.24.1-0.20261130163556-3abcedc467a5 // \xff birdtable/x v1.0.0\n",
 	} {
 		files := standIn()
 		files[PinPath] = "module x\n\ngo 1.24\n\n" + pin
@@ -116,10 +122,10 @@ func TestTheShimRunsThePinnedToolAndRefusesWhatWouldStandInForIt(t *testing.T) {
 	}
 
 	// A pin with none of these passes the shim's own lines and reaches go, which answers for it.
-	passes := "module github.com/birdtable/lib/tools/hatch\n\ngo 1.24\n// replace is only a comment here\n\n" +
+	passes := "module github.com/birdtable/lib/tools/hatch\n\ngo 1.24\n// replace is only a comment here\n// birdtable/hatch is the check\n\n" +
 		"tool github.com/birdtable/hatch/cmd/hatch // the check\n\n" +
 		"require (\n\tgithub.com/birdtable/hatch v0.14.0\n\tgithub.com/birdtable/go-proc v0.24.0 // indirect\n" +
-		"\tgithub.com/power-devops/perfstat v0.0.0-20260805114148-88456608a4f6 // indirect\n)\n"
+		"\tgithub.com/power-devops/perfstat v0.0.0-20260805114148-88456608a4f6 // not birdtable/x main\n)\n"
 	code, out = attempt(repo(Text, map[string]string{"go.mod": "module example.com/lib\n\ngo 1.24\n", PinPath: passes}), "push", "origin", "main")
 	if code == 0 || strings.Contains(out, "pre-push: refused:") {
 		t.Errorf("a pin of releases with no replace: want go's own refusal with no sum, not the shim's (exit %d):\n%s", code, out)
