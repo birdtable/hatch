@@ -558,7 +558,12 @@ const (
 // step's exit code and line.
 func buildOf(t *testing.T, files map[string]string) (int, string) {
 	t.Helper()
-	dir := t.TempDir()
+	return buildIn(t, t.TempDir(), files)
+}
+
+// buildIn is buildOf in the empty folder dir, so a test can read the tree the step leaves.
+func buildIn(t *testing.T, dir string, files map[string]string) (int, string) {
+	t.Helper()
 	gittest.Init(t, dir, "-b", "main")
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/root\n\ngo 1.21\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -686,6 +691,39 @@ func TestAFolderLeftOutByBuildConstraintsIsNotBuilt(t *testing.T) {
 	code, msg := buildOf(t, map[string]string{"w/w.go": "//go:build " + other + "\n\n" + soundGo})
 	if code != exitOK || msg != ", no Go package changed" {
 		t.Errorf("exit %d, line %q", code, msg)
+	}
+}
+
+const mainGo = "package main\n\nfunc main() {}\n"
+
+// A change that builds one main package alone, a folder or the whole of a module, leaves the tree as it found it and
+// its own temporary folder removed.
+//
+// What it costs when this fails: a push leaves a program's binary in the pushed worktree.
+func TestOneMainPackageLeavesNoBinary(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		"a changed folder":    {"cmd/tool/main.go": mainGo},
+		"a whole module":      {"go.mod": "module example.com/root\n\ngo 1.22\n", "cmd/tool/main.go": mainGo},
+		"a nested module":     {"tools/gate/go.mod": "module example.com/gate\n\ngo 1.21\n", "tools/gate/main.go": mainGo},
+		"a taken binary name": {"go.mod": "module example.com/root\n\ngo 1.22\n", "cmd/tool/main.go": mainGo, "tool/notes.txt": "x\n", "tool.exe/notes.txt": "x\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tmp := t.TempDir()
+			dir := t.TempDir()
+			t.Setenv("TMPDIR", tmp)
+			t.Setenv("TMP", tmp)
+			code, msg := buildIn(t, dir, files)
+			if code != exitOK {
+				t.Fatalf("exit %d, line %q", code, msg)
+			}
+			if got := git(t, dir, "status", "--porcelain", "--untracked-files=all"); got != "" {
+				t.Errorf("the step changed the tree:\n%s", got)
+			}
+			left, err := filepath.Glob(filepath.Join(tmp, "hatch-leak-build-*"))
+			if err != nil || len(left) != 0 {
+				t.Errorf("temporary folders left: %v, %v", left, err)
+			}
+		})
 	}
 }
 
