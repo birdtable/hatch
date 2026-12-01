@@ -1,0 +1,196 @@
+package hook
+
+import (
+	"bytes"
+	"context"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/birdtable/hatch/internal/format"
+	"github.com/birdtable/hatch/internal/leak"
+	"github.com/birdtable/hatch/internal/shim"
+)
+
+const releasePin = "module example.com/lib/tools/hatch\n\ngo 1.27\n\ntool github.com/birdtable/hatch/cmd/hatch\n\n" +
+	"require github.com/birdtable/hatch v0.14.0\n"
+
+// shimTree is newTree with pin committed as tools/hatch.mod beside its sum, and that commit's sha.
+func shimTree(t *testing.T, cfg standinCfg, pin string) (tree, string) {
+	t.Helper()
+	tr := newTree(t, cfg)
+	put(t, tr.top, shim.PinPath, pin)
+	put(t, tr.top, shim.SumPath, "")
+	gitT(t, tr.top, "add", "-A")
+	gitT(t, tr.top, "commit", "-q", "-m", "pin")
+	return tr, gitOut(t, tr.top, "rev-parse", "HEAD")
+}
+
+// standinCheck makes the built-in push check run the stand-in for its warm-up and its two checks, in budget. A test
+// that calls it is not parallel.
+func standinCheck(t *testing.T, tr tree, budget time.Duration) {
+	t.Helper()
+	was := selfCheck
+	t.Cleanup(func() { selfCheck = was })
+	args := func(tier string) []string { return tr.task(t, tier)[1:] }
+	selfCheck = func() builtin {
+		b := pushCheck()
+		b.warm, b.checks, b.budget = args("warm"), [][]string{args("leak"), args("fmt")}, budget
+		return b
+	}
+}
+
+// shimPush runs the shim's line, hatch hook pre-push with git's two arguments, for a push of sha.
+func shimPush(t *testing.T, tr tree, sha string, env ...string) (int, string) {
+	t.Helper()
+	line := "refs/heads/topic " + sha + " refs/heads/topic " + zero + "\n"
+	return hookRun(t, tr.top, append(baseEnv(), env...), line, "pre-push", "origin", "https://example.invalid/r.git")
+}
+
+// The built-in check is hatch's leak with the private-names list and hatch's fmt over the tree, in 10 seconds, after
+// a warm-up of leak's scanner, and each is a line hatch takes.
+//
+// What it costs when this fails: a library on the shim pushes with a step gone, a longer budget, or a line hatch
+// refuses as usage.
+func TestTheBuiltInPushCheckIsLeakAndFmtInTenSeconds(t *testing.T) {
+	b := pushCheck()
+	if want := []string{"leak", "--warm"}; !slices.Equal(b.warm, want) {
+		t.Errorf("the warm-up is %q, want %q", b.warm, want)
+	}
+	want := [][]string{{"leak", "--names-list-env", "GRAGAS_NAMES_FILE"}, {"fmt", "--dir", "."}}
+	if !slices.EqualFunc(b.checks, want, slices.Equal) || b.budget != 10*time.Second {
+		t.Errorf("the checks are %q in %s", b.checks, b.budget)
+	}
+	dir := t.TempDir()
+	for _, args := range [][]string{b.warm, b.checks[0]} {
+		var out bytes.Buffer
+		leak.Run(context.Background(), dir, baseEnv(), args[1:], &out, &out)
+		if strings.Contains(out.String(), "usage:") {
+			t.Errorf("hatch %q is a usage error:\n%s", args, &out)
+		}
+	}
+	var out bytes.Buffer
+	if code := format.Run(context.Background(), []string{"--dir", dir}, &out, &out); strings.Contains(out.String(), "usage:") {
+		t.Errorf("hatch %q is a usage error (exit %d):\n%s", b.checks[1], code, &out)
+	}
+}
+
+// A line with no flag and no -- is the shim's; any other line without a task is refused as before.
+//
+// What it costs when this fails: a hook line that lost its task runs another check than the one it names.
+func TestOnlyAPrePushLineWithNoFlagIsTheShims(t *testing.T) {
+	for _, args := range [][]string{{"pre-push"}, {"pre-push", "origin"}, {"pre-push", "origin", "https://example.invalid/r.git"}} {
+		if c, err := parse(args); err != nil || !c.builtin || !slices.Equal(c.sources, []string{shim.PinPath, shim.SumPath}) {
+			t.Errorf("%q: %+v, %v", args, c, err)
+		}
+	}
+	for _, args := range [][]string{
+		{"pre-commit"}, {"pre-push", "a", "b", "c"}, {"pre-push", "--sources", "tools.mod"},
+		{"pre-push", "origin", "url", "--"}, {"pre-push", "--keep", "HOME"}, {"pre-push", "--timeout=1h"},
+	} {
+		if c, err := parse(args); err == nil || c.builtin {
+			t.Errorf("%q was taken: %+v, %v", args, c, err)
+		}
+	}
+}
+
+// hatch hook shim prints the shim byte for byte.
+//
+// What it costs when this fails: a library commits a hook hatch leak then refuses.
+func TestHookShimPrintsTheShim(t *testing.T) {
+	var out, errb bytes.Buffer
+	if code := Run(t.Context(), t.TempDir(), baseEnv(), []string{"shim"}, strings.NewReader(""), &out, &errb); code != 0 || out.String() != shim.Text {
+		t.Errorf("exit %d, printed %q\n%s", code, out.String(), &errb)
+	}
+}
+
+// The shim's push of the clean HEAD runs the warm-up, then each check, at the top, with the pushed refs and the
+// names list's variable and no other variable of the caller's.
+//
+// What it costs when this fails: the push check reads no names list or no range, or hands a check the caller's secrets.
+func TestTheShimsPushRunsTheChecksAtTheTop(t *testing.T) {
+	tr, head := shimTree(t, standinCfg{show: []string{"GRAGAS_NAMES_FILE", RefsVar, "PLANTED_TOKEN"}}, releasePin)
+	standinCheck(t, tr, time.Minute)
+	code, out := shimPush(t, tr, head, "GRAGAS_NAMES_FILE=list", "PLANTED_TOKEN=planted")
+	if code != 0 || !strings.Contains(out, "running the push check of hatch v0.14.0, 1m0s in all (git push --no-verify skips it)") {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	env := " GRAGAS_NAMES_FILE=list " + RefsVar + "=" + head + ":" + zero + ":" + hexName("refs/heads/topic") + " PLANTED_TOKEN= @top"
+	if got, want := tr.calls(t), []string{"warm" + env, "leak" + env, "fmt" + env}; !slices.Equal(got, want) {
+		t.Errorf("ran %q, want %q", got, want)
+	}
+}
+
+// A pushed commit that is not the clean HEAD is checked in a throwaway tree.
+//
+// What it costs when this fails: a push is checked on files it does not send.
+func TestTheShimsPushOfAnotherCommitIsCheckedInItsOwnTree(t *testing.T) {
+	tr, pinned := shimTree(t, standinCfg{}, releasePin)
+	put(t, tr.top, "a.txt", "three\n")
+	gitT(t, tr.top, "commit", "-q", "-am", "three")
+	standinCheck(t, tr, time.Minute)
+	if code, out := shimPush(t, tr, pinned); code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	if got, want := tr.calls(t), []string{"warm @elsewhere", "leak @elsewhere", "fmt @elsewhere"}; !slices.Equal(got, want) {
+		t.Errorf("ran %q, want %q", got, want)
+	}
+}
+
+// The first red check ends the push with its own code, and no later one runs; a red warm-up is said and stops
+// nothing.
+//
+// What it costs when this fails: a refused leak is pushed because fmt was green, or a scanner that cannot be warmed
+// blocks a push the check itself would answer.
+func TestTheFirstRedCheckEndsTheShimsPush(t *testing.T) {
+	tr, head := shimTree(t, standinCfg{fail: []string{"leak"}, exit: 7}, releasePin)
+	standinCheck(t, tr, time.Minute)
+	if code, out := shimPush(t, tr, head); code != 7 {
+		t.Errorf("a red leak: exit %d, want 7:\n%s", code, out)
+	}
+	if got, want := tr.calls(t), []string{"warm @top", "leak @top"}; !slices.Equal(got, want) {
+		t.Errorf("ran %q, want %q", got, want)
+	}
+	tr, head = shimTree(t, standinCfg{fail: []string{"warm"}, exit: 7}, releasePin)
+	standinCheck(t, tr, time.Minute)
+	if code, out := shimPush(t, tr, head); code != 0 || !strings.Contains(out, "the warm-up exited 7") {
+		t.Errorf("a red warm-up: exit %d, want 0 and its word:\n%s", code, out)
+	}
+}
+
+// A pin that is no release is refused before anything runs.
+//
+// What it costs when this fails: a branch pins an untagged hatch, and its push is checked by that code in silence.
+func TestTheShimsPushRefusesAPinThatIsNoRelease(t *testing.T) {
+	for name, pin := range map[string]string{
+		"a pseudo-version":           strings.Replace(releasePin, "v0.14.0", "v0.11.1-0.20261130163556-3abcedc467a5", 1),
+		"a replace":                  releasePin + "\nreplace github.com/birdtable/hatch => ../hatch\n",
+		"a library's pseudo-version": releasePin + "require github.com/birdtable/go-proc v0.24.1-0.20261130163556-3abcedc467a5 // indirect\n",
+	} {
+		tr, head := shimTree(t, standinCfg{}, pin)
+		standinCheck(t, tr, time.Minute)
+		code, out := shimPush(t, tr, head)
+		if code != exitRefused || !strings.Contains(out, "hatch hook pre-push: refused: tools/hatch.mod") {
+			t.Errorf("%s: exit %d, want %d and the refusal:\n%s", name, code, exitRefused, out)
+		}
+		if got := tr.calls(t); got != nil {
+			t.Errorf("%s: ran %q", name, got)
+		}
+	}
+}
+
+// A check that runs past the push's time is ended and the push refused.
+//
+// What it costs when this fails: a push waits on a check with no end, or passes with part of it unrun.
+func TestTheShimsPushIsRefusedPastItsBudget(t *testing.T) {
+	tr, head := shimTree(t, standinCfg{hang: []string{"leak"}}, releasePin)
+	standinCheck(t, tr, 3*time.Second)
+	code, out := shimPush(t, tr, head)
+	if code != exitRefused || !strings.Contains(out, "ran past its 3s at hatch standin-task") {
+		t.Errorf("exit %d, want %d and the budget's refusal:\n%s", code, exitRefused, out)
+	}
+	if got, want := tr.calls(t), []string{"warm @top"}; !slices.Equal(got, want) {
+		t.Errorf("ran %q, want %q", got, want)
+	}
+}

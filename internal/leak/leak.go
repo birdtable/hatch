@@ -4,7 +4,9 @@
 // the run:
 //
 //	hooks        a change under hooks/ is refused, unless HATCH_ALLOW_HOOKS=1 allows it and names the files; a
-//	             file equal to the base ref's, as last fetched, is left out and named
+//	             file equal to the base ref's, as last fetched, is left out and named. A change that leaves hooks/
+//	             at every pushed head as hatch's shim alone (internal/shim), byte for byte and executable, beside a
+//	             tools/hatch.mod that pins a release, passes without the variable
 //	public-text  the lines, paths and commit messages and identities the range adds, against the shared
 //	             patterns.json (home path, email, decision id, session link, agent name, private tracker)
 //	names        the same reading against the private-names list the --names-list-env variable names, one
@@ -20,7 +22,7 @@
 // every hooks file is new, and secrets scans that whole history with hatch's own gitleaks pin and default rules,
 // obeying no config of the push. The report says so. Any other ref with no merge base is refused.
 //
-// Built on: the standard library, internal/gitrun, internal/secrets, github.com/dlclark/regexp2
+// Built on: the standard library, internal/gitrun, internal/secrets, internal/shim, github.com/dlclark/regexp2
 // (ECMAScript mode, for the lookbehind the shared patterns use) and go-proc's proc.Run.
 // Adds: the pushed range, and the refusal of anything it cannot read: no variable, a base
 // that is no commit, a pushed commit that is not the run's HEAD, and a pattern that runs past its time are exit 2,
@@ -49,6 +51,7 @@ import (
 	"github.com/birdtable/hatch/internal/ending"
 	"github.com/birdtable/hatch/internal/gitrun"
 	"github.com/birdtable/hatch/internal/secrets"
+	"github.com/birdtable/hatch/internal/shim"
 )
 
 // RefsVar is the variable the pushed refs come in; the hook's own name for it.
@@ -58,6 +61,8 @@ const RefsVar = "HATCH_HOOK_REFS"
 const AllowHooksVar = "HATCH_ALLOW_HOOKS"
 
 const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--timeout <duration>]
+       hatch leak --warm [--base-ref <ref>] [--timeout <duration>]
+  --warm            check nothing: build the pinned gitleaks the secrets step would run, when go's cache lacks it
   --names-list-env  the variable that holds the absolute path of the private-names list. Required: a
                     variable that is unset, or a list that cannot be read, is exit 2. Nothing of the list prints.
   --base-ref        the ref a new branch is measured from (refs/remotes/origin/main by default)
@@ -67,7 +72,9 @@ hatch leak runs at a push, from the pre-push task, and reads the pushed refs fro
 hooks, public-text, names and secrets steps and prints one line for each. A change under hooks/ is
 refused unless HATCH_ALLOW_HOOKS=1 is set on the push, and then the files it allowed are printed. A hooks
 file whose mode and content equal the base ref's, as last fetched, is left out and named; with a base ref
-that is no commit, a push that lists a hooks file is exit 2.
+that is no commit, a push that lists a hooks file is exit 2. A change also passes without the variable when
+hooks/ at every pushed head holds hatch's shim alone (hatch hook shim prints it), as hooks/pre-push with mode
+100755, and that head's tools/hatch.mod pins a release of hatch.
 A first push (the base ref left at its default and naming no commit, every pushed ref new, and git ls-remote
 origin listing no ref) reads every commit reachable from the pushed commit through every step, lists every hooks
 file as new, and scans with hatch's own gitleaks pin and default rules, obeying no config of the push.
@@ -109,9 +116,11 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	var listVar, baseRef string
 	timeout := 30 * time.Minute
 	fl.StringVar(&listVar, "names-list-env", "", "")
+	var warm bool
+	fl.BoolVar(&warm, "warm", false, "")
 	fl.StringVar(&baseRef, "base-ref", "refs/remotes/origin/main", "")
 	fl.DurationVar(&timeout, "timeout", timeout, "")
-	if err := fl.Parse(args); err != nil || fl.NArg() != 0 || listVar == "" || timeout <= 0 {
+	if err := fl.Parse(args); err != nil || fl.NArg() != 0 || (listVar == "" && !warm) || timeout <= 0 {
 		if err == nil {
 			err = errors.New("--names-list-env is required, and --timeout more than zero, and no argument follows")
 		}
@@ -130,6 +139,14 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	r := &runner{ctx: ctx, git: gitrun.Git{Path: gp, Timeout: timeout, MaxOutput: 1 << 28}, environ: environ, stdout: stdout, stderr: stderr, timeout: timeout, baseRef: baseRef}
 	if r.top, err = r.git.Top(ctx, dir); err != nil {
 		return fail("the work tree's top cannot be read: %v", gitrun.Bare(err))
+	}
+	if warm {
+		_, err := r.git.Out(ctx, r.top, "rev-parse", "--verify", "--quiet", baseRef+"^{commit}")
+		r.first = err != nil
+		if _, err := r.gitleaks(); err != nil {
+			return fail("%v", err)
+		}
+		return exitOK
 	}
 	list := value(environ, listVar)
 	if list == "" {
@@ -346,11 +363,65 @@ func (r *runner) hooks(spans []span, _, _ string) (int, string) {
 	if value(r.environ, AllowHooksVar) == "1" {
 		return exitOK, ", " + AllowHooksVar + "=1 allowed " + list + note
 	}
+	version, err := r.shimmed(spans)
+	if err != nil {
+		return exitError, err.Error()
+	}
+	if version != "" {
+		return exitOK, ", hooks/ is hatch's shim beside a release pin (" + version + "), so no variable is needed for " + list + note
+	}
 	verb := "the push changes "
 	if r.first {
 		verb = "the first push adds "
 	}
 	return exitRefused, verb + list + "; set " + AllowHooksVar + "=1 on the push only when your lead authorized it" + note
+}
+
+// shimmed is the versions of hatch the pushed heads pin, when hooks/ at every one of them is hatch's shim and
+// nothing else (this hatch's text, byte for byte, as an executable file) and its tools/hatch.mod pins a release;
+// "" when any head is otherwise. The shim runs the pinned hatch, so such a change moves no behaviour but the
+// pin's.
+func (r *runner) shimmed(spans []span) (string, error) {
+	var versions []string
+	for _, s := range spans {
+		out, err := r.git.Out(r.ctx, r.top, "ls-tree", "-r", "-z", "--full-tree", s.head, "--", "hooks/")
+		if err != nil {
+			return "", fmt.Errorf("the pushed hooks/ cannot be read: %v", gitrun.Bare(err))
+		}
+		meta, name, _ := strings.Cut(strings.TrimSuffix(out, "\x00"), "\t")
+		oid, ok := strings.CutPrefix(meta, shim.Mode+" blob ")
+		if !ok || name != shim.Path {
+			return "", nil
+		}
+		text, err := r.git.Out(r.ctx, r.top, "cat-file", "blob", oid)
+		if err != nil {
+			return "", fmt.Errorf("the pushed %s cannot be read: %v", shim.Path, gitrun.Bare(err))
+		}
+		if text != shim.Text {
+			return "", nil
+		}
+		pin, err := r.entry(s.head, shim.PinPath)
+		if err != nil {
+			return "", err
+		}
+		mode, rest, _ := strings.Cut(pin, " ")
+		oid, ok = strings.CutPrefix(rest, "blob ")
+		if !ok || (mode != "100644" && mode != "100755") {
+			return "", nil
+		}
+		body, err := r.git.Out(r.ctx, r.top, "cat-file", "blob", oid)
+		if err != nil {
+			return "", fmt.Errorf("the pushed %s cannot be read: %v", shim.PinPath, gitrun.Bare(err))
+		}
+		version, err := shim.CheckPin([]byte(body))
+		if err != nil {
+			return "", nil
+		}
+		if !slices.Contains(versions, version) {
+			versions = append(versions, version)
+		}
+	}
+	return strings.Join(versions, ", "), nil
 }
 
 // entry is the tree entry of path at rev: its mode and object id, or "" when the path is absent there. The

@@ -60,7 +60,7 @@ func (h *hook) away(ctx context.Context, sha, full, refs string) (code int) {
 		}
 	}
 	program := h.program
-	if strings.ContainsAny(h.c.task[0], `/\`) && !filepath.IsAbs(h.c.task[0]) {
+	if !h.c.builtin && strings.ContainsAny(h.c.task[0], `/\`) && !filepath.IsAbs(h.c.task[0]) {
 		if program, err = find(t.tree, h.c.task[0], h.env); err != nil {
 			return refuse("%s's tree: %v", short, err)
 		}
