@@ -99,9 +99,29 @@ func TestTheShimRunsThePinnedToolAndRefusesWhatWouldStandInForIt(t *testing.T) {
 		}
 	}
 
-	// A pin with neither passes the shim's own line and reaches go, which answers for it.
-	code, out = attempt(repo(Text, map[string]string{"go.mod": "module example.com/lib\n\ngo 1.24\n", PinPath: "module x\n\ngo 1.24\n// replace is only a comment here\n"}), "push", "origin", "main")
-	if code == 0 || strings.Contains(out, "pre-push: refused: vendor/") {
-		t.Errorf("a pin with no replace: want go's own refusal of a pin with no tool, not the shim's (exit %d):\n%s", code, out)
+	for name, pin := range map[string]string{
+		"a pseudo-version":           "require github.com/birdtable/go-proc v0.24.1-0.20261130163556-3abcedc467a5 // indirect\n",
+		"a pre-release in a block":   "require (\n\tgithub.com/birdtable/hatch v0.14.0\n\tgithub.com/birdtable/go-files v0.17.0-rc.1\n)\n",
+		"a nested module's":          "require github.com/birdtable/go-testkit/taskfile v0.1.2-0.20261130163556-3abcedc467a5\n",
+		"a version that is a branch": "require github.com/birdtable/go-proc main\n",
+		"a quoted path":              "require \"github.com/birdtable/go-pro\\x63\" v0.24.1-0.20261130163556-3abcedc467a5\n",
+		"a back-quoted path":         "require `github.com/birdtable/go-proc` v0.24.0\n",
+	} {
+		files := standIn()
+		files[PinPath] = "module x\n\ngo 1.24\n\n" + pin
+		code, out := attempt(repo(Text, files), "push", "origin", "main")
+		if code == 0 || !strings.Contains(out, "pre-push: refused: tools/hatch.mod must name each github.com/birdtable module") {
+			t.Errorf("%s: the shim did not refuse before go ran (exit %d):\n%s", name, code, out)
+		}
+	}
+
+	// A pin with none of these passes the shim's own lines and reaches go, which answers for it.
+	passes := "module github.com/birdtable/lib/tools/hatch\n\ngo 1.24\n// replace is only a comment here\n\n" +
+		"tool github.com/birdtable/hatch/cmd/hatch // the check\n\n" +
+		"require (\n\tgithub.com/birdtable/hatch v0.14.0\n\tgithub.com/birdtable/go-proc v0.24.0 // indirect\n" +
+		"\tgithub.com/power-devops/perfstat v0.0.0-20260805114148-88456608a4f6 // indirect\n)\n"
+	code, out = attempt(repo(Text, map[string]string{"go.mod": "module example.com/lib\n\ngo 1.24\n", PinPath: passes}), "push", "origin", "main")
+	if code == 0 || strings.Contains(out, "pre-push: refused:") {
+		t.Errorf("a pin of releases with no replace: want go's own refusal with no sum, not the shim's (exit %d):\n%s", code, out)
 	}
 }
