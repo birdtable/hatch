@@ -240,12 +240,12 @@ func (tr tree) prePush(t *testing.T, sha string, refs []string, flags ...string)
 	for _, ref := range refs {
 		stdin.WriteString("refs/heads/x " + sha + " " + ref + " " + zero + "\n")
 	}
-	args := append(append([]string{"pre-push", "origin", "https://example.invalid/r.git", "--sources", "tools.mod"}, flags...), "--")
+	args := append(append([]string{"pre-push", "--remote=origin", "--url=https://example.invalid/r.git", "--sources", "tools.mod"}, flags...), "--")
 	return hookRun(t, tr.top, baseEnv(), stdin.String(), append(args, tr.task(t, "pre-push")...)...)
 }
 
 // TestTheHookCommandRefusesWhatItDoesNotUnderstand: a hook it does not know,
-// git's arguments past what git gives, a flag of the other hook's or of none,
+// git's arguments given bare, a flag of the other hook's or of none,
 // no task, and a flag value outside its rule are each the usage, exit 2, and
 // run nothing.
 func TestTheHookCommandRefusesWhatItDoesNotUnderstand(t *testing.T) {
@@ -253,32 +253,41 @@ func TestTheHookCommandRefusesWhatItDoesNotUnderstand(t *testing.T) {
 	tr := newTree(t, standinCfg{})
 	task := tr.task(t, "x")
 	with := func(head ...string) []string { return append(append(head, "--"), task...) }
+	// push is a pre-push line that is right but for what head adds, or leaves out of --sources.
+	push := func(head ...string) []string {
+		return with(append([]string{"pre-push", "--remote=origin", "--url=u"}, head...)...)
+	}
 	cases := map[string][]string{
 		"nothing":                       nil,
 		"another hook":                  with("post-commit"),
 		"pre-commit with an argument":   with("pre-commit", "x"),
-		"pre-push with three arguments": with("pre-push", "--sources", "tools.mod", "a", "b", "c"),
+		"pre-push with a bare argument": push("--sources", "tools.mod", "a"),
+		"pre-push with no --remote":     with("pre-push", "--url=u", "--sources", "tools.mod"),
+		"pre-push with no --url":        with("pre-push", "--remote=origin", "--sources", "tools.mod"),
+		"both of git's read as flags":   with("pre-push", "--tools=x", "--isolated", "--sources", "tools.mod"),
+		"a remote named --":             {"pre-push", "--", "u", "--sources", "tools.mod"},
+		"pre-commit with --remote":      with("pre-commit", "--remote=origin"),
 		"no --":                         {"pre-commit"},
 		"no task":                       {"pre-commit", "--"},
-		"pre-push with no --sources":    with("pre-push"),
+		"pre-push with no --sources":    push(),
 		"pre-commit with --sources":     with("pre-commit", "--sources", "tools.mod"),
 		"pre-commit with --full-when":   with("pre-commit", "--full-when", "refs/heads/main"),
 		"pre-commit with --isolated":    with("pre-commit", "--isolated"),
 		"pre-commit with --merges-into": with("pre-commit", "--merges-into", "main"),
 		"pre-commit with --prepare":     with("pre-commit", "--prepare", "prep"),
-		"--merges-into of an option":    with("pre-push", "--sources", "tools.mod", "--merges-into", "--all"),
-		"a flag of none":                with("pre-push", "--sources", "tools.mod", "--nope"),
-		"an empty --sources item":       with("pre-push", "--sources", "tools.mod,"),
-		"a --sources out of the tree":   with("pre-push", "--sources", "../tools.mod"),
-		"an absolute --sources":         with("pre-push", "--sources", filepath.ToSlash(tr.top)+"/tools.mod"),
-		"an unclean --sources":          with("pre-push", "--sources", "./tools.mod"),
+		"--merges-into of an option":    push("--sources", "tools.mod", "--merges-into", "--all"),
+		"a flag of none":                push("--sources", "tools.mod", "--nope"),
+		"an empty --sources item":       push("--sources", "tools.mod,"),
+		"a --sources out of the tree":   push("--sources", "../tools.mod"),
+		"an absolute --sources":         push("--sources", filepath.ToSlash(tr.top)+"/tools.mod"),
+		"an unclean --sources":          push("--sources", "./tools.mod"),
 		"a --tools out of the tree":     with("pre-commit", "--tools", "../.tools"),
 		"--keep of a git name":          with("pre-commit", "--keep", "git_dir"),
 		"--keep of a name hatch sets":   with("pre-commit", "--keep", "goenv"),
 		"--keep of the full switch":     with("pre-commit", "--keep", "HATCH_HOOK_FULL"),
 		"--keep of no name":             with("pre-commit", "--keep", "A=B"),
 		"--keep of an empty item":       with("pre-commit", "--keep", "HOME,"),
-		"--full-when of a short ref":    with("pre-push", "--sources", "tools.mod", "--full-when", "main"),
+		"--full-when of a short ref":    push("--sources", "tools.mod", "--full-when", "main"),
 		"--timeout of zero":             with("pre-commit", "--timeout", "0s"),
 	}
 	for name, args := range cases {
@@ -329,7 +338,7 @@ func TestThePrePushHookRunsTheTaskOnceForTheCleanHead(t *testing.T) {
 	}
 	for _, c := range cases {
 		before := len(tr.calls(t))
-		args := append([]string{"pre-push", "origin", "url", "--sources", "tools.mod", "--"}, tr.task(t, "pre-push")...)
+		args := append([]string{"pre-push", "--remote=origin", "--url=u", "--sources", "tools.mod", "--"}, tr.task(t, "pre-push")...)
 		code, out := hookRun(t, tr.top, baseEnv(), c.stdin, args...)
 		if code != 0 || !strings.Contains(out, "hatch hook pre-push: running ") || !strings.Contains(out, "(git push --no-verify skips it)") {
 			t.Errorf("%s: exit %d, want 0 and the words of what runs:\n%s", c.name, code, out)
@@ -361,7 +370,7 @@ func (tr tree) pushShas(t *testing.T, shas []string, flags ...string) (int, stri
 	for i, sha := range shas {
 		fmt.Fprintf(&stdin, "refs/heads/x %s refs/heads/r%d %s\n", sha, i, zero)
 	}
-	args := append(append([]string{"pre-push", "--sources", "tools.mod"}, flags...), "--")
+	args := append(append([]string{"pre-push", "--remote=origin", "--url=u", "--sources", "tools.mod"}, flags...), "--")
 	return hookRun(t, tr.top, baseEnv(), stdin.String(), append(args, tr.task(t, "pre-push")...)...)
 }
 
@@ -621,7 +630,7 @@ func TestAFileGitIgnoresReachesThePushTaskButNotWhatGoBuilds(t *testing.T) {
 			tr := newTree(t, standinCfg{show: []string{"GOWORK", "GOFLAGS"}})
 			sha := c.plant(t, tr)
 			stdin := "refs/heads/x " + sha + " refs/heads/topic " + zero + "\n"
-			args := append(append(append([]string{"pre-push", "--sources", "tools.mod"}, c.keep...), "--"), tr.task(t, "pre-push")...)
+			args := append(append(append([]string{"pre-push", "--remote=origin", "--url=u", "--sources", "tools.mod"}, c.keep...), "--"), tr.task(t, "pre-push")...)
 			env := append(withoutVars(baseEnv(), []string{"GOFLAGS"}), "GOWORK=/planted/go.work", "GOFLAGS=-mod=mod")
 			code, out := hookRun(t, tr.top, env, stdin, args...)
 			if code != 0 {
@@ -666,7 +675,7 @@ func TestAFileGitIgnoresReachesThePushTaskButNotWhatGoBuilds(t *testing.T) {
 				continue
 			}
 			env := append(slices.Clone(base), r.add...)
-			code, out := hookRun(t, tr.top, env, stdin, "pre-push", "--sources", "tools.mod", "--keep", "GOTOOLCHAIN,GOFLAGS", "--", goPath, "run", ".")
+			code, out := hookRun(t, tr.top, env, stdin, "pre-push", "--remote=origin", "--url=u", "--sources", "tools.mod", "--keep", "GOTOOLCHAIN,GOFLAGS", "--", goPath, "run", ".")
 			if code != 0 || !strings.Contains(out, "dep is pushed") {
 				t.Errorf("%s: exit %d, want 0 and the pushed copy built:\n%s", r.name, code, out)
 			}
@@ -751,7 +760,7 @@ func TestFullWhenSaysWhetherItsRefIsPushed(t *testing.T) {
 		for _, ref := range c.refs {
 			stdin.WriteString("refs/heads/x " + tr.second + " " + ref + " " + zero + "\n")
 		}
-		args := append(append([]string{"pre-push", "--sources", "tools.mod"}, c.flags...), "--")
+		args := append(append([]string{"pre-push", "--remote=origin", "--url=u", "--sources", "tools.mod"}, c.flags...), "--")
 		code, out := hookRun(t, tr.top, append(baseEnv(), FullVar+"=planted"), stdin.String(), append(args, tr.task(t, "pre-push")...)...)
 		if code != 0 {
 			t.Fatalf("%s: exit %d:\n%s", c.name, code, out)
@@ -814,7 +823,7 @@ func TestThePrePushHookRefusesACommitWhoseHookDiffersFromItsOwn(t *testing.T) {
 	t.Run("a source the work tree lacks", func(t *testing.T) {
 		t.Parallel()
 		tr := newTree(t, standinCfg{})
-		args := append([]string{"pre-push", "--sources", "tools.mod,missing.sum", "--"}, tr.task(t, "pre-push")...)
+		args := append([]string{"pre-push", "--remote=origin", "--url=u", "--sources", "tools.mod,missing.sum", "--"}, tr.task(t, "pre-push")...)
 		code, out := hookRun(t, tr.top, baseEnv(), "refs/heads/x "+tr.second+" refs/heads/topic "+zero+"\n", args...)
 		if code != exitRefused || !strings.Contains(out, "missing.sum is not in the work tree") {
 			t.Errorf("exit %d, want %d and the source named:\n%s", code, exitRefused, out)
@@ -919,7 +928,7 @@ func TestTheHookGivesTheTaskOnlyTheAllowlist(t *testing.T) {
 	environ := append(append(baseEnv(), plantedLeaks()...), "Hatch_Kept_Name=kept")
 	for _, args := range [][]string{
 		{"pre-commit", "--keep", "HATCH_KEPT_NAME", "--"},
-		{"pre-push", "--sources", "tools.mod", "--keep", "hatch_kept_name", "--"},
+		{"pre-push", "--remote=origin", "--url=u", "--sources", "tools.mod", "--keep", "hatch_kept_name", "--"},
 	} {
 		stdin := "refs/heads/x " + tr.second + " refs/heads/topic " + zero + "\n"
 		code, out := hookRun(t, tr.top, environ, stdin, append(args, tr.task(t, args[0])...)...)
@@ -964,7 +973,7 @@ func TestThePreCommitHookGivesTaskTheIndexGitNames(t *testing.T) {
 		t.Fatalf("pre-commit: exit %d:\n%s", code, out)
 	}
 	callers := "GIT_INDEX_FILE=" + filepath.Join(t.TempDir(), "callers-index")
-	args := append([]string{"pre-push", "--sources", "tools.mod", "--"}, tr.task(t, "pre-push")...)
+	args := append([]string{"pre-push", "--remote=origin", "--url=u", "--sources", "tools.mod", "--"}, tr.task(t, "pre-push")...)
 	code, out = hookRun(t, tr.top, append(baseEnv(), callers), "refs/heads/x "+tr.second+" refs/heads/topic "+zero+"\n", args...)
 	if code != 0 {
 		t.Fatalf("pre-push with a caller's index: exit %d, want 0 (the caller's index reached a git):\n%s", code, out)
@@ -1196,7 +1205,7 @@ func TestThePushedRefsReachTheTask(t *testing.T) {
 	stdin.WriteString("refs/heads/y " + tr.second + " refs/heads/y " + other + "\n")
 	stdin.WriteString("(delete) " + zero + " refs/heads/gone " + other + "\n")
 	before := len(tr.calls(t))
-	args := append([]string{"pre-push", "--sources", "tools.mod", "--"}, tr.task(t, "pre-push")...)
+	args := append([]string{"pre-push", "--remote=origin", "--url=u", "--sources", "tools.mod", "--"}, tr.task(t, "pre-push")...)
 	code, out := hookRun(t, tr.top, append(baseEnv(), RefsVar+"=planted"), stdin.String(), args...)
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
@@ -1205,7 +1214,7 @@ func TestThePushedRefsReachTheTask(t *testing.T) {
 	if got := tr.calls(t)[before:]; !slices.Equal(got, []string{want}) {
 		t.Errorf("the task ran as %q, want %q", got, want)
 	}
-	code, out = hookRun(t, tr.top, baseEnv(), "", "pre-push", "--sources", "tools.mod", "--keep", RefsVar, "--", "x")
+	code, out = hookRun(t, tr.top, baseEnv(), "", "pre-push", "--remote=origin", "--url=u", "--sources", "tools.mod", "--keep", RefsVar, "--", "x")
 	if code != 2 {
 		t.Errorf("--keep of the refs variable: exit %d, want 2:\n%s", code, out)
 	}
@@ -1227,7 +1236,7 @@ func TestAnAnnotatedTagPushReachesTheTaskAsTheObjectPushed(t *testing.T) {
 	}
 	stdin := "refs/tags/v1.0.0 " + obj + " refs/tags/v1.0.0 " + zero + "\n"
 	before := len(tr.calls(t))
-	args := append([]string{"pre-push", "--sources", "tools.mod", "--"}, tr.task(t, "pre-push")...)
+	args := append([]string{"pre-push", "--remote=origin", "--url=u", "--sources", "tools.mod", "--"}, tr.task(t, "pre-push")...)
 	code, out := hookRun(t, tr.top, baseEnv(), stdin, args...)
 	want := "pre-push " + RefsVar + "=" + obj + ":" + zero + ":" + hexName("refs/tags/v1.0.0") + " @top"
 	if got := tr.calls(t)[before:]; code != 0 || !slices.Equal(got, []string{want}) {
@@ -1247,7 +1256,7 @@ func TestATagOfNoCommitIsRefusedAndRunsNoTask(t *testing.T) {
 	obj := gitOut(t, tr.top, "rev-parse", "refs/tags/tree-tag")
 	stdin := "refs/tags/tree-tag " + obj + " refs/tags/tree-tag " + zero + "\n"
 	before := len(tr.calls(t))
-	args := append([]string{"pre-push", "--sources", "tools.mod", "--"}, tr.task(t, "pre-push")...)
+	args := append([]string{"pre-push", "--remote=origin", "--url=u", "--sources", "tools.mod", "--"}, tr.task(t, "pre-push")...)
 	code, out := hookRun(t, tr.top, baseEnv(), stdin, args...)
 	if got := tr.calls(t)[before:]; code == 0 || len(got) != 0 {
 		t.Errorf("exit %d, the task ran as %q, want a refusal and no run:\n%s", code, got, out)
@@ -1262,7 +1271,7 @@ func TestARefNameWithACommaStaysOneEntry(t *testing.T) {
 	t.Parallel()
 	tr := newTree(t, standinCfg{show: []string{RefsVar}})
 	before := len(tr.calls(t))
-	args := append([]string{"pre-push", "--sources", "tools.mod", "--"}, tr.task(t, "pre-push")...)
+	args := append([]string{"pre-push", "--remote=origin", "--url=u", "--sources", "tools.mod", "--"}, tr.task(t, "pre-push")...)
 	code, out := hookRun(t, tr.top, baseEnv(), "refs/heads/local-only "+tr.second+" refs/heads/a,b "+zero+"\n", args...)
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)

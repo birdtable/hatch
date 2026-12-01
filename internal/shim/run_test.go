@@ -86,7 +86,7 @@ func TestTheShimRunsThePinnedToolAndRefusesWhatWouldStandInForIt(t *testing.T) {
 	last := "#!/bin/sh\n" + lines[len(lines)-1] + "\n"
 
 	code, out := attempt(repo(last, standIn()), "push", "origin", "main")
-	if code == 0 || !strings.Contains(out, "stand-in ran [hook pre-push origin ") || !strings.Contains(out, "refs/heads/main") {
+	if code == 0 || !strings.Contains(out, "stand-in ran [hook pre-push --remote=origin --url=") || !strings.Contains(out, "refs/heads/main") {
 		t.Errorf("the shim's go line did not run the pinned tool with git's arguments and lines, or its red passed (exit %d):\n%s", code, out)
 	}
 

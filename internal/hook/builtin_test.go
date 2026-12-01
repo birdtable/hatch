@@ -41,11 +41,11 @@ func standinCheck(t *testing.T, tr tree, budget time.Duration) {
 	}
 }
 
-// shimPush runs the shim's line, hatch hook pre-push with git's two arguments, for a push of sha.
+// shimPush runs the shim's line, hatch hook pre-push with git's two values, for a push of sha.
 func shimPush(t *testing.T, tr tree, sha string, env ...string) (int, string) {
 	t.Helper()
 	line := "refs/heads/topic " + sha + " refs/heads/topic " + zero + "\n"
-	return hookRun(t, tr.top, append(baseEnv(), env...), line, "pre-push", "origin", "https://example.invalid/r.git")
+	return hookRun(t, tr.top, append(baseEnv(), env...), line, "pre-push", "--remote=origin", "--url=https://example.invalid/r.git")
 }
 
 // The built-in check is hatch's leak with the private-names list and hatch's fmt over the tree, in 10 seconds, after
@@ -76,18 +76,22 @@ func TestTheBuiltInPushCheckIsLeakAndFmtInTenSeconds(t *testing.T) {
 	}
 }
 
-// A line with no flag and no -- is the shim's; any other line without a task is refused as before.
+// A line with git's two values or nothing, and no --, is the shim's; any other line without a task is refused.
 //
-// What it costs when this fails: a hook line that lost its task runs another check than the one it names.
-func TestOnlyAPrePushLineWithNoFlagIsTheShims(t *testing.T) {
-	for _, args := range [][]string{{"pre-push"}, {"pre-push", "origin"}, {"pre-push", "origin", "https://example.invalid/r.git"}} {
+// What it costs when this fails: a hook line that lost its task runs another check than the one it names, or a
+// remote named like a flag changes the check.
+func TestOnlyAPrePushLineWithNoOtherFlagIsTheShims(t *testing.T) {
+	for _, args := range [][]string{{"pre-push"}, {"pre-push", "--remote=origin", "--url=https://example.invalid/r.git"}} {
 		if c, err := parse(args); err != nil || !c.builtin || !slices.Equal(c.sources, []string{shim.PinPath, shim.SumPath}) {
 			t.Errorf("%q: %+v, %v", args, c, err)
 		}
 	}
 	for _, args := range [][]string{
 		{"pre-commit"}, {"pre-push", "a", "b", "c"}, {"pre-push", "--sources", "tools.mod"},
-		{"pre-push", "origin", "url", "--"}, {"pre-push", "--keep", "HOME"}, {"pre-push", "--timeout=1h"},
+		{"pre-push", "--remote=origin", "--url=u", "--"}, {"pre-push", "--keep", "HOME"}, {"pre-push", "--timeout=1h"},
+		{"pre-push", "origin"}, {"pre-push", "origin", "u"}, {"pre-push", "--remote=origin"}, {"pre-push", "--url=u"},
+		{"pre-push", "--remote", "origin", "--url", "u"}, {"pre-push", "--remote=origin", "--url=u", "--isolated"},
+		{"pre-push", "--remote=--tools=x", "--url=u"}, {"pre-push", "--tools=x", "--isolated"},
 	} {
 		if c, err := parse(args); err == nil || c.builtin {
 			t.Errorf("%q was taken: %+v, %v", args, c, err)

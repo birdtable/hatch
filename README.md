@@ -92,11 +92,13 @@ A hook is one committed line that runs `hatch hook`, and its flags are the whole
 
 ```sh
 #!/bin/sh
-exec go tool -modfile=tools/hatch.mod hatch hook pre-push "$@" \
+exec go tool -modfile=tools/hatch.mod hatch hook pre-push --remote="$1" --url="$2" \
   --sources hooks/pre-commit,tools/hatch.mod,tools/hatch.sum \
   --full-when refs/heads/main \
   -- go tool -modfile=tools/task.mod task pre-push
 ```
+
+git's remote name and URL go in `--remote` and `--url`, as above. A remote may be named like a flag, so a line that passes them bare (`"$@"`) is refused, and so is a name or URL that starts with `-`.
 
 - **What runs is what is committed.** Every pushed commit must carry the `--sources` files, and the hook file that runs, as the work tree holds them. A commit whose hook differs is refused, so no other file is read for what runs.
 - **The task runs on what is pushed.** Each tree pushed runs the task once. The clean checkout's tree (HEAD's, with no change and no untracked file git does not ignore) runs at the top of the work tree. Any other tree, another commit's or a changed HEAD's, runs in a throwaway tree: a detached `git worktree` in a fresh folder of the account's temp folder, removed after, pass or fail. An index entry marked assume-unchanged or skip-worktree is refused, as git reads neither its change nor its hook files. A push that only deletes runs nothing. At the top, a file git ignores is not read and does reach the task, so the task gets `GOWORK=off` unless go.work is tracked, and `-mod=readonly` at the end of `GOFLAGS` unless vendor/modules.txt is.
