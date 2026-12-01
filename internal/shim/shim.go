@@ -16,6 +16,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"strings"
 
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
@@ -37,13 +38,20 @@ const (
 	PinPath = "tools/hatch.mod"
 	SumPath = "tools/hatch.sum"
 
-	hatchModule = "github.com/birdtable/hatch"
+	// libraries begins the path of every module that must be pinned at a release, hatch among them.
+	libraries   = "github.com/birdtable/"
+	hatchModule = libraries + "hatch"
 )
 
 // CheckPin is the version of hatch the modfile pins, or why the shim is not to be trusted with it: a replace
-// (of any module), no tool line for hatch's command, no require of hatch, or a version that is not a release.
-// A release is a tagged vX.Y.Z: a pseudo-version names a commit no tag vouches for, and a pre-release is not one.
-// That the release's bytes are the ones first published is go's check, against the sum file.
+// (of any module), no tool line for hatch's command, no require of hatch, or a require of any
+// github.com/birdtable module, hatch or another, at a version that is not a release. go builds hatch with the
+// versions the modfile selects, so another library raised there is code in the push check. A release is a tagged
+// vX.Y.Z: a pseudo-version names a commit no tag vouches for, and a pre-release is not one. That a release's
+// bytes are the ones first published is go's check, against the sum file.
+//
+// It does not judge the version of any other module, nor which release of a library is selected. And it runs in
+// the build it judges, so code that drops it is caught only by review of the modfile's diff.
 func CheckPin(body []byte) (string, error) {
 	f, err := modfile.Parse(PinPath, body, nil)
 	if err != nil {
@@ -61,14 +69,16 @@ func CheckPin(body []byte) (string, error) {
 	}
 	version := ""
 	for _, r := range f.Require {
-		if r.Mod.Path != hatchModule {
+		if !strings.HasPrefix(r.Mod.Path, libraries) {
 			continue
 		}
 		v := r.Mod.Version
 		if semver.Canonical(v) != v || semver.Prerelease(v) != "" || module.IsPseudoVersion(v) {
-			return "", fmt.Errorf("%s pins %s at %s, which is no release: pin a tag vX.Y.Z", PinPath, hatchModule, v)
+			return "", fmt.Errorf("%s pins %s at %s, which is no release: pin a tag vX.Y.Z", PinPath, r.Mod.Path, v)
 		}
-		version = v
+		if r.Mod.Path == hatchModule {
+			version = v
+		}
 	}
 	if version == "" {
 		return "", errors.New(PinPath + " does not require " + hatchModule)

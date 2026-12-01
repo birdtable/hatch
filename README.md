@@ -114,7 +114,7 @@ A library can commit hatch's shim as its `hooks/pre-push` in place of a line of 
 hatch hook shim > hooks/pre-push && git add hooks/pre-push && git update-index --chmod=+x hooks/pre-push
 ```
 
-The shim runs the hatch that `tools/hatch.mod` pins, which runs `hatch leak` and `hatch fmt` on each pushed tree, 10 seconds in all. What a push checks then changes by moving the pin, which must name a release, and `hatch leak` passes the shim without `HATCH_ALLOW_HOOKS`. Any other change under `hooks/` is refused as before.
+The shim runs the hatch that `tools/hatch.mod` pins, which runs `hatch leak` and `hatch fmt` on each pushed tree, 10 seconds in all. What a push checks then changes by moving the pin, and `hatch leak` passes the shim without `HATCH_ALLOW_HOOKS`. hatch and every other `github.com/birdtable` module in the pin must be at a release. That check does not judge other modules' versions, and it runs in the build the pin selects, so review of the `tools/hatch.mod` diff is what guards the pin. Any other change under `hooks/` is refused as before.
 
 A clone runs origin/main's hooks once it is armed:
 

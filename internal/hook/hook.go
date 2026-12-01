@@ -89,8 +89,9 @@ The task runs at the top of the work tree, with no stdin.
 pre-push with no flag and no -- is the built-in push check, as the shim hatch hook shim prints runs
 it. It holds each pushed commit to the checkout's tools/hatch.mod, tools/hatch.sum and hook file,
 keeps GRAGAS_NAMES_FILE, HATCH_ALLOW_HOOKS and HATCH_MOUNTS besides the allowlist, and on each
-pushed tree refuses a tools/hatch.mod that is no release pin of hatch (a replace, a pseudo-version,
-a pre-release), then runs this hatch: leak --names-list-env GRAGAS_NAMES_FILE, then fmt --dir .
+pushed tree refuses a tools/hatch.mod that is no release pin (a replace, or hatch or another
+github.com/birdtable module at a pseudo-version or a pre-release), then runs this hatch:
+leak --names-list-env GRAGAS_NAMES_FILE, then fmt --dir .
 The checks of one push get 10s in all, and a push that runs past it is refused; building the pinned
 gitleaks comes first and is not counted.
 
