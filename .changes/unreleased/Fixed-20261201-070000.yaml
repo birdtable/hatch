@@ -1,0 +1,9 @@
+kind: Fixed
+body: >-
+  hatch leak reads the first push to an empty repository, which it refused for having no refs/remotes/origin/main. When
+  that ref names no commit and origin, asked with git ls-remote, holds no ref, every commit reachable from the pushed
+  commit goes through every step: public-text and names read each commit's own diff, hooks lists every hooks file as
+  new, build reads every file, and secrets scans the whole history with hatch's own gitleaks pin and gitleaks' default
+  rules, obeying no config of the push, with no generic-key finding on a module checksum line of a tools/*.sum file. The
+  report says the push was read as a first push. Any other ref with no merge base is refused as before.
+time: 2026-12-01T07:00:00Z

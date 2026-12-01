@@ -13,6 +13,11 @@
 //	             base ref holds a root .gitleaks.toml, that file from the base ref as its --config
 //	build        go build and go vet of the packages the range changes, on this system
 //
+// A first push, to a repository whose origin holds no ref (asked with git ls-remote when the base ref names no
+// commit, every pushed ref being new), has no range: each step reads everything reachable from the pushed commit,
+// every hooks file is new, and secrets scans that whole history with hatch's own gitleaks pin and default rules,
+// obeying no config of the push. The report says so. Any other ref with no merge base is refused.
+//
 // Built on: the standard library, internal/gitrun, internal/secrets, github.com/dlclark/regexp2
 // (ECMAScript mode, for the lookbehind the shared patterns use) and go-proc's proc.Run.
 // Adds: the pushed range, the changed packages, and the refusal of anything it cannot read: no variable, a base
@@ -62,6 +67,9 @@ hooks, public-text, names, secrets and build steps and prints one line for each.
 refused unless HATCH_ALLOW_HOOKS=1 is set on the push, and then the files it allowed are printed. A hooks
 file whose mode and content equal the base ref's, as last fetched, is left out and named; with a base ref
 that is no commit, a push that lists a hooks file is exit 2.
+A first push (the base ref left at its default and naming no commit, every pushed ref new, and git ls-remote
+origin listing no ref) reads every commit reachable from the pushed commit through every step, lists every hooks
+file as new, and scans with hatch's own gitleaks pin and default rules, obeying no config of the push.
 exit codes: 0 nothing leaks, 1 a step refused, 2 a usage error or a check that could not run
 `
 
@@ -90,6 +98,7 @@ type runner struct {
 	stderr  io.Writer
 	timeout time.Duration
 	baseRef string // the ref the gitleaks pin is read from: the armed one, never the pushed tree
+	first   bool   // a first push to an empty origin: no base ref, and the whole history is read
 }
 
 // Run runs hatch leak in dir with environ, as the pre-push task, and returns its exit code.
@@ -141,6 +150,9 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	if err != nil {
 		return fail("%v", err)
 	}
+	if r.first {
+		fmt.Fprintln(stdout, firstNote)
+	}
 	for _, step := range []struct {
 		name string
 		run  func(*runner, []span, string, string) (int, string)
@@ -170,7 +182,20 @@ func value(environ []string, name string) string {
 	return v
 }
 
-// spans reads the pairs of RefsVar into ranges. A new ref's base is the merge base with baseRef. Every
+// allNew says whether every entry of refs pushes a ref the remote does not hold: its remote sha is all zeros.
+func allNew(refs string) bool {
+	for _, pair := range strings.Split(refs, ",") {
+		_, rest, _ := strings.Cut(pair, ":")
+		remote, _, _ := strings.Cut(rest, ":")
+		if !full(remote) || strings.Trim(remote, "0") != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// spans reads the pairs of RefsVar into ranges. A new ref's base is the merge base with baseRef, or on a first
+// push the empty tree. Every
 // pushed commit must be the run's HEAD, which is what names and secrets read; anything else is refused.
 // With unnamed, no ref is pushed and each entry is two shas: there is no name to read.
 func (r *runner) spans(refs, baseRef string, unnamed bool) ([]span, string, error) {
@@ -179,6 +204,17 @@ func (r *runner) spans(refs, baseRef string, unnamed bool) ([]span, string, erro
 		return nil, "", fmt.Errorf("HEAD is no commit: %v", gitrun.Bare(err))
 	}
 	head := strings.TrimSpace(headOut)
+	empty := ""
+	if allNew(refs) {
+		if r.first, err = r.emptyOrigin(); err != nil {
+			return nil, "", err
+		}
+		if r.first {
+			if empty, err = r.emptyBase(); err != nil {
+				return nil, "", err
+			}
+		}
+	}
 	var out []span
 	for _, pair := range strings.Split(refs, ",") {
 		l, rest, ok := strings.Cut(pair, ":")
@@ -210,7 +246,9 @@ func (r *runner) spans(refs, baseRef string, unnamed bool) ([]span, string, erro
 			return nil, "", errors.New("a pushed commit is not this run's HEAD, so what names and secrets read is not what is pushed")
 		}
 		base := remote
-		if strings.Trim(remote, "0") == "" {
+		if r.first {
+			base = empty
+		} else if strings.Trim(remote, "0") == "" {
 			mb, err := r.git.Out(r.ctx, r.top, "merge-base", l, baseRef)
 			if err != nil {
 				return nil, "", fmt.Errorf("a new ref has no merge base with %s, so its range is unknown: %v", baseRef, gitrun.Bare(err))
@@ -240,7 +278,8 @@ func full(s string) bool {
 // hooks refuses a change under hooks/, unless the person allowed it. A path the range lists is left out when
 // its tree entry (mode and object id) at the pushed head equals the base ref's, which is what the armed hooks
 // are, and was read when it landed there; it is judged at each span's own head, so a path is left out
-// only when it is equal at every head that lists it. A path that differs is refused as before.
+// only when it is equal at every head that lists it. A path that differs is refused as before. On a first push
+// there is nothing to be equal to, so every hooks file differs.
 func (r *runner) hooks(spans []span, _, _ string) (int, string) {
 	var listed, differing []string
 	baseChecked := false
@@ -255,6 +294,12 @@ func (r *runner) hooks(spans []span, _, _ string) (int, string) {
 			}
 			if !slices.Contains(listed, f) {
 				listed = append(listed, f)
+			}
+			if r.first {
+				if !slices.Contains(differing, f) {
+					differing = append(differing, f)
+				}
+				continue
 			}
 			if !baseChecked {
 				if _, err := r.git.Out(r.ctx, r.top, "rev-parse", "--verify", "--quiet", r.baseRef+"^{commit}"); err != nil {
@@ -300,7 +345,11 @@ func (r *runner) hooks(spans []span, _, _ string) (int, string) {
 	if value(r.environ, AllowHooksVar) == "1" {
 		return exitOK, ", " + AllowHooksVar + "=1 allowed " + list + note
 	}
-	return exitRefused, "the push changes " + list + "; set " + AllowHooksVar + "=1 on the push only when your lead authorized it" + note
+	verb := "the push changes "
+	if r.first {
+		verb = "the first push adds "
+	}
+	return exitRefused, verb + list + "; set " + AllowHooksVar + "=1 on the push only when your lead authorized it" + note
 }
 
 // entry is the tree entry of path at rev: its mode and object id, or "" when the path is absent there. The
@@ -337,49 +386,17 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 	var found []string
 	nfiles, ncommits := 0, 0
 	for si, s := range spans {
-		diff, err := r.git.Out(r.ctx, r.top, "-c", "core.quotePath=false", "diff", "--text", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=0", "-M", s.base, s.head)
-		if err != nil {
-			return exitError, fmt.Sprintf("the range's diff cannot be read: %v", gitrun.Bare(err))
-		}
-		files, hits, err := scanDiff(classes, diff)
+		changes, err := r.changes(s)
 		if err != nil {
 			return exitError, err.Error()
 		}
-		// git prints no ---, +++ or rename line for an empty file, so scanDiff never sees its path: read the
-		// paths the range changes by name too, and scan each the diff did not show.
-		paths, err := r.git.Out(r.ctx, r.top, "-c", "core.quotePath=false", "diff", "--name-only", "-z", "--no-ext-diff", "--diff-filter=d", "-M", s.base, s.head)
-		if err != nil {
-			return exitError, fmt.Sprintf("the range's paths cannot be read: %v", gitrun.Bare(err))
-		}
-		for _, p := range strings.Split(paths, "\x00") {
-			if p == "" || slices.Contains(files, p) {
-				continue
-			}
-			hs, err := scan(classes, p)
+		for _, c := range changes {
+			n, hits, err := r.scanChange(classes, c)
 			if err != nil {
 				return exitError, err.Error()
 			}
-			files = append(files, p)
-			for _, h := range hs {
-				hits = append(hits, placed{len(files) - 1, 0, h.cls})
-			}
-		}
-		nfiles += len(files)
-		named := map[int]bool{}
-		for _, h := range hits {
-			if h.line == 0 {
-				named[h.file] = true
-			}
-		}
-		for _, h := range hits {
-			switch {
-			case h.line == 0:
-				found = append(found, fmt.Sprintf("the path of file %d of the diff: %s", h.file+1, h.cls.what))
-			case named[h.file]:
-				found = append(found, fmt.Sprintf("file %d of the diff, line %d: %s", h.file+1, h.line, h.cls.what))
-			default:
-				found = append(found, fmt.Sprintf("%s, line %d: %s", files[h.file], h.line, h.cls.what))
-			}
+			nfiles += n
+			found = append(found, hits...)
 		}
 		// The name the push publishes for this ref, read as a commit message is: its place, never its text.
 		nameHits, err := scan(classes, s.ref)
@@ -400,7 +417,11 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 				}
 			}
 		}
-		log, err := r.git.Out(r.ctx, r.top, "log", "-z", "--no-show-signature", "--format=%H%n%an <%ae>%n%cn <%ce>%n%B", s.base+".."+s.head)
+		commits := s.base + ".." + s.head
+		if r.first {
+			commits = s.head
+		}
+		log, err := r.git.Out(r.ctx, r.top, "log", "-z", "--no-show-signature", "--format=%H%n%an <%ae>%n%cn <%ce>%n%B", commits)
 		if err != nil {
 			return exitError, fmt.Sprintf("the range's commits cannot be read: %v", gitrun.Bare(err))
 		}
@@ -434,6 +455,56 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 	return exitOK, fmt.Sprintf(", %d files and %d commits", nfiles, ncommits)
 }
 
+// scanChange reads the paths and lines one diff adds against classes, and returns how many files it read and its
+// hits, each by its place and what it is.
+func (r *runner) scanChange(classes []class, c change) (int, []string, error) {
+	diff, err := r.git.Out(r.ctx, r.top, "-c", "core.quotePath=false", "diff", "--text", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=0", "-M", c.base, c.head)
+	if err != nil {
+		return 0, nil, fmt.Errorf("the range's diff cannot be read: %v", gitrun.Bare(err))
+	}
+	files, hits, err := scanDiff(classes, diff)
+	if err != nil {
+		return 0, nil, err
+	}
+	// git prints no ---, +++ or rename line for an empty file, so scanDiff never sees its path: read the
+	// paths the range changes by name too, and scan each the diff did not show.
+	paths, err := r.git.Out(r.ctx, r.top, "-c", "core.quotePath=false", "diff", "--name-only", "-z", "--no-ext-diff", "--diff-filter=d", "-M", c.base, c.head)
+	if err != nil {
+		return 0, nil, fmt.Errorf("the range's paths cannot be read: %v", gitrun.Bare(err))
+	}
+	for _, p := range strings.Split(paths, "\x00") {
+		if p == "" || slices.Contains(files, p) {
+			continue
+		}
+		hs, err := scan(classes, p)
+		if err != nil {
+			return 0, nil, err
+		}
+		files = append(files, p)
+		for _, h := range hs {
+			hits = append(hits, placed{len(files) - 1, 0, h.cls})
+		}
+	}
+	named := map[int]bool{}
+	for _, h := range hits {
+		if h.line == 0 {
+			named[h.file] = true
+		}
+	}
+	var found []string
+	for _, h := range hits {
+		switch {
+		case h.line == 0:
+			found = append(found, fmt.Sprintf("%sthe path of file %d of the diff: %s", c.where, h.file+1, h.cls.what))
+		case named[h.file]:
+			found = append(found, fmt.Sprintf("%sfile %d of the diff, line %d: %s", c.where, h.file+1, h.line, h.cls.what))
+		default:
+			found = append(found, fmt.Sprintf("%s%s, line %d: %s", c.where, files[h.file], h.line, h.cls.what))
+		}
+	}
+	return len(files), found, nil
+}
+
 // names reads what each range adds against the private-names list the caller's variable names, in the list's
 // own format: one regular expression a line, read without case, as the fleet's names.mjs reads it.
 func (r *runner) names(spans []span, _, list string) (int, string) {
@@ -451,7 +522,11 @@ func (r *runner) secrets(spans []span, _, _ string) (int, string) {
 	if err != nil {
 		return exitError, err.Error()
 	}
-	return r.scan(spans, bin)
+	code, line := r.scan(spans, bin)
+	if code == exitOK && r.first {
+		line = ", first-push rules"
+	}
+	return code, line
 }
 
 // scan runs hatch secrets over each range with the gitleaks at bin.
@@ -461,13 +536,18 @@ func (r *runner) scan(spans []span, bin string) (int, string) {
 		return exitError, err.Error()
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	config, err := r.baseConfig(dir)
+	config, err := r.scanConfig(dir)
 	if err != nil {
 		return exitError, err.Error()
 	}
 	for _, s := range spans {
 		var out, errs bytes.Buffer
-		args := []string{"--range", s.base + ".." + s.head, "--gitleaks", bin, "--dir", r.top, "--timeout", r.timeout.String()}
+		// A first push has no base: the scan is the whole history of the pushed commit, every root included.
+		mode, rng := "--range", s.base+".."+s.head
+		if r.first {
+			mode, rng = "--ref", s.head
+		}
+		args := []string{mode, rng, "--gitleaks", bin, "--dir", r.top, "--timeout", r.timeout.String()}
 		if config != "" {
 			args = append(args, "--config", config)
 		}
@@ -513,14 +593,19 @@ func (r *runner) baseConfig(dir string) (string, error) {
 
 // gitleaks is the path of the program the base ref's tools/gitleaks.mod pins: go builds it on first use and keeps
 // it in its cache. The pin is read from the base ref's objects, never the pushed tree, so a branch that edits
-// tools/gitleaks.mod and its sum is still scanned by the ref's gitleaks.
+// tools/gitleaks.mod and its sum is still scanned by the ref's gitleaks. On a first push it is hatch's own.
 func (r *runner) gitleaks() (string, error) {
 	dir, err := os.MkdirTemp("", "hatch-leak-gitleaks-")
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	if _, err := r.pinFrom(dir); err != nil {
+	if r.first {
+		err = ownPin(dir)
+	} else {
+		_, err = r.pinFrom(dir)
+	}
+	if err != nil {
 		return "", err
 	}
 	// The pin is the module of a folder of its own, so no file of the pushed tree is read: a vendor/ there is
