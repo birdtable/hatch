@@ -31,7 +31,7 @@ const armedHook = "pre-push"
 // armUsage is arm's and armed's part of the usage, after the hooks'.
 const armUsage = `arm installs the hooks folder of a ref, origin/main's by default, into
 hatch-hooks in the clone's git dir, with a hatch built from that ref's
-commit beside them (hatch, and hatch.sha, the commit it was built from),
+commit beside them (hatch, and hatch.sha, the commit it was built from; a library, which has no cmd/hatch, gets the hatch its tools/hatch.mod pins, built from that file and its .sum alone, recorded in hatch.pin, or else the hatch on PATH; --tool names another modfile, and with a cmd/hatch is a refusal),
 which the hooks run, so no branch's own code is the check on the branch, and sets core.hooksPath there in the
 clone's own config, so the clone and its worktrees run those hooks. It
 never reads the work tree, so checking out, merging or rebasing a branch
@@ -103,6 +103,9 @@ type arming struct {
 	top       string
 	installed string
 	commit    string   // the ref's commit, read once
+	tool      string   // --tool: the modfile a pinned hatch is built from
+	src       source   // where the install's hatch comes from, read from the commit
+	pin       pin      // the pin, for the pinned source
 	environ   []string // the caller's environment, which the build's allowlist is cut from
 	stdout    io.Writer
 	stderr    io.Writer
@@ -124,6 +127,7 @@ func runArm(ctx context.Context, name, dir string, environ, args []string, stdou
 	fl.SetOutput(io.Discard)
 	folder := fl.String("hooks", "hooks", "")
 	from := fl.String("from", "refs/remotes/origin/main", "")
+	tool := fl.String("tool", "", "")
 	usageErr := func(err error) int {
 		fmt.Fprintf(stderr, "hatch hook %s: %v\n", name, err)
 		fmt.Fprint(stderr, usage)
@@ -141,7 +145,10 @@ func runArm(ctx context.Context, name, dir string, environ, args []string, stdou
 	if *from == "" || strings.HasPrefix(*from, "-") {
 		return usageErr(errors.New("--from is a ref, refs/remotes/origin/main say"))
 	}
-	a := &arming{name: name, folder: *folder, from: *from, environ: environ, stdout: stdout, stderr: stderr}
+	if *tool != "" && (!local(*tool) || !strings.HasSuffix(*tool, ".mod") || *tool == ".mod") {
+		return usageErr(errors.New("--tool is a modfile from the top of the tree: relative, clean, with / and no .., ending in .mod"))
+	}
+	a := &arming{name: name, folder: *folder, from: *from, tool: *tool, environ: environ, stdout: stdout, stderr: stderr}
 	if v := redirected(environ); v != "" {
 		return a.refuse("%s is set: it could point git at another repository or another config, so what %s reads or writes is not this clone's: unset it", v, name)
 	}
@@ -166,6 +173,9 @@ func runArm(ctx context.Context, name, dir string, environ, args []string, stdou
 	a.installed = filepath.Join(filepath.FromSlash(strings.TrimSpace(common)), installName)
 	files, err := a.read(ctx)
 	if err != nil {
+		return a.refuse("%v", err)
+	}
+	if err := a.choose(ctx); err != nil {
 		return a.refuse("%v", err)
 	}
 	values, err := a.hooksPath(ctx)
@@ -522,7 +532,7 @@ func (a *arming) armed(values []string, files []hookFile) int {
 			return no("%s/%s has mode %v, and %s commits it %s: run hatch hook arm", at, f.name, fi.Mode().Perm(), a.from, map[bool]string{true: "as a program", false: "as a plain file"}[f.exec])
 		}
 	}
-	if msg := a.builtHatch(at); msg != "" {
+	if msg := a.installedHatch(at); msg != "" {
 		return no("%s", msg)
 	}
 	for _, n := range names {
@@ -533,8 +543,24 @@ func (a *arming) armed(values []string, files []hookFile) int {
 			return no("%s/%s is installed, and %s does not hold it: run hatch hook arm", at, n, a.from)
 		}
 	}
-	fmt.Fprintf(a.stdout, "hatch hook armed: armed: %s/ of %s is what this clone runs, from %s\n", a.folder, a.from, at)
+	fmt.Fprintf(a.stdout, "hatch hook armed: armed: %s/ of %s is what this clone runs, from %s; %s\n", a.folder, a.from, at, a.named())
 	return exitDone
+}
+
+// installedHatch is why the install's hatch is not the one the ref gives, or "", by the source: it holds the
+// record of that source alone, and no record of another.
+func (a *arming) installedHatch(at string) string {
+	other := map[source]string{fromRef: pinName, fromPin: shaName, fromPath: shaName}[a.src]
+	if _, err := os.Lstat(filepath.Join(a.installed, other)); err == nil {
+		return fmt.Sprintf("%s/%s is installed, and the hatch of %s now comes from another source: run hatch hook arm", at, other, a.from)
+	}
+	switch a.src {
+	case fromPin:
+		return a.pinnedHatch(at)
+	case fromPath:
+		return a.pathHatch(at)
+	}
+	return a.builtHatch(at)
 }
 
 // builtHatch is why the install's hatch is not the ref's, or "": the program is not there, or not a program,

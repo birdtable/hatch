@@ -27,12 +27,26 @@ const buildTimeout = 15 * time.Minute
 func binaryName() string { return proc.LocalFileName("hatch") }
 
 // reserved is whether name is a file the install keeps for the build, which a hooks folder may not hold.
-func reserved(name string) bool { return name == binaryName() || name == shaName || name == "hatch" }
+func reserved(name string) bool {
+	return name == binaryName() || name == shaName || name == pinName || name == "hatch"
+}
 
-// buildFiles builds cmd/hatch as the commit holds it, from git's objects and never the work tree, and returns
-// the two files the install keeps beside the hooks: the program and the commit it was built from. A build that
-// cannot be made is an error, and nothing is installed.
+// buildFiles returns the two files the install keeps beside the hooks: the hatch the ref's commit gives, by the
+// source choose read, and the record of what it was. A build that cannot be made is an error, and nothing is
+// installed.
 func (a *arming) buildFiles(ctx context.Context) ([]hookFile, error) {
+	switch a.src {
+	case fromPin:
+		return a.buildPinned(ctx)
+	case fromPath:
+		return a.buildPath(ctx)
+	}
+	return a.buildRef(ctx)
+}
+
+// buildRef builds cmd/hatch as the commit holds it, from git's objects and never the work tree: hatch's own
+// clone. It returns the program and the commit it was built from.
+func (a *arming) buildRef(ctx context.Context) ([]hookFile, error) {
 	g := a.git
 	g.Timeout = buildTimeout
 	g.MaxOutput = 1 << 30
@@ -57,31 +71,36 @@ func (a *arming) buildFiles(ctx context.Context) ([]hookFile, error) {
 	}
 	env = append(env, "GOWORK=off")
 	env = withGoFlag(env, "-mod=readonly", foldEnvNames)
+	out := filepath.Join(src, "armed-out", binaryName())
+	body, err := a.goBuild(ctx, src, env, out, "./cmd/hatch")
+	if err != nil {
+		return nil, fmt.Errorf("go build of cmd/hatch at %s: %w", a.commit, err)
+	}
+	return []hookFile{{name: binaryName(), exec: true, body: body}, {name: shaName, body: []byte(a.commit + "\n")}}, nil
+}
+
+// goBuild builds the package into out with the go the env's PATH finds, in dir, and returns the program's bytes.
+func (a *arming) goBuild(ctx context.Context, dir string, env []string, out, pkg string) ([]byte, error) {
 	goPath, err := lookGo(env)
 	if err != nil {
 		return nil, err
 	}
-	out := filepath.Join(src, "armed-out", binaryName())
 	b, err := proc.Run(ctx, proc.Cmd{
 		Path:      goPath,
-		Args:      []string{"build", "-o", out, "./cmd/hatch"},
-		Dir:       src,
+		Args:      []string{"build", "-mod=readonly", "-o", out, pkg},
+		Dir:       dir,
 		Env:       env,
 		Timeout:   buildTimeout,
 		MaxOutput: 1 << 20,
 		Drain:     proc.DefaultDrain,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("go build of cmd/hatch at %s: %w", a.commit, err)
-	}
-	if b.Code != 0 {
-		return nil, fmt.Errorf("go build of cmd/hatch at %s exited %d: %s", a.commit, b.Code, strings.TrimSpace(string(b.Stderr)))
-	}
-	body, err := os.ReadFile(out)
-	if err != nil {
 		return nil, err
 	}
-	return []hookFile{{name: binaryName(), exec: true, body: body}, {name: shaName, body: []byte(a.commit + "\n")}}, nil
+	if b.Code != 0 {
+		return nil, fmt.Errorf("exited %d: %s", b.Code, strings.TrimSpace(string(b.Stderr)))
+	}
+	return os.ReadFile(out)
 }
 
 // lookGo is go as the build's own PATH finds it.
