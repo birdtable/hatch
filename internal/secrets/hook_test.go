@@ -13,6 +13,7 @@ import (
 
 	"github.com/birdtable/go-proc/gitenv"
 	"github.com/birdtable/go-proc/proc"
+	"github.com/birdtable/hatch/internal/gittest"
 )
 
 // hatchBin is the hatch program the hook rows run, built once for the test binary and removed by TestMain.
@@ -80,7 +81,7 @@ func realCommit(t *testing.T, dir string, args ...string) (int, string) {
 	if err != nil {
 		t.Skip("git is not on PATH")
 	}
-	full := append([]string{"-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "commit", "-q", "-m", "x"}, args...)
+	full := append([]string{"-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "x"}, args...)
 	res, err := proc.Run(context.Background(), proc.Cmd{
 		Path:      p,
 		Args:      append([]string{"-C", dir}, full...),
@@ -260,6 +261,7 @@ func TestAnIndexOfAnotherWorkTreeIsNotRead(t *testing.T) {
 		gitT(t, x, "add", "k.txt")
 		y := filepath.Join(t.TempDir(), "y")
 		gitT(t, filepath.Dir(y), "clone", "-q", x, y)
+		gittest.Quiet(t, y)
 		write(t, y, "clean.txt", "clean text\n")
 		gitT(t, y, "add", "clean.txt")
 		red(t, filepath.Join(y, ".git", "index"), x)

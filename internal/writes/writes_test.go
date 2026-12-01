@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/birdtable/hatch/internal/gitrun"
+	"github.com/birdtable/hatch/internal/gittest"
 )
 
 // gitIn runs git in dir and fails the test when it fails.
@@ -140,7 +141,7 @@ func TestTheCommandIsHeldToWritingNothing(t *testing.T) {
 			t.Parallel()
 			dir := tree(t, c.files...)
 			if slices.Contains(c.files, ".gitignore") {
-				gitIn(t, dir, "init", "-q")
+				gittest.Init(t, dir)
 				if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("out/\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
@@ -241,7 +242,7 @@ func TestWhatTreesumRefusesIsARedThatNamesThePath(t *testing.T) {
 // elsewhere in the checkout passes.
 func TestTheDefaultRootIsTheTopOfTheCheckout(t *testing.T) {
 	top := tree(t, "a.txt", "sub/b.txt")
-	gitIn(t, top, "init", "-q")
+	gittest.Init(t, top)
 	t.Chdir(filepath.Join(top, "sub"))
 	exe, err := os.Executable()
 	if err != nil {

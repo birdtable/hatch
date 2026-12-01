@@ -26,6 +26,7 @@ package hook
 import (
 	"bufio"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -50,8 +51,9 @@ import (
 const FullVar = "HATCH_HOOK_FULL"
 
 // RefsVar is the variable the task gets at a push: the refs pushed whose tree the run is on, as
-// <local sha>:<remote sha> pairs joined by commas, a remote sha of all zeros for a ref the remote
-// does not hold. A ref that is only deleted is left out. hatch leak reads the pushed range from it.
+// <local sha>:<remote sha>:<remote ref name> triples joined by commas, a remote sha of all zeros for a ref the
+// remote does not hold, and the name (the one the push publishes) as lower-case hex of its bytes, so a comma in it
+// cannot join two. A ref that is only deleted is left out. hatch leak reads the pushed range and the names from it.
 const RefsVar = "HATCH_HOOK_REFS"
 
 const (
@@ -73,8 +75,8 @@ const (
 const usage = `usage: hatch hook pre-commit [--keep <names>] [--tools <folder>] [--timeout <duration>] -- <task> [args]
        hatch hook pre-push [remote [url]] --sources <paths> [--keep <names>] [--tools <folder>] [--full-when <ref>]
                            [--isolated] [--merges-into <ref>] [--prepare <arg>] [--timeout <duration>] -- <task> [args]
-       hatch hook arm [--hooks <folder>] [--from <ref>]
-       hatch hook armed [--hooks <folder>] [--from <ref>]
+       hatch hook arm [--hooks <folder>] [--from <ref>] [--tool <modfile>]
+       hatch hook armed [--hooks <folder>] [--from <ref>] [--tool <modfile>]
 
 A hook is one committed line: exec <hatch> hook pre-push "$@" --sources ... -- <task> [args].
 The task runs at the top of the work tree, with no stdin.
@@ -509,9 +511,9 @@ func (h *hook) prePush(ctx context.Context, stdin io.Reader) int {
 	return exitDone
 }
 
-// addRef adds a pushed ref, as its pair of shas, to the run key names.
-func (p *pushed) addRef(key, local, remote string) {
-	pair := local + ":" + remote
+// addRef adds a pushed ref, as its two shas and its remote name in hex, to the run key names.
+func (p *pushed) addRef(key, local, remote, name string) {
+	pair := local + ":" + remote + ":" + hex.EncodeToString([]byte(name))
 	if p.refs[key] != "" {
 		pair = p.refs[key] + "," + pair
 	}
@@ -579,7 +581,7 @@ func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 			p.full = "1"
 		}
 		if seen[tree] {
-			p.addRef(keyOf[tree], obj, f[3])
+			p.addRef(keyOf[tree], obj, f[3], ref)
 			continue
 		}
 		seen[tree] = true
@@ -591,7 +593,7 @@ func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 			p.away = append(p.away, sha)
 			keyOf[tree] = sha
 		}
-		p.addRef(keyOf[tree], obj, f[3])
+		p.addRef(keyOf[tree], obj, f[3], ref)
 	}
 	if err := lines.Err(); err != nil {
 		return p, fmt.Errorf("git's ref lines cannot be read: %w", err)

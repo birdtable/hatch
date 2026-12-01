@@ -76,7 +76,13 @@ The first command is also a Go example test in this repository, so it is checked
 | `hatch size` | Counts the non-test Go lines of the files git knows (tracked, or untracked and not ignored) and is red above the ceiling you name. `--exclude` takes a git pathspec, `--by-module` adds a line for each `go.mod`. The number is yours: hatch holds none. |
 | `hatch fmt` | Runs `gofmt -l` and is red on each file it would change. |
 | `hatch each` | Runs one command once for each system you name, all together, with `GOOS` and `GOARCH` set, each system's output held and written whole when it ends, and a line for each: ok or red. The systems and the program are yours. |
+| `hatch census` | Lists every identifier of the standard library that differs by system, for the `go` on PATH, one line each with why. A report, not a gate. |
+| `hatch apigate` | Holds a module's public API on macOS, Linux and Windows, from one host: what differs between the systems, the breaks since the last tag and the marks, each against its file in `api/`. |
 | `hatch layers plants` | Proves a module's layer rows are red. Planted packages, one folder for each row, each import what their row forbids and say so in a `// want <rule>` comment; the linter, with depguard alone, lints them, and each issue's file, line and rule must be those of the want lines, no more and no fewer. The table's rows, the lint file's `layers-<path>` rules and the planted folders must name the same folders. With `--system` it then lints the whole module on each system, as `hatch each` does. The table, the rows and the linter are yours. |
+
+One public package:
+
+- [`layers`](layers/README.md) reads a module's layer table, holds it to itself, and answers what may import what.
 
 Every flag, exit code and rule is in the [command reference](docs/commands.md). Run a command with no flag to see its usage.
 
@@ -106,6 +112,9 @@ A clone runs origin/main's hooks once it is armed:
 
 ```sh
 hatch hook arm     # installs origin/main's hooks/ into the clone's git dir; core.hooksPath points there
+                   # a library clone gets the hatch its tools/hatch.mod pins, built from that file and its .sum;
+                   # with no pin and no cmd/hatch it copies the hatch on PATH, and armed proves only that the install is that program whole, not where it came from
+                   # the first arm, while the pin has no hook arm yet: go run github.com/birdtable/hatch/cmd/hatch@<tag> hook arm
 hatch hook armed   # proves it: exit 0 when armed, 1 with the fix when not
 ```
 
@@ -121,20 +130,24 @@ hatch asks little of your module. Its direct requirements are:
 
 - [go-proc](https://github.com/birdtable/go-proc) starts every program hatch runs, in a tree it can kill, and reads the load.
 - [go-files](https://github.com/birdtable/go-files) lists a tree by handle, without following a link, reads a trusted file, places a fetched program whole, and makes a throwaway tree's fresh folder and its link to the tools.
-- [go-testkit/taskfile](https://github.com/birdtable/go-testkit) and [go.yaml.in/yaml/v3](https://pkg.go.dev/go.yaml.in/yaml/v3) read the Taskfile in hatch's own tests.
+- [go.yaml.in/yaml/v3](https://pkg.go.dev/go.yaml.in/yaml/v3) reads the layer table for `layers`, the pins file for `hatch tools`, and the Taskfile in hatch's own tests.
+- [go-testkit/taskfile](https://github.com/birdtable/go-testkit) reads the Taskfile in hatch's own tests.
 - [golang.org/x/mod](https://pkg.go.dev/golang.org/x/mod) tells a pseudo-version from a release for `hatch age`.
 - [dlclark/regexp2](https://github.com/dlclark/regexp2) reads the shared public-text patterns, which are JavaScript regular expressions, for `hatch leak`.
 - [gotest.tools/gotestsum](https://pkg.go.dev/gotest.tools/gotestsum) reads the events of `go test -json` for `hatch tests`.
 
 ## Systems
 
-Linux, macOS and Windows, on amd64 and arm64. On Windows there is no load average, so `hatch budget` reports the load as unknown and judges a tier strictly: no CPU time is void there.
+- Tested on CI: Linux and Windows on amd64, and macOS on arm64.
+- Built and vetted, not tested: Linux and Windows on arm64, and macOS on amd64.
+
+On Windows there is no load average, so `hatch budget` reports the load as unknown and judges a tier strictly: no CPU time is void there.
 
 ## Stability
 
-v0: the API may change between minor versions. hatch has no public Go package yet: it is a command, run with `go tool`, and every package of it is internal, so there is no API to hold and no `api/` folder.
+v0: the API may change between minor versions. hatch is a command, run with `go tool`, and its one public Go package is `github.com/birdtable/hatch/layers`: it reads a module's layer table, holds it to itself, and answers what may import what. Everything else is internal: `cmd/hatch` is a main package, and every other package sits under `internal/`.
 
-`github.com/birdtable/hatch/layers` is hatch's one public Go package: it reads a module's layer table, holds it to itself, and answers what may import what. Everything else is internal. The package's exported surface is held to the files in `api/` by the api gate (`task api`, a member of the release tier): the same on Linux, macOS and Windows, and each break since the last tag written down. A change to an exported name is a line of the changelog.
+The surface of `layers` is held by the files in `api/`: `systems.txt` (what differs between the systems) and `marks.txt` (each exported name with a mark other than experimental), and, from the first break after a tag, one file per version in `api/breaks/`. The api gate (`task api`, a member of the release tier) holds the package to them: the same on Linux, macOS and Windows, and each break since the last tag written down. A change to an exported name is a line of the changelog.
 
 ## Contributing
 

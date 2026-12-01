@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/birdtable/hatch/internal/gittest"
 )
 
 // hooksRepo makes a repository whose first commit B holds the hooks files named in base (and a README), and
@@ -13,7 +15,7 @@ import (
 func hooksRepo(t *testing.T, base, main map[string]string) (string, string) {
 	t.Helper()
 	dir := t.TempDir()
-	git(t, dir, "init", "-q", "-b", "main")
+	gittest.Init(t, dir, "-b", "main")
 	put := func(files map[string]string) {
 		for name, text := range files {
 			p := filepath.Join(dir, filepath.FromSlash(name))
