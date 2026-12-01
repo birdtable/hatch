@@ -31,7 +31,7 @@ var Text string
 
 const (
 	// SHA256 is the SHA-256 of Text, in hex, as a release's notes give it.
-	SHA256 = "d624c179d2d2fef61793254ecbcf1eedfc935cf9f5deac53afb2651b0ea3366c"
+	SHA256 = "ca66cde6f16fba947cb7dfca1bfdff00b00dbb41cdf3fc3e2bd6e2f23bcd08a1"
 	// Path is where a library commits the shim, from the top of its tree, and Mode the mode it is committed with.
 	Path = "hooks/pre-push"
 	Mode = "100755"
