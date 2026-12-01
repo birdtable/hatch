@@ -19,6 +19,7 @@ import (
 	"github.com/birdtable/go-proc/proc"
 
 	"github.com/birdtable/hatch/internal/gitrun"
+	"github.com/birdtable/hatch/internal/gittest"
 )
 
 // TestMain lets this test binary stand in for gitleaks: gitleaks is started as
@@ -100,7 +101,7 @@ func gitT(t *testing.T, dir string, args ...string) {
 		t.Skip("git is not on PATH")
 	}
 	g := gitrun.Git{Path: p, Timeout: time.Minute, MaxOutput: 1 << 20}
-	full := append([]string{"-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"}, args...)
+	full := append([]string{"-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"}, args...)
 	res, err := g.Run(context.Background(), dir, full...)
 	if err != nil || res.Code != 0 {
 		t.Fatalf("git %s failed: %v\n%s", args[0], err, res.Stderr)
@@ -111,7 +112,7 @@ func gitT(t *testing.T, dir string, args ...string) {
 func repo(t *testing.T, commits ...map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
-	gitT(t, dir, "init", "-q", "-b", "main")
+	gittest.Init(t, dir, "-b", "main")
 	for i, files := range commits {
 		for name, body := range files {
 			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {

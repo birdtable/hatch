@@ -11,6 +11,7 @@ import (
 
 	"github.com/birdtable/go-proc/gitenv"
 	"github.com/birdtable/go-proc/proc"
+	"github.com/birdtable/hatch/internal/gittest"
 )
 
 const (
@@ -23,7 +24,7 @@ const (
 func armTree(t *testing.T) string {
 	t.Helper()
 	top := t.TempDir()
-	gitT(t, top, "init", "-q", "-b", "main")
+	gittest.Init(t, top, "-b", "main")
 	putHook(t, top, "pre-commit", mainPreCommit)
 	putHook(t, top, "pre-push", mainPrePush)
 	putProgram(t, top, "main's")
@@ -98,7 +99,7 @@ func hooked(t *testing.T, dir string, args ...string) {
 	env := gitenv.Repo(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0",
 		"GIT_AUTHOR_NAME=T", "GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=T", "GIT_COMMITTER_EMAIL=t@example.invalid")
 	res, err := proc.Run(t.Context(), proc.Cmd{
-		Path: gitPath, Args: append([]string{"-c", "commit.gpgsign=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"}, args...),
+		Path: gitPath, Args: append([]string{"-c", "commit.gpgsign=false"}, args...),
 		Dir: dir, Env: env, Timeout: time.Minute, MaxOutput: 1 << 20, Drain: proc.DefaultDrain,
 	})
 	if err != nil || res.Code != 0 {
