@@ -29,8 +29,8 @@ var (
 )
 
 // firstConfig is the config of a first push's secrets step: gitleaks' default rules, with the generic key rule off
-// for a module checksum line of a .sum file. The defaults leave go.sum itself unread; the sum file of another modfile
-// holds the same lines under another name.
+// for a module checksum line of a tools/*.sum file. The defaults leave go.sum itself unread; the sum file of a modfile
+// under tools/ holds the same lines under another name.
 const firstConfig = `[extend]
 useDefault = true
 
@@ -38,7 +38,7 @@ useDefault = true
 description = "A module checksum line is a hash, which the generic key rule reads as a key"
 targetRules = ["generic-api-key"]
 condition = "AND"
-paths = ['''\.sum$''']
+paths = ['''^tools/[^/]+\.sum$''']
 regexTarget = "line"
 regexes = ['''^\s*[^\s"'=:]+ v[^\s"'=:]+ h1:[A-Za-z0-9+/]{43}=\s*$''']
 `
@@ -46,7 +46,7 @@ regexes = ['''^\s*[^\s"'=:]+ v[^\s"'=:]+ h1:[A-Za-z0-9+/]{43}=\s*$''']
 // firstNote is what the report says of a push read as a first push.
 const firstNote = "hatch leak: first push: origin holds no ref, so every commit reachable from the pushed commit is read, " +
 	"every hooks file as new, and secrets under the first-push rules: hatch's own gitleaks pin, gitleaks' default rules, " +
-	"no config of the push, and no generic-key finding on a module checksum line of a .sum file"
+	"no config of the push, and no generic-key finding on a module checksum line of a tools/*.sum file"
 
 // emptyOrigin says whether this is a first push: the base ref names no commit here, and origin, asked now, holds no
 // ref at all. An origin that cannot be asked is an error, since what it holds is then unknown.
