@@ -3,6 +3,10 @@
 // to itself and refuses one that contradicts itself, naming each fault; the queries then answer what may
 // import what, for a test of the repository that walks its own imports.
 //
+// Built on: go.yaml.in/yaml/v3, which reads the table's YAML.
+// Adds: one table of a module's layers and outside libraries, held to itself, and the queries over it.
+// Configured by: the caller. The table's bytes are its own, and so are the options Extra and Pending.
+//
 // The table is YAML. Its keys are fixed, and a key Parse does not read is refused, unless the caller names
 // it with Extra: the table may then hold keys of the caller's own, which Parse hands back unread.
 //

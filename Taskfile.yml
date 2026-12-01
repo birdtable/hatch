@@ -63,8 +63,9 @@ tasks:
     desc: the tests with the race detector, shuffled, judged by hatch tests itself (a skip-all or zero-test run is red)
     cmds:
       # internal/gates sets CGO_ENABLED=1, since a task's env: does not override one the host exports, and -race needs cgo.
+      # A hang guard, longer than the two inside it (internal/gates's races says how they are sized).
       - cmd: go tool gates test
-        timeout: 10m
+        timeout: 29m
 
   second-consumer:
     desc: the second-consumer example runs hatch with values unlike any one project's, and its output follows each value
@@ -154,7 +155,15 @@ tasks:
     vars:
       LOAD: { sh: go tool gates load }
       START: { sh: go tool gates now }
-    deps: [fmt, vet, lint, build, test, taskfile, second-consumer, vuln, verify, licenses, changelog, api]
+    # verify first and alone: go mod verify reads the module zips that the other members' go commands download
+    # into the module cache, and Windows refuses to open a file another process holds.
+    deps: [verify]
     cmds:
+      - task: release-members
       - task: budget
         vars: { TIER: release, START: "{{.START}}", LOAD: "{{.LOAD}}" }
+
+  release-members:
+    internal: true
+    desc: the release tier's members after verify, together
+    deps: [fmt, vet, lint, build, test, taskfile, second-consumer, vuln, licenses, changelog, api]

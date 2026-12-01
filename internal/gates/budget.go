@@ -41,14 +41,18 @@ func kindOf(system, arch string) string {
 	return name + "-" + arch
 }
 
-// budgetID is the row of budgets.yaml a tier is held to on a host of this kind, "" when none applies: the
-// tier's own row on the kind of host the file names; the tier's -session row on a release session (Linux or
-// Windows, x86-64) that is not a hosted runner, where the file has one; and none on any other host.
+// budgetID is the row of budgets.yaml a tier is held to on a host of this kind, "" when none applies: none on
+// a hosted runner, whatever its kind, checked before the kind (a hosted macOS runner is of the kind the file
+// names, and the job's timeout holds it); else the tier's own row on the kind of host the file names; the
+// tier's -session row on a release session (Linux or Windows, x86-64), where the file has one; and none on
+// any other host.
 func budgetID(kind, host, tier string, onRunner, hasSession bool) string {
 	switch {
+	case onRunner:
+		return ""
 	case kind == host:
 		return tier
-	case (kind == "Linux-x86_64" || kind == "Windows-x86_64") && !onRunner && hasSession:
+	case (kind == "Linux-x86_64" || kind == "Windows-x86_64") && hasSession:
 		return tier + "-session"
 	}
 	return ""
@@ -64,7 +68,7 @@ const rowExpr = `^(?P<id>[a-z-]+): (?P<limit>[0-9]+)$`
 // A pre-commit or pre-push over its budget passes when the 1-minute load sampled as the tier started, load, is
 // above 15; the release tier is held at any load. On a host of the kind budgets.yaml
 // names the budget is the tier's; on a release session it is the tier's -session row where there is one; on
-// any other host, and on a hosted runner (GITHUB_ACTIONS set), none is known and none applies.
+// any other host, and on a hosted runner (GITHUB_ACTIONS set, whatever its kind), none applies.
 func held(ctx context.Context, tier, since, load string, stdout, stderr io.Writer) int {
 	data, err := os.ReadFile("budgets.yaml")
 	if err != nil {
@@ -81,7 +85,12 @@ func held(ctx context.Context, tier, since, load string, stdout, stderr io.Write
 		host = strings.TrimSpace(string(m[1]))
 	}
 	hasSession := regexp.MustCompile("(?m)^" + regexp.QuoteMeta(tier) + "-session: ").Match(data)
-	id := budgetID(kind, host, tier, os.Getenv("GITHUB_ACTIONS") != "", hasSession)
+	onRunner := os.Getenv("GITHUB_ACTIONS") != ""
+	id := budgetID(kind, host, tier, onRunner, hasSession)
+	if id == "" && onRunner {
+		fmt.Fprintf(stdout, "%s: no budget on a hosted runner (GITHUB_ACTIONS is set), whose job's timeout holds it\n", tier)
+		return exitOK
+	}
 	if id == "" {
 		fmt.Fprintf(stdout, "%s: no budget for this kind of host (%s), so none applies\n", tier, kind)
 		return exitOK

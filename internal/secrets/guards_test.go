@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/birdtable/hatch/internal/gitrun"
+	"github.com/birdtable/hatch/internal/gittest"
 )
 
 // recordRun runs hatch secrets with the stand-in gitleaks in its recording mode
@@ -167,6 +168,7 @@ func TestTheIndexOfAnotherRepositoryIsDroppedAndTheOwnIsRead(t *testing.T) {
 	y := t.TempDir()
 	gitT(t, y, "clone", "-q", x, "y")
 	yy := filepath.Join(y, "y")
+	gittest.Quiet(t, yy)
 	write(t, yy, "b.txt", "clean text\n")
 	gitT(t, yy, "add", "b.txt")
 	t.Setenv("GIT_INDEX_FILE", filepath.Join(yy, ".git", "index"))
@@ -304,6 +306,7 @@ func TestTheRealGitleaksReadsTheIndexItIsGivenInThePushTier(t *testing.T) {
 	z := t.TempDir()
 	gitT(t, z, "clone", "-q", y, "z")
 	zz := filepath.Join(z, "z")
+	gittest.Quiet(t, zz)
 	write(t, zz, "b.txt", "clean text\n")
 	gitT(t, zz, "add", "b.txt")
 	t.Setenv("GIT_INDEX_FILE", filepath.Join(zz, ".git", "index"))

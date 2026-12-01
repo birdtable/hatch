@@ -1,0 +1,78 @@
+# The release tier, task release, once on each hosted system, by hand at a sha: the lander dispatches it at a
+# tag's sha and reads it once, and its run id is the Release tier item. It is not run by a pull request, a
+# push or a tag. It holds no secret and no publish step, and its token reads the repository's contents alone.
+# Every tool is built from its pin in tools/*.mod through the public Go module proxy, and no budget row
+# applies on a hosted runner (budgets.yaml), so the job's timeout is what holds a slow run. It is 36 minutes:
+# over three times the slowest system's task release step in a green run (654 s, windows-latest), and above
+# the test task's 29 minute hang guard with the minutes that pass before it starts and a margin for a cold
+# cache, so that the job's limit is never what ends a hung run. A dispatch run's own head is main, not the input, so the run says the commit it ran at: the input must be 40 lowercase hex characters,
+# the checkout must be at it, and the log and the step summary print it.
+name: release-tier
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: the commit to run the release tier at, in full
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    name: release tier, ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 36
+    env:
+      GOPROXY: https://proxy.golang.org
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: check the sha
+        env:
+          SHA: ${{ inputs.sha }}
+          LC_ALL: C
+        run: |
+          if [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::the sha input must be exactly 40 lowercase hex characters"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+          # The whole history and its tags: the api gate holds the breaks since the last v* tag, and is red on a shallow clone.
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: the commit it ran at
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          head=$(git rev-parse HEAD)
+          if [ "$head" != "$SHA" ]; then
+            echo "::error::checked out $head, not the sha input $SHA"
+            exit 1
+          fi
+          echo "release tier at $head"
+          echo "release tier at $head" >> "$GITHUB_STEP_SUMMARY"
+      - name: task release
+        run: |
+          start=$SECONDS
+          set +e
+          go tool -modfile=tools/task.mod task release
+          status=$?
+          set -e
+          line="release tier, ${{ matrix.os }}: exit $status, task release took $((SECONDS - start)) s"
+          echo "$line"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

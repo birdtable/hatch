@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/birdtable/hatch/internal/gitrun"
+	"github.com/birdtable/hatch/internal/gittest"
 )
 
 // The tests build their own lists from made-up words: no test reads a real
@@ -181,9 +182,7 @@ func TestTheProofRuns(t *testing.T) {
 }
 
 // gitT runs git in dir through go-proc, as the code under test does, with an
-// identity given by -c since the run holds no home. Git's automatic gc and
-// maintenance are off: a commit would otherwise leave a detached process
-// holding the output, which go-proc rightly reports. It fails the test on a
+// identity given by -c since the run holds no home. It fails the test on a
 // non-zero exit.
 func gitT(t *testing.T, dir string, args ...string) {
 	t.Helper()
@@ -192,7 +191,7 @@ func gitT(t *testing.T, dir string, args ...string) {
 		t.Skip("git is not on PATH")
 	}
 	g := gitrun.Git{Path: p, Timeout: time.Minute, MaxOutput: 1 << 20}
-	full := append([]string{"-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"}, args...)
+	full := append([]string{"-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"}, args...)
 	res, err := g.Run(context.Background(), dir, full...)
 	if err != nil || res.Code != 0 {
 		t.Fatalf("git %s failed: %v\n%s", args[0], err, res.Stderr)
@@ -203,7 +202,7 @@ func gitT(t *testing.T, dir string, args ...string) {
 func repo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	gitT(t, dir, "init", "-q", "-b", "main")
+	gittest.Init(t, dir, "-b", "main")
 	write(t, dir, "a.txt", "clean\n")
 	gitT(t, dir, "add", "a.txt")
 	gitT(t, dir, "commit", "-q", "-m", "first")
@@ -412,6 +411,7 @@ func TestAHistoryGitShowsOtherwiseIsRefused(t *testing.T) {
 		}
 		clone := filepath.Join(t.TempDir(), "clone")
 		gitT(t, filepath.Dir(clone), "clone", "-q", "--depth", "1", "file://"+u, clone)
+		gittest.Quiet(t, clone)
 		code, out := runNames(t, "", "--list", list, "--dir", clone, "--base", "HEAD")
 		if code != 1 || !strings.Contains(out, "shallow") {
 			t.Errorf("exit %d: %s", code, out)

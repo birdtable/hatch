@@ -1,3 +1,0 @@
-kind: Added
-body: 'hatch apigate is the API gate for one module, from one host for the three systems: the systems alike against api/systems.txt, the breaks since the last tag against api/breaks/<version>.txt, and the marks against api/marks.txt, with -dir for a module in a folder of its own and -before-head for a gate that runs at its tag. It moves from go-testkit, where it was cmd/apigate, with its tests; its output and exit codes are the same (0 all three hold, 1 one does not or the gate could not finish, 2 arguments it does not take), and it starts go, git and apidiff through go-proc.'
-time: 2026-11-30T15:00:00.000000+01:00
