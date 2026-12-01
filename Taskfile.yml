@@ -157,7 +157,7 @@ tasks:
       START: { sh: go tool gates now }
     # verify first and alone: go mod verify reads the module zips that the other members' go commands download
     # into the module cache, and Windows refuses to open a file another process holds.
-    deps: [verify]
+    deps: []
     cmds:
       - task: release-members
       - task: budget
@@ -166,4 +166,4 @@ tasks:
   release-members:
     internal: true
     desc: the release tier's members after verify, together
-    deps: [fmt, vet, lint, build, test, taskfile, second-consumer, vuln, licenses, changelog, api]
+    deps: [fmt, vet, lint, build, test, taskfile, second-consumer, vuln, verify, licenses, changelog, api]
