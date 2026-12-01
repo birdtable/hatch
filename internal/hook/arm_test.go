@@ -317,11 +317,12 @@ func TestArmReadsTheWorktreesOwnConfig(t *testing.T) {
 }
 
 // TestArmAndArmedRefuseAVariableThatRedirectsGit: GIT_DIR, GIT_WORK_TREE,
-// GIT_COMMON_DIR and any GIT_CONFIG name, in any case, are each a refusal of
-// both, naming the variable, and arm writes nothing.
+// GIT_COMMON_DIR and any GIT_CONFIG name but GIT_CONFIG_GLOBAL and
+// GIT_CONFIG_NOSYSTEM, in any case, are each a refusal of both, naming the
+// variable, and arm writes nothing.
 func TestArmAndArmedRefuseAVariableThatRedirectsGit(t *testing.T) {
 	t.Parallel()
-	for _, kv := range []string{"GIT_DIR=/elsewhere/.git", "GIT_WORK_TREE=/elsewhere", "GIT_COMMON_DIR=/elsewhere", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_PARAMETERS='core.hookspath'='x'", "Git_Config_Global=/elsewhere/config"} {
+	for _, kv := range []string{"GIT_DIR=/elsewhere/.git", "GIT_WORK_TREE=/elsewhere", "GIT_COMMON_DIR=/elsewhere", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_PARAMETERS='core.hookspath'='x'", "GIT_CONFIG=/elsewhere/config", "Git_Config_System=/elsewhere/config"} {
 		name, _, _ := strings.Cut(kv, "=")
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -334,6 +335,113 @@ func TestArmAndArmedRefuseAVariableThatRedirectsGit(t *testing.T) {
 			}
 			if got := hooksPathOf(t, top); got != "" {
 				t.Errorf("a refused arm wrote core.hooksPath %q", got)
+			}
+		})
+	}
+}
+
+// TestArmAndArmedRunUnderACredentialEnvironment: with no system config, no
+// prompt, fake tokens and GIT_CONFIG_GLOBAL naming the null device, or a file
+// that sets a credential helper and a core.hooksPath, arm installs and armed
+// answers 0.
+func TestArmAndArmedRunUnderACredentialEnvironment(t *testing.T) {
+	t.Parallel()
+	for name, body := range map[string]string{
+		"the null device": "",
+		"a file with a credential helper and a hooks path": "[credential]\n\thelper = fake\n[core]\n\thooksPath = /elsewhere\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			top := armTree(t)
+			global := os.DevNull
+			if body != "" {
+				dir := t.TempDir()
+				put(t, dir, "gitconfig", body)
+				global = filepath.Join(dir, "gitconfig")
+			}
+			env := append(baseEnv(), "GIT_CONFIG_GLOBAL="+global, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GH_TOKEN=fake", "GITHUB_TOKEN=fake")
+			for _, verb := range []string{"arm", "armed"} {
+				if code, out := hookRun(t, top, env, "", verb); code != exitDone {
+					t.Fatalf("%s: exit %d, want %d:\n%s", verb, code, exitDone, out)
+				}
+			}
+			wantInstalled(t, top, "pre-push", mainPrePush)
+		})
+	}
+}
+
+// TestArmAndArmedRefuseAGlobalConfig: a GIT_CONFIG_GLOBAL, in any case, whose
+// file sets a hook's command or event or includes a file, or which names no
+// absolute path to a readable file outside the work tree, is a refusal of
+// both, saying why, and arm writes and installs nothing.
+func TestArmAndArmedRefuseAGlobalConfig(t *testing.T) {
+	t.Parallel()
+	file := func(body string) func(*testing.T, string) string {
+		return func(t *testing.T, _ string) string {
+			dir := t.TempDir()
+			put(t, dir, "gitconfig", body)
+			return filepath.Join(dir, "gitconfig")
+		}
+	}
+	value := func(v string) func(*testing.T, string) string {
+		return func(*testing.T, string) string { return v }
+	}
+	const command = "[hook \"x\"]\n\tcommand = true\n"
+	cases := map[string]struct {
+		variable string
+		global   func(t *testing.T, top string) string
+		want     string
+	}{
+		"a hook's command": {"GIT_CONFIG_GLOBAL", file(command), "sets hook.x.command"},
+		"a hook's event":   {"GIT_CONFIG_GLOBAL", file("[hook \"x\"]\n\tevent = pre-push\n"), "sets hook.x.event"},
+		"an include":       {"GIT_CONFIG_GLOBAL", file("[include]\n\tpath = other\n"), "sets include.path"},
+		"a conditional include": {"GIT_CONFIG_GLOBAL", file("[includeIf \"onbranch:x\"]\n\tpath = other\n"),
+			"sets includeif.onbranch:x.path"},
+		"a refused setting after an allowed one": {"GIT_CONFIG_GLOBAL", file("[credential]\n\thelper = fake\n" + command),
+			"sets hook.x.command"},
+		"the name in another case": {"Git_Config_Global", file(command), "sets hook.x.command"},
+		"an empty value":           {"GIT_CONFIG_GLOBAL", value(""), "is not an absolute path"},
+		"a relative path":          {"GIT_CONFIG_GLOBAL", value("gitconfig"), "is not an absolute path"},
+		"no file": {"GIT_CONFIG_GLOBAL", func(t *testing.T, _ string) string { return filepath.Join(t.TempDir(), "none") },
+			"cannot be read"},
+		"a folder": {"GIT_CONFIG_GLOBAL", func(t *testing.T, _ string) string { return t.TempDir() }, "is not a file"},
+		"a file in the work tree": {"GIT_CONFIG_GLOBAL", func(t *testing.T, top string) string {
+			put(t, top, "sub/gitconfig", "")
+			return filepath.Join(top, "sub", "gitconfig")
+		}, "is in the work tree"},
+		"a link in the work tree": {"GIT_CONFIG_GLOBAL", func(t *testing.T, top string) string {
+			link := filepath.Join(top, "gitconfig")
+			if err := os.Symlink(file("")(t, top), link); err != nil {
+				t.Skipf("no link can be made here: %v", err)
+			}
+			return link
+		}, "is in the work tree"},
+		"a link into the work tree": {"GIT_CONFIG_GLOBAL", func(t *testing.T, top string) string {
+			put(t, top, "gitconfig", "")
+			link := filepath.Join(t.TempDir(), "gitconfig")
+			if err := os.Symlink(filepath.Join(top, "gitconfig"), link); err != nil {
+				t.Skipf("no link can be made here: %v", err)
+			}
+			return link
+		}, "is in the work tree"},
+		"a file git cannot parse": {"GIT_CONFIG_GLOBAL", file("[\n"), "git cannot read"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			top := armTree(t)
+			env := append(baseEnv(), c.variable+"="+c.global(t, top))
+			for _, verb := range []string{"arm", "armed"} {
+				code, out := hookRun(t, top, env, "", verb)
+				if code != exitRefused || !strings.Contains(out, c.variable+" names") || !strings.Contains(out, c.want) {
+					t.Errorf("%s: exit %d, want %d, the variable and %q:\n%s", verb, code, exitRefused, c.want, out)
+				}
+			}
+			if got := hooksPathOf(t, top); got != "" {
+				t.Errorf("a refused arm wrote core.hooksPath %q", got)
+			}
+			if exists(installedOf(t, top)) {
+				t.Error("a refused arm installed hooks")
 			}
 		})
 	}
