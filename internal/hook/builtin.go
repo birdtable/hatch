@@ -94,6 +94,9 @@ func (h *hook) check(ctx context.Context, dir string, env []string) int {
 		code := h.run(bounded, dir, h.program, args, env)
 		cancel()
 		h.left -= time.Since(start)
+		if h.left <= 0 {
+			return refuse("the push check ran past its %s at hatch %s, so what it had left to check is unchecked", h.b.budget, args[0])
+		}
 		if code != exitDone {
 			return code
 		}

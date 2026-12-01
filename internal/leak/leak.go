@@ -382,13 +382,46 @@ func (r *runner) hooks(spans []span, _, _ string) (int, string) {
 // "" when any head is otherwise. The shim runs the pinned hatch, so such a change moves no behaviour but the
 // pin's.
 func (r *runner) shimmed(spans []span) (string, error) {
+	var versions []string
 	for _, s := range spans {
-		got, err := r.entry(s.head, shim.Path)
-		if err != nil || got == "" {
+		out, err := r.git.Out(r.ctx, r.top, "ls-tree", "-r", "-z", "--full-tree", s.head, "--", "hooks/")
+		if err != nil {
+			return "", fmt.Errorf("the pushed hooks/ cannot be read: %v", gitrun.Bare(err))
+		}
+		meta, name, _ := strings.Cut(strings.TrimSuffix(out, "\x00"), "\t")
+		oid, ok := strings.CutPrefix(meta, shim.Mode+" blob ")
+		if !ok || name != shim.Path {
+			return "", nil
+		}
+		text, err := r.git.Out(r.ctx, r.top, "cat-file", "blob", oid)
+		if err != nil {
+			return "", fmt.Errorf("the pushed %s cannot be read: %v", shim.Path, gitrun.Bare(err))
+		}
+		if text != shim.Text {
+			return "", nil
+		}
+		pin, err := r.entry(s.head, shim.PinPath)
+		if err != nil {
 			return "", err
 		}
+		mode, rest, _ := strings.Cut(pin, " ")
+		oid, ok = strings.CutPrefix(rest, "blob ")
+		if !ok || (mode != "100644" && mode != "100755") {
+			return "", nil
+		}
+		body, err := r.git.Out(r.ctx, r.top, "cat-file", "blob", oid)
+		if err != nil {
+			return "", fmt.Errorf("the pushed %s cannot be read: %v", shim.PinPath, gitrun.Bare(err))
+		}
+		version, err := shim.CheckPin([]byte(body))
+		if err != nil {
+			return "", nil
+		}
+		if !slices.Contains(versions, version) {
+			versions = append(versions, version)
+		}
 	}
-	return "v0.14.0", nil
+	return strings.Join(versions, ", "), nil
 }
 
 // entry is the tree entry of path at rev: its mode and object id, or "" when the path is absent there. The

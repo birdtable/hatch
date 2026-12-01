@@ -18,6 +18,8 @@ import (
 	"fmt"
 
 	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/module"
+	"golang.org/x/mod/semver"
 )
 
 // Text is the shim, byte for byte.
@@ -47,10 +49,29 @@ func CheckPin(body []byte) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%s cannot be read: %w", PinPath, err)
 	}
-	for _, r := range f.Require {
-		if r.Mod.Path == hatchModule {
-			return r.Mod.Version, nil
-		}
+	if len(f.Replace) > 0 {
+		return "", fmt.Errorf("%s holds a replace: a pin is a version, not a path or another module", PinPath)
 	}
-	return "", errors.New(PinPath + " does not require " + hatchModule)
+	tool := false
+	for _, t := range f.Tool {
+		tool = tool || t.Path == hatchModule+"/cmd/hatch"
+	}
+	if !tool {
+		return "", fmt.Errorf("%s has no tool line for %s/cmd/hatch", PinPath, hatchModule)
+	}
+	version := ""
+	for _, r := range f.Require {
+		if r.Mod.Path != hatchModule {
+			continue
+		}
+		v := r.Mod.Version
+		if semver.Canonical(v) != v || semver.Prerelease(v) != "" || module.IsPseudoVersion(v) {
+			return "", fmt.Errorf("%s pins %s at %s, which is no release: pin a tag vX.Y.Z", PinPath, hatchModule, v)
+		}
+		version = v
+	}
+	if version == "" {
+		return "", errors.New(PinPath + " does not require " + hatchModule)
+	}
+	return version, nil
 }
