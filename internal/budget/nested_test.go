@@ -64,7 +64,8 @@ func TestNestedRunHelper(t *testing.T) {
 
 // A tier whose member starts a nested run, as gates does, is hung: the hang guard ends the member, and
 // the member's nested run ends with it. The grandchild that run leads is in a group of its own on Unix,
-// out of the guard's kill, and must not be left alive with ppid 1 once hatch budget returns.
+// and must not be left alive with ppid 1 once hatch budget returns: go-proc's kill reaches it, and the
+// runner, given a TERM, ends it too.
 func TestAHungTiersNestedRunEndsWithIt(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "any-name.yaml")

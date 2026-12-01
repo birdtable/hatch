@@ -1,11 +1,11 @@
 // Package ending is how hatch ends the runs it starts when it is itself ended: the Grace a run it ends
 // is given, and the context a command ends on SIGTERM or an interrupt.
 //
-// go-proc's tree on Unix is a process group, and each run hatch starts leads a group of its own, so a
-// run nested in another run (hatch budget runs task, task runs gates, gates runs hatch tests, hatch
-// tests runs go test) is out of the outer run's kill. A kill reaches a nested run only when the
-// runner between them is given a TERM it can catch and ends its own run before it exits: the Grace
-// gives it that TERM, and Context makes it end its run on it.
+// Each run hatch starts leads a process group of its own on Unix, so runs nest (hatch budget runs task,
+// task runs gates, gates runs hatch tests, hatch tests runs go test). go-proc's kill reads the outer
+// run's descendants across groups, but not one outside its group whose parent chain to it is broken by
+// then. The Grace gives each runner between them a TERM it can catch, and Context makes it end its own
+// run on it before it exits.
 package ending
 
 import (
