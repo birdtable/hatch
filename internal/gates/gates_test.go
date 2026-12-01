@@ -115,9 +115,10 @@ func TestTheKindOfHostIsTheSystemAndTheProcessor(t *testing.T) {
 }
 
 // taskCmd is one command of a task: a plain string, or a mapping with a cmd, a timeout and the systems it
-// runs on.
+// runs on, or the task it calls.
 type taskCmd struct {
 	Cmd       string   `yaml:"cmd"`
+	Task      string   `yaml:"task"`
 	Timeout   string   `yaml:"timeout"`
 	Platforms []string `yaml:"platforms"`
 }
@@ -132,7 +133,42 @@ func (c *taskCmd) UnmarshalYAML(n *yaml.Node) error {
 
 // taskfileTask is the part of a task of Taskfile.yml the rows read.
 type taskfileTask struct {
+	Deps []string  `yaml:"deps"`
 	Cmds []taskCmd `yaml:"cmds"`
+}
+
+// The release tier runs verify first and alone, then its other members together, then its budget: go mod
+// verify reads the module zips in the module cache, which the other members' go commands download into.
+//
+// What it costs when this fails: on Windows, which refuses to open a file another process holds, verify is red
+// now and then in a release tier with nothing wrong in it.
+func TestTheReleaseTierVerifiesBeforeItsOtherMembersStart(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("../../Taskfile.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Tasks map[string]taskfileTask `yaml:"tasks"`
+	}
+	if err := yaml.Unmarshal(data, &file); err != nil {
+		t.Fatal(err)
+	}
+	release := file.Tasks["release"]
+	if !slices.Equal(release.Deps, []string{"verify"}) {
+		t.Errorf("task release has deps %v, want verify alone", release.Deps)
+	}
+	var calls []string
+	for _, c := range release.Cmds {
+		calls = append(calls, c.Task)
+	}
+	if want := []string{"release-members", "budget"}; !slices.Equal(calls, want) {
+		t.Errorf("task release calls %v, want %v", calls, want)
+	}
+	want := []string{"fmt", "vet", "lint", "build", "test", "taskfile", "second-consumer", "vuln", "licenses", "changelog", "api"}
+	if got := file.Tasks["release-members"].Deps; !slices.Equal(got, want) {
+		t.Errorf("task release-members has deps %v, want %v", got, want)
+	}
 }
 
 // The three members of a tier that are one go command, lint, taskfile and second-consumer, repeat the command
