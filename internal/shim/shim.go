@@ -2,9 +2,10 @@
 // the hatch its tools/hatch.mod pins, so what a push check does is changed by moving the pin and never by
 // editing a hook.
 //
-// The shim runs the hatch of the pushed checkout's own pin. Two things would run other code under that name, a
-// vendor folder and a replace in the pin, and the shim refuses both before go runs anything. CheckPin holds the
-// pin to a release, for hatch hook pre-push and hatch leak.
+// The shim runs the hatch of the pushed checkout's own pin. Before go runs anything it refuses what would run
+// other code under that name: a vendor folder, a replace in the pin, and a github.com/birdtable module there
+// that is quoted or not at a release. CheckPin holds the pin to releases again, for hatch hook pre-push and
+// hatch leak.
 //
 // Built on: the standard library, and golang.org/x/mod's modfile, module and semver.
 // Adds: the shim's text and its SHA-256, and what a pin of hatch must be for the shim to be trusted.
@@ -30,7 +31,7 @@ var Text string
 
 const (
 	// SHA256 is the SHA-256 of Text, in hex, as a release's notes give it.
-	SHA256 = "7e4abafbb32568fc2930136beac833d062554be314a9e5966603d8f098e0c994"
+	SHA256 = "6d4e32aec92290ff3f2711e928c10ca19f4577fd4e79867b3c936331c1771cc8"
 	// Path is where a library commits the shim, from the top of its tree, and Mode the mode it is committed with.
 	Path = "hooks/pre-push"
 	Mode = "100755"
@@ -50,8 +51,8 @@ const (
 // vX.Y.Z: a pseudo-version names a commit no tag vouches for, and a pre-release is not one. That a release's
 // bytes are the ones first published is go's check, against the sum file.
 //
-// It does not judge the version of any other module, nor which release of a library is selected. And it runs in
-// the build it judges, so code that drops it is caught only by review of the modfile's diff.
+// It does not judge the version of any other module, nor which release of a library is selected. It runs in the
+// build it judges, so it is the second line: the shim refuses an unreleased birdtable module before that build.
 func CheckPin(body []byte) (string, error) {
 	f, err := modfile.Parse(PinPath, body, nil)
 	if err != nil {
