@@ -3,6 +3,7 @@ package hook
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -1178,7 +1179,10 @@ func gitT(t *testing.T, dir string, args ...string) {
 
 var _ io.Writer = (*countWriter)(nil)
 
-// TestThePushedRefsReachTheTask: the task of a push gets HATCH_HOOK_REFS, the <local sha>:<remote sha> pairs of the
+// hexName is a remote ref name as HATCH_HOOK_REFS carries it: the lower-case hex of its bytes.
+func hexName(name string) string { return hex.EncodeToString([]byte(name)) }
+
+// TestThePushedRefsReachTheTask: the task of a push gets HATCH_HOOK_REFS, the <local sha>:<remote sha>:<hex of the remote ref name> triples of the
 // refs pushed at the tree it runs on, joined by commas in the order git gave them, a deletion left out and the
 // caller's own value dropped; with no pair for the tree there is none to give, and --keep cannot name it.
 //
@@ -1197,7 +1201,7 @@ func TestThePushedRefsReachTheTask(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
-	want := "pre-push " + RefsVar + "=" + tr.second + ":" + zero + "," + tr.second + ":" + other + " @top"
+	want := "pre-push " + RefsVar + "=" + tr.second + ":" + zero + ":" + hexName("refs/heads/x") + "," + tr.second + ":" + other + ":" + hexName("refs/heads/y") + " @top"
 	if got := tr.calls(t)[before:]; !slices.Equal(got, []string{want}) {
 		t.Errorf("the task ran as %q, want %q", got, want)
 	}
@@ -1225,7 +1229,7 @@ func TestAnAnnotatedTagPushReachesTheTaskAsTheObjectPushed(t *testing.T) {
 	before := len(tr.calls(t))
 	args := append([]string{"pre-push", "--sources", "tools.mod", "--"}, tr.task(t, "pre-push")...)
 	code, out := hookRun(t, tr.top, baseEnv(), stdin, args...)
-	want := "pre-push " + RefsVar + "=" + obj + ":" + zero + " @top"
+	want := "pre-push " + RefsVar + "=" + obj + ":" + zero + ":" + hexName("refs/tags/v1.0.0") + " @top"
 	if got := tr.calls(t)[before:]; code != 0 || !slices.Equal(got, []string{want}) {
 		t.Errorf("exit %d, the task ran as %q, want %q:\n%s", code, got, want, out)
 	}
@@ -1247,5 +1251,24 @@ func TestATagOfNoCommitIsRefusedAndRunsNoTask(t *testing.T) {
 	code, out := hookRun(t, tr.top, baseEnv(), stdin, args...)
 	if got := tr.calls(t)[before:]; code == 0 || len(got) != 0 {
 		t.Errorf("exit %d, the task ran as %q, want a refusal and no run:\n%s", code, got, out)
+	}
+}
+
+// TestARefNameWithACommaStaysOneEntry: the remote ref name a push publishes reaches the task as hex, so a comma or
+// any byte in it cannot join or split the entries, and the name is the remote's, never the local ref's.
+//
+// What it costs when this fails: a branch named a,b is read as two refs, or its name is read as another's.
+func TestARefNameWithACommaStaysOneEntry(t *testing.T) {
+	t.Parallel()
+	tr := newTree(t, standinCfg{show: []string{RefsVar}})
+	before := len(tr.calls(t))
+	args := append([]string{"pre-push", "--sources", "tools.mod", "--"}, tr.task(t, "pre-push")...)
+	code, out := hookRun(t, tr.top, baseEnv(), "refs/heads/local-only "+tr.second+" refs/heads/a,b "+zero+"\n", args...)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	want := "pre-push " + RefsVar + "=" + tr.second + ":" + zero + ":" + hexName("refs/heads/a,b") + " @top"
+	if got := tr.calls(t)[before:]; !slices.Equal(got, []string{want}) {
+		t.Errorf("the task ran as %q, want %q", got, want)
 	}
 }

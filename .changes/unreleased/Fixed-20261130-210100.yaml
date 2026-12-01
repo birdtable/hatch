@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'hatch leak reads the name of each ref a push publishes, a branch''s and a tag''s, against the public-text patterns and the private-names list, placed as the pushed ref name and never printed. Before, no step was given a ref''s name, so a branch or lightweight tag named for a private tracker item, an agent or a listed name left unread. hatch hook pre-push now gives the task each entry of HATCH_HOOK_REFS as <local sha>:<remote sha>:<hex of the remote ref name>; an entry of two fields, or with a name that is not lower-case hex of a non-empty UTF-8 name, is exit 2.'
+time: 2026-11-30T21:00:00.000000Z
