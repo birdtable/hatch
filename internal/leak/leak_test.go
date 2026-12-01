@@ -462,7 +462,7 @@ const (
 func buildOf(t *testing.T, files map[string]string) (int, string) {
 	t.Helper()
 	dir := t.TempDir()
-	git(t, dir, "init", "-q", "-b", "main")
+	gittest.Init(t, dir, "-b", "main")
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/root\n\ngo 1.21\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
