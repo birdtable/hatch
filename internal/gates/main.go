@@ -46,7 +46,7 @@ var systems = []struct{ os, arch string }{
 
 func main() {
 	// Ended on SIGTERM or an interrupt, so each member gates started ends its own tree before gates exits:
-	// hatch budget's hang guard sends that TERM, and a member is out of the guard's own kill.
+	// hatch budget's hang guard sends that TERM to every process under it, and the same grace until its KILL.
 	ctx, stop := ending.Context(context.Background())
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()

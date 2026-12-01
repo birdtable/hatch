@@ -74,8 +74,9 @@ func newMeter() (meter, error) {
 // measure runs the command in a tree of its own and says how much CPU time its tree used, user plus
 // system. A descendant still alive when the command's own process has ended is a tree not fully
 // reaped, so the sum is short of what the tier used: it is an ErrTreeNotRead and never a reading. The
-// command's exit code is returned beside it. The command is killed at timeout, the caller's hang guard,
-// and hung ends the error that says so.
+// command's exit code is returned beside it. The command is killed at timeout, the caller's hang guard:
+// go-proc's kill ends its whole tree, what it started in a group, session or job of its own included
+// (its bounds are proc.EndTree's), and hung and then stillAlive end the error that says so.
 func measure(ctx context.Context, argv []string, timeout time.Duration, hung string, stdout, stderr io.Writer) (code int, used time.Duration, err error) {
 	read, err := newMeterFor()
 	if err != nil {
@@ -100,7 +101,7 @@ func measure(ctx context.Context, argv []string, timeout time.Duration, hung str
 	}))
 	var ended proc.Ended
 	if errors.As(err, &ended) && ended.Why == proc.WhyDeadline {
-		return 0, 0, fmt.Errorf("hung: still running at %v, %s", timeout, hung)
+		return 0, 0, fmt.Errorf("hung: still running at %v, %s%s", timeout, hung, stillAlive(res))
 	}
 	if err != nil {
 		return 0, 0, err
@@ -110,6 +111,15 @@ func measure(ctx context.Context, argv []string, timeout time.Duration, hung str
 	}
 	used, err = read()
 	return res.Code, used, err
+}
+
+// stillAlive ends the hung line where go-proc says the tree held a process past its kill, naming
+// what Result.Held names, and is empty where it says none.
+func stillAlive(res proc.Result) string {
+	if !res.Left {
+		return ""
+	}
+	return "; a descendant outlived the kill" + heldWords(res.Held)
 }
 
 // heldWords names what go-proc says the tree still held when it found a descendant outlived the tier,

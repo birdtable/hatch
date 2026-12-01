@@ -46,3 +46,22 @@ func TestATreeNotReadNamesWhatTheTreeStillHeld(t *testing.T) {
 		t.Errorf("the message holds an image's U+202E, newline or carriage return raw: %q", msg)
 	}
 }
+
+// The hung line says a process outlived the kill when go-proc says so, and names what it still held;
+// when go-proc says none did, it adds nothing, whatever the list holds.
+func TestTheHungLineNamesWhatOutlivedTheKill(t *testing.T) {
+	held := []proc.HeldProcess{{Pid: 9, Why: proc.HeldNotEnded}}
+	for _, row := range []struct {
+		name string
+		res  proc.Result
+		want string
+	}{
+		{"none left", proc.Result{Held: held}, ""},
+		{"left, no list", proc.Result{Left: true}, "; a descendant outlived the kill"},
+		{"left and named", proc.Result{Left: true, Held: held}, "; a descendant outlived the kill: pid 9 (not-ended)"},
+	} {
+		if got := stillAlive(row.res); got != row.want {
+			t.Errorf("%s: got %q, want %q", row.name, got, row.want)
+		}
+	}
+}
