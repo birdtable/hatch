@@ -134,7 +134,10 @@ hatch asks little of your module. Its direct requirements are:
 
 ## Systems
 
-Linux, macOS and Windows, on amd64 and arm64. On Windows there is no load average, so `hatch budget` reports the load as unknown and judges a tier strictly: no CPU time is void there.
+- Tested on CI: Linux and Windows on amd64, and macOS on arm64.
+- Built and vetted, not tested: Linux and Windows on arm64, and macOS on amd64.
+
+On Windows there is no load average, so `hatch budget` reports the load as unknown and judges a tier strictly: no CPU time is void there.
 
 ## Stability
 
