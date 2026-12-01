@@ -1,12 +1,5 @@
 #!/bin/sh
-# What a commit runs: gofmt over the staged Go files, as they are on disk, and nothing else. go vet and
-# go test run in CI.
+# The pre-commit tier of the Taskfile.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
-staged=$(git diff --cached --name-only --diff-filter=ACMR -- '*.go')
-[ -n "$staged" ] || exit 0
-unformatted=$(git diff --cached --name-only -z --diff-filter=ACMR -- '*.go' | xargs -0 gofmt -l --)
-[ -n "$unformatted" ] || exit 0
-echo 'pre-commit: refused: gofmt would change these staged files: format them and stage them again' >&2
-printf '%s\n' "$unformatted" >&2
-exit 1
+exec go tool -modfile=tools/task.mod task pre-commit

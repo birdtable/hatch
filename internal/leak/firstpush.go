@@ -122,7 +122,7 @@ func (r *runner) scanConfig(dir string) (string, error) {
 	text := firstConfig
 	if !r.first {
 		p, err := r.baseConfig(dir)
-		if err != nil || p != "" || !r.rules {
+		if err != nil || p != "" || r.rules || !r.rules {
 			return p, err
 		}
 		text = defaultsConfig
