@@ -78,6 +78,7 @@ The first command is also a Go example test in this repository, so it is checked
 | `hatch each` | Runs one command once for each system you name, all together, with `GOOS` and `GOARCH` set, each system's output held and written whole when it ends, and a line for each: ok or red. The systems and the program are yours. |
 | `hatch census` | Lists every identifier of the standard library that differs by system, for the `go` on PATH, one line each with why. A report, not a gate. |
 | `hatch apigate` | Holds a module's public API on macOS, Linux and Windows, from one host: what differs between the systems, the breaks since the last tag and the marks, each against its file in `api/`. |
+| `hatch layers plants` | Proves a module's layer rows are red. Planted packages, one folder for each row, each import what their row forbids and say so in a `// want <rule>` comment; the linter, with depguard alone, lints them, and each issue's file, line and rule must be those of the want lines, no more and no fewer. The table's rows, the lint file's `layers-<path>` rules and the planted folders must name the same folders. With `--system` it then lints the whole module on each system, as `hatch each` does. The table, the rows and the linter are yours. |
 
 One public package:
 
