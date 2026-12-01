@@ -155,7 +155,15 @@ tasks:
     vars:
       LOAD: { sh: go tool gates load }
       START: { sh: go tool gates now }
-    deps: [fmt, vet, lint, build, test, taskfile, second-consumer, vuln, verify, licenses, changelog, api]
+    # verify first and alone: go mod verify reads the module zips that the other members' go commands download
+    # into the module cache, and Windows refuses to open a file another process holds.
+    deps: [verify]
     cmds:
+      - task: release-members
       - task: budget
         vars: { TIER: release, START: "{{.START}}", LOAD: "{{.LOAD}}" }
+
+  release-members:
+    internal: true
+    desc: the release tier's members after verify, together
+    deps: [fmt, vet, lint, build, test, taskfile, second-consumer, vuln, licenses, changelog, api]
