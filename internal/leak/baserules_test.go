@@ -43,3 +43,17 @@ func TestABaseConfigThatExtendsAPathIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// The base config go-proc, go-testkit and go-files are described as holding, gitleaks' defaults taken and nothing
+// else, is the scan's config.
+//
+// What it costs when this fails: no push of those libraries is scanned, so none goes through.
+func TestTheConfigsInUsePass(t *testing.T) {
+	t.Parallel()
+	for _, library := range []string{"go-proc", "go-testkit", "go-files"} {
+		dir := repoWithConfig(t, "[extend]\nuseDefault = true\n", "useDefault = true\n# changed\n")
+		if got, err := configRunner(t, dir).baseConfig(t.TempDir()); got == "" || err != nil {
+			t.Errorf("%s: %q, %v; want the config", library, got, err)
+		}
+	}
+}
