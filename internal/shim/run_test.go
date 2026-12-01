@@ -107,6 +107,7 @@ func TestTheShimRunsThePinnedToolAndRefusesWhatWouldStandInForIt(t *testing.T) {
 		"a pre-release in a block":                  "require (\n\tgithub.com/birdtable/hatch v0.14.0\n\tgithub.com/birdtable/go-files v0.17.0-rc.1\n)\n",
 		"a nested module's":                         "require github.com/birdtable/go-testkit/taskfile v0.1.2-0.20261130163556-3abcedc467a5\n",
 		"a version that is a branch":                "require github.com/birdtable/go-proc main\n",
+		"a release with a capital V":                "require github.com/birdtable/go-proc V0.24.0\n",
 		"a quoted path":                             "require \"github.com/birdtable/go-pro\\x63\" v0.24.1-0.20261130163556-3abcedc467a5\n",
 		"a back-quoted path":                        "require `github.com/birdtable/go-proc` v0.24.0\n",
 		"a release in the comment":                  "require github.com/birdtable/go-proc v0.24.1-0.20261130163556-3abcedc467a5 // birdtable/x v1.0.0\n",
