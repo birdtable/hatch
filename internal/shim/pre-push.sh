@@ -5,8 +5,9 @@ if [ -e vendor ] || grep -Eq '^[[:space:]]*replace([[:space:](]|$)' tools/hatch.
 	exit 2
 fi
 # Each birdtable module there is code in the check: unquoted, and at a release, judged before go builds any of it.
-if grep -q '["`]' tools/hatch.mod || grep -E 'birdtable/[^[:space:]]*[[:space:]]+[^[:space:]/]' tools/hatch.mod |
-	grep -Evq 'birdtable/[^[:space:]]*[[:space:]]+v[0-9]+\.[0-9]+\.[0-9]+([[:space:]]|//|$)'; then
+if grep -q '["`]' tools/hatch.mod || sed 's|//.*||' tools/hatch.mod |
+	grep -E 'birdtable/[^[:space:]]*[[:space:]]+[^[:space:]]' |
+	grep -Evq 'birdtable/[^[:space:]]*[[:space:]]+v[0-9]+\.[0-9]+\.[0-9]+([[:space:]]|$)'; then
 	echo 'pre-push: refused: tools/hatch.mod must name each github.com/birdtable module unquoted, at a release vX.Y.Z' >&2
 	exit 2
 fi
