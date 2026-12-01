@@ -164,8 +164,9 @@ func TestTheFirstRedCheckEndsTheShimsPush(t *testing.T) {
 // What it costs when this fails: a branch pins an untagged hatch, and its push is checked by that code in silence.
 func TestTheShimsPushRefusesAPinThatIsNoRelease(t *testing.T) {
 	for name, pin := range map[string]string{
-		"a pseudo-version": strings.Replace(releasePin, "v0.14.0", "v0.11.1-0.20261130163556-3abcedc467a5", 1),
-		"a replace":        releasePin + "\nreplace github.com/birdtable/hatch => ../hatch\n",
+		"a pseudo-version":           strings.Replace(releasePin, "v0.14.0", "v0.11.1-0.20261130163556-3abcedc467a5", 1),
+		"a replace":                  releasePin + "\nreplace github.com/birdtable/hatch => ../hatch\n",
+		"a library's pseudo-version": releasePin + "require github.com/birdtable/go-proc v0.24.1-0.20261130163556-3abcedc467a5 // indirect\n",
 	} {
 		tr, head := shimTree(t, standinCfg{}, pin)
 		standinCheck(t, tr, time.Minute)
