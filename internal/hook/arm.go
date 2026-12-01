@@ -68,9 +68,17 @@ Exit codes for arm and armed:
   3  git not found on PATH
 `
 
+// globalVar names the global config git reads in place of the home's, and
+// noSystemVar turns the system's off. A credential environment sets both, and
+// arm's own git reads neither: checkGlobal judges the first.
+const (
+	globalVar   = "GIT_CONFIG_GLOBAL"
+	noSystemVar = "GIT_CONFIG_NOSYSTEM"
+)
+
 // redirects are the variables that could point git at another repository or
 // another config: arm and armed refuse to run beside them, matched in any
-// case, GIT_CONFIG* by its prefix.
+// case, and beside any other GIT_CONFIG* but globalVar and noSystemVar.
 var redirects = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"}
 
 // redirected is the first variable of environ that redirects git, or "".
@@ -86,11 +94,75 @@ func redirected(environ []string) string {
 				return name
 			}
 		}
-		if strings.HasPrefix(up, "GIT_CONFIG") {
+		if strings.HasPrefix(up, "GIT_CONFIG") && up != globalVar && up != noSystemVar {
 			return name
 		}
 	}
 	return ""
+}
+
+// checkGlobal is an error when a globalVar of the environment, matched in any
+// case, names anything but the null device or an absolute path to a readable
+// file outside the work tree, where no branch writes it.
+func (a *arming) checkGlobal() error {
+	for _, kv := range a.environ {
+		name, path, _ := strings.Cut(kv, "=")
+		if !strings.EqualFold(name, globalVar) || path == "/dev/null" || path == os.DevNull {
+			continue
+		}
+		if err := a.globalFile(path); err != nil {
+			return fmt.Errorf("%s names %q, which %w: unset it, or name a file git can read from outside the work tree", name, path, err)
+		}
+	}
+	return nil
+}
+
+// globalFile is why path is not a global config arm and armed run beside, or
+// nil.
+func (a *arming) globalFile(path string) error {
+	if !filepath.IsAbs(path) {
+		return errors.New("is not an absolute path")
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("cannot be read (%v)", err)
+	}
+	if !fi.Mode().IsRegular() {
+		return errors.New("is not a file")
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return fmt.Errorf("cannot be read (%v)", err)
+	}
+	// Both spellings: a link in the tree, and a link into it.
+	for _, p := range []string{path, resolved} {
+		in, err := within(a.top, p)
+		if err != nil {
+			return fmt.Errorf("cannot be read (%v)", err)
+		}
+		if in {
+			return errors.New("is in the work tree, so a branch could write it")
+		}
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("cannot be read (%v)", err)
+	}
+	return f.Close()
+}
+
+// within is whether a folder above path is top, by the file system's own
+// identity.
+func within(top, path string) (bool, error) {
+	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+		same, err := sameFolder(top, dir)
+		if err != nil || same {
+			return same, err
+		}
+		if filepath.Dir(dir) == dir {
+			return false, nil
+		}
+	}
 }
 
 // arming is a run of arm or armed: the clone's top, its git, the hooks
@@ -165,6 +237,9 @@ func runArm(ctx context.Context, name, dir string, environ, args []string, stdou
 		return a.refuse("%v", err)
 	} else if !same {
 		return a.refuse("git's top level here is %s, not this folder: run it from the top of the clone's work tree", a.top)
+	}
+	if err := a.checkGlobal(); err != nil {
+		return a.refuse("%v", err)
 	}
 	common, err := a.git.Out(ctx, a.top, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
