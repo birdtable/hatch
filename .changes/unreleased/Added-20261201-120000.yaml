@@ -1,0 +1,4 @@
+kind: Added
+body: >-
+  hatch hook shim prints a fixed hooks/pre-push that runs the hatch tools/hatch.mod pins, and refuses a vendor/ folder or a replace in that file. Its SHA-256 is 7e4abafbb32568fc2930136beac833d062554be314a9e5966603d8f098e0c994. hatch hook pre-push with no flag and no task is the push check it runs: the pin must be a release, then hatch leak and hatch fmt on each pushed tree, 10 seconds in all, with the pinned gitleaks built first and outside that time (hatch leak --warm). hatch leak passes, without HATCH_ALLOW_HOOKS, a change that leaves hooks/ as that shim alone, byte for byte and executable, beside a release pin; any other change under hooks/ is refused as before.
+time: 2026-12-01T12:00:00Z

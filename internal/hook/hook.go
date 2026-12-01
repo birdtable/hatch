@@ -5,6 +5,8 @@
 // other in a throwaway worktree of its commit. hatch hook arm installs
 // origin/main's hooks into the clone's git dir and points the clone there, so
 // no branch's own hooks run, and hatch hook armed proves git runs that copy.
+// A pre-push line with no task is hatch's shim's (internal/shim): the hook
+// then runs its own push check, so a library changes it by moving its pin.
 //
 // Built on: the standard library, go-proc's proc.Run (the task and go env,
 // each killed tree and all at its bounds), internal/gitrun (every git read,
@@ -17,10 +19,10 @@
 // a change, the throwaway tree and its removal, --isolated, --prepare and
 // --merges-into, the allowlist, GOENV off with the go-private
 // values from the person's own go env, and the exit code of a task that did
-// not run to its end.
+// not run to its end, and the built-in push check with its pin and its time.
 // Configured by: the caller, in the flags of the committed hook line, which
-// is itself one of the hook sources a pushed commit is held to; no other file
-// is read for what runs.
+// is itself one of the hook sources a pushed commit is held to; a line with no
+// task runs the built-in check, which reads the pin and nothing else.
 package hook
 
 import (
@@ -44,6 +46,7 @@ import (
 	"github.com/birdtable/go-proc/proc"
 
 	"github.com/birdtable/hatch/internal/gitrun"
+	"github.com/birdtable/hatch/internal/shim"
 )
 
 // FullVar is the variable the task gets at a push when --full-when is given:
@@ -75,11 +78,21 @@ const (
 const usage = `usage: hatch hook pre-commit [--keep <names>] [--tools <folder>] [--timeout <duration>] -- <task> [args]
        hatch hook pre-push [remote [url]] --sources <paths> [--keep <names>] [--tools <folder>] [--full-when <ref>]
                            [--isolated] [--merges-into <ref>] [--prepare <arg>] [--timeout <duration>] -- <task> [args]
+       hatch hook pre-push [remote [url]]
        hatch hook arm [--hooks <folder>] [--from <ref>] [--tool <modfile>]
        hatch hook armed [--hooks <folder>] [--from <ref>] [--tool <modfile>]
+       hatch hook shim
 
 A hook is one committed line: exec <hatch> hook pre-push "$@" --sources ... -- <task> [args].
 The task runs at the top of the work tree, with no stdin.
+
+pre-push with no flag and no -- is the built-in push check, as the shim hatch hook shim prints runs
+it. It holds each pushed commit to the checkout's tools/hatch.mod, tools/hatch.sum and hook file,
+keeps GRAGAS_NAMES_FILE, HATCH_ALLOW_HOOKS and HATCH_MOUNTS besides the allowlist, and on each
+pushed tree refuses a tools/hatch.mod that is no release pin of hatch (a replace, a pseudo-version,
+a pre-release), then runs this hatch: leak --names-list-env GRAGAS_NAMES_FILE, then fmt --dir .
+The checks of one push get 10s in all, and a push that runs past it is refused; building the pinned
+gitleaks comes first and is not counted.
 
 --sources      pre-push: the files, from the top of the tree and separated by commas, that a pushed
                commit must carry as the work tree holds them: the hook files and what they run (the
@@ -132,6 +145,13 @@ exit codes of hatch hook:
 // environment git gave the hook, and stdin, git's ref lines at a push. It
 // returns the exit code.
 func Run(ctx context.Context, dir string, environ, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 1 && args[0] == "shim" {
+		if _, err := io.WriteString(stdout, shim.Text); err != nil {
+			fmt.Fprintf(stderr, "hatch hook shim: %v\n", err)
+			return exitRefused
+		}
+		return exitDone
+	}
 	if len(args) > 0 && (args[0] == "arm" || args[0] == "armed") {
 		return runArm(ctx, args[0], dir, environ, args[1:], stdout, stderr)
 	}
@@ -169,12 +189,17 @@ type call struct {
 	prepare   string
 	timeout   time.Duration
 	remoteArg []string
+	builtin   bool // no task: hatch's own push check, as the shim runs it
 }
 
 // parse reads the hook line: the hook's name, its flags and git's arguments
 // in any order, then -- and the task. git passes pre-push the remote's name
-// and url, which it does not read, and pre-commit nothing.
+// and url, which it does not read, and pre-commit nothing. A pre-push line with
+// neither is the shim's.
 func parse(args []string) (call, error) {
+	if c, ok := shimmed(args); ok {
+		return c, nil
+	}
 	var c call
 	if len(args) == 0 || (args[0] != "pre-commit" && args[0] != "pre-push") {
 		return c, errUsage
@@ -290,6 +315,8 @@ type hook struct {
 	env            []string // the allowlist, GOENV=off and the PATH, for every task
 	index          string   // pre-commit's GIT_INDEX_FILE, absolute, or ""
 	stdout, stderr io.Writer
+	b              builtin       // the built-in push check, when c.builtin
+	left           time.Duration // what is left of b.budget for this push
 }
 
 // newHook finds git, the top of the work tree, the allowlisted environment and
@@ -335,7 +362,13 @@ func newHook(ctx context.Context, c call, dir string, environ []string, stdout, 
 	if c.tools != "" {
 		h.env = pathFirst(h.env, filepath.Join(h.top, filepath.FromSlash(c.tools), "bin"))
 	}
-	if h.program, err = find(h.top, c.task[0], h.env); err != nil {
+	if c.builtin {
+		h.b = selfCheck()
+		h.left = h.b.budget
+		if h.program, err = h.b.program(); err != nil {
+			return refuse(fmt.Errorf("the running hatch cannot be found: %w", err))
+		}
+	} else if h.program, err = find(h.top, c.task[0], h.env); err != nil {
 		return refuse(err)
 	}
 	return h, exitDone
@@ -713,8 +746,12 @@ func (h *hook) out(ctx context.Context, args ...string) (string, error) {
 }
 
 // runTask runs the task, its program found as program, in dir with env, by
-// run. pre-push says first what runs, and how a person skips it.
+// run. pre-push says first what runs, and how a person skips it. With no task,
+// the built-in push check runs on dir in its place.
 func (h *hook) runTask(ctx context.Context, dir, program string, env []string) int {
+	if h.c.builtin {
+		return h.check(ctx, dir, env)
+	}
 	if h.c.name == "pre-push" {
 		fmt.Fprintf(h.stdout, "hatch hook pre-push: running %s (git push --no-verify skips it)\n", strings.Join(h.c.task, " "))
 	}

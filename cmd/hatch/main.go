@@ -52,7 +52,7 @@ hatch writes runs a command and is green only when it wrote nothing under a root
 hatch tools fetches, or checks with no network, the release programs a pins file holds by sha256: run it with no flag for its usage.
 hatch release check holds a release folder to its checksum file both ways, and each archive to entries every system unpacks the same way, safely: run it with no flag for its usage.
 
-hatch hook runs a git hook's task with an allowlisted environment, at a push only on the clean checkout of what is pushed: run it with no argument for its usage.
+hatch hook runs a git hook's task with an allowlisted environment, at a push only on the clean checkout of what is pushed; with no task it runs the built-in push check, and hatch hook shim prints the hook that calls it: run it with no argument for its usage.
 hatch fuzz finds every Fuzz target with go test -list and runs each for a bounded time, a few at once: run it with -h for its usage.
 hatch lap times each member of a tier and lists them slowest first, and never fails a tier: run it with no argument for its usage.
 hatch leak is what a push runs in place of the tests: it guards what leaves (hooks, public text, names, secrets) and neither builds nor tests: run it with no flag for its usage.
