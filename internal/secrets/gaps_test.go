@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/birdtable/hatch/internal/gittest"
 )
 
 // The rows of the five gaps a swap from gragas's own secrets scan to hatch
@@ -118,6 +120,7 @@ func TestAShallowCloneOrAGraftsFileIsRefused(t *testing.T) {
 
 	shallow := filepath.Join(t.TempDir(), "shallow")
 	gitT(t, full, "clone", "-q", "--depth", "1", "file://"+filepath.ToSlash(full), shallow)
+	gittest.Quiet(t, shallow)
 	code, out, errb := runSecrets(t, "--gitleaks", self(t), "--config", config(t, "under"), "--dir", shallow, "--ref", "HEAD")
 	if code != 1 || !strings.Contains(errb, "the clone is shallow: git shows its oldest commits without their parents, and the scan refuses it: run git fetch --unshallow") {
 		t.Errorf("a shallow clone: exit %d, want red in names' words:\n%s%s", code, out, errb)

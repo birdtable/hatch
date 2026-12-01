@@ -1,3 +1,0 @@
-kind: Added
-body: 'The public package github.com/birdtable/hatch/layers, hatch''s first: Parse reads a Go module''s layer table, a YAML file of rows that name the module''s packages, the layer each sits in, what each may import, and which package owns each outside library. A key it does not read is refused unless the caller names it with Extra, and is then handed back unread; a table that contradicts itself is refused with every fault named. The queries (May, Owner, Effect, PureMay, RowOf and the rest) answer what may import what, for a test that walks a module''s own imports. Its API is held by a new api gate, go tool gates api, a member of the release tier and a step of CI.'
-time: 2026-11-29T16:30:00.000000+01:00

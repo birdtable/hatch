@@ -14,6 +14,7 @@ import (
 
 	"github.com/birdtable/go-proc/gitenv"
 	"github.com/birdtable/go-proc/proc"
+	"github.com/birdtable/hatch/internal/gittest"
 )
 
 // The hatch program the end-to-end row runs, built once for the test binary
@@ -98,7 +99,7 @@ func TestAFreshCloneRunsItsHooksAndAPlantedFailureStopsTheCommitAndThePush(t *te
 	attempt := func(dir string, args ...string) (int, string) {
 		t.Helper()
 		res, err := proc.Run(t.Context(), proc.Cmd{
-			Path: gitPath, Args: append([]string{"-c", "commit.gpgsign=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"}, args...),
+			Path: gitPath, Args: append([]string{"-c", "commit.gpgsign=false"}, args...),
 			Dir: dir, Env: env, Timeout: 5 * time.Minute, MaxOutput: 1 << 20, Drain: proc.DefaultDrain,
 		})
 		if err != nil {
@@ -116,9 +117,10 @@ func TestAFreshCloneRunsItsHooksAndAPlantedFailureStopsTheCommitAndThePush(t *te
 	}
 	base := t.TempDir()
 	remote := filepath.Join(base, "remote.git")
-	git(base, "init", "-q", "--bare", "-b", "main", remote)
+	gittest.Init(t, remote, "--bare", "-b", "main")
 	clone := filepath.Join(base, "clone")
 	git(base, "clone", "-q", remote, clone)
+	gittest.Quiet(t, clone)
 	git(clone, "switch", "-q", "-c", "main")
 	tr := tree{top: clone}
 	tr.writeCfg(t, standinCfg{red: "state.txt"})

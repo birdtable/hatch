@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'hatch leak: the secrets step passes the repository''s root `.gitleaks.toml` as `--config` when `--base-ref`''s tree holds one, read from the base ref''s objects as `tools/gitleaks.mod` is and never from the work tree or the pushed range, so a repository with its own rules and allow-list can pass the step and a push cannot loosen its own scan; with none at the base it behaves as before. A red secrets step prints the first line `hatch secrets` wrote to stderr as its reason, where it printed `secrets: ` and nothing.'
-time: 2026-11-30T18:00:00.000000Z
