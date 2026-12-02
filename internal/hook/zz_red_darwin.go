@@ -2,7 +2,7 @@
 
 package hook
 
-import "fmt"
+import "syscall"
 
-// redDarwin is a vet error that exists on darwin alone.
-func redDarwin() string { return fmt.Sprintf("%d", "not a number") }
+// redDarwin imports a package depguard denies, on darwin alone.
+var redDarwin = syscall.Getpid
