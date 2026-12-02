@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	gg "github.com/birdtable/go-gitrun/gitrun"
 	"golang.org/x/mod/modfile"
 )
 
@@ -87,14 +88,13 @@ func (a *arming) choose(ctx context.Context) error {
 
 // entry is the mode and object of the path in the ref's commit, and whether it is there.
 func (a *arming) entry(ctx context.Context, p string) (mode, oid string, found bool, err error) {
-	res, err := a.git.Run(ctx, a.top, "ls-tree", "-z", a.commit, "--", p)
-	if err != nil {
+	listing, err := a.git.Tree(ctx, a.top, a.commit, p, false)
+	if ex, exited := errors.AsType[*gg.Exited](err); exited {
+		return "", "", false, fmt.Errorf("git ls-tree of %s in %s exited %d: %s", p, a.from, ex.Code, strings.TrimSpace(string(ex.Stderr)))
+	} else if err != nil {
 		return "", "", false, err
 	}
-	if res.Code != 0 {
-		return "", "", false, fmt.Errorf("git ls-tree of %s in %s exited %d: %s", p, a.from, res.Code, strings.TrimSpace(string(res.Stderr)))
-	}
-	out := strings.TrimRight(string(res.Stdout), "\x00")
+	out := strings.TrimRight(listing, "\x00")
 	if out == "" {
 		return "", "", false, nil
 	}
@@ -119,14 +119,13 @@ func (a *arming) file(ctx context.Context, p string) ([]byte, error) {
 	if mode != "100644" && mode != "100755" {
 		return nil, fmt.Errorf("%s of %s is committed with mode %s: a link, a folder or a submodule, and a pin is read from files alone", p, a.from, mode)
 	}
-	blob, err := a.git.Run(ctx, a.top, "cat-file", "blob", oid)
-	if err != nil {
+	blob, err := a.git.Blob(ctx, a.top, oid)
+	if ex, exited := errors.AsType[*gg.Exited](err); exited {
+		return nil, fmt.Errorf("git cat-file of %s exited %d: %s", p, ex.Code, strings.TrimSpace(string(ex.Stderr)))
+	} else if err != nil {
 		return nil, err
 	}
-	if blob.Code != 0 {
-		return nil, fmt.Errorf("git cat-file of %s exited %d: %s", p, blob.Code, strings.TrimSpace(string(blob.Stderr)))
-	}
-	return blob.Stdout, nil
+	return []byte(blob), nil
 }
 
 // loadPin reads the modfile and its sum file (the name with .mod swapped for .sum) from the ref's commit and

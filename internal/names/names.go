@@ -155,11 +155,11 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			return fail(err)
 		}
 	}
-	gp, err := gitrun.Find()
+	g, err := gitrun.Open(gitTimeout, gitMaxBytes)
 	if err != nil {
 		return fail(err)
 	}
-	s := scanner{git: gitrun.Git{Path: gp, Timeout: gitTimeout, MaxOutput: gitMaxBytes}}
+	s := scanner{git: g}
 	if tree || branch || base != "" {
 		if err := s.refuseInside(ctx, dir, listPath); err != nil {
 			return fail(err)

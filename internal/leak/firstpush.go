@@ -54,7 +54,7 @@ func (r *runner) emptyOrigin() (bool, error) {
 	if r.baseRef != defaultBase {
 		return false, nil
 	}
-	if _, err := r.git.Out(r.ctx, r.top, "rev-parse", "--verify", "--quiet", r.baseRef+"^{commit}"); err == nil {
+	if _, err := r.git.Commit(r.ctx, r.top, r.baseRef); err == nil {
 		return false, nil
 	}
 	res, err := r.git.Remote(r.ctx, r.top, "ls-remote", "origin")

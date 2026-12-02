@@ -57,8 +57,15 @@ func TestPastHoldsTheLogToGitsOwnCount(t *testing.T) {
 	if err != nil {
 		t.Skip("git is not on PATH")
 	}
+	// The reads go-gitrun runs stay on the real git; only the runner of log,
+	// which go-gitrun has no verb for, is pointed at path.
 	git := func(path string) scanner {
-		return scanner{git: gitrun.Git{Path: path, Timeout: time.Minute, MaxOutput: 1 << 20}}
+		g, err := gitrun.Open(time.Minute, 1<<20)
+		if err != nil {
+			t.Skip("git is not on PATH")
+		}
+		g.Path = path
+		return scanner{git: g}
 	}
 	if _, _, err := git(real).past(context.Background(), dir, "HEAD~1"); err != nil {
 		t.Fatalf("the real git: %v", err)

@@ -344,11 +344,11 @@ func newHook(ctx context.Context, c call, dir string, environ []string, stdout, 
 		}
 		return nil, exitRefused
 	}
-	gp, err := gitrun.Find()
+	g, err := gitrun.Open(readTimeout, readMaxBytes)
 	if err != nil {
 		return refuse(err)
 	}
-	h := &hook{c: c, git: gitrun.Git{Path: gp, Timeout: readTimeout, MaxOutput: readMaxBytes}, stdout: stdout, stderr: stderr}
+	h := &hook{c: c, git: g, stdout: stdout, stderr: stderr}
 	if h.top, err = h.git.Top(ctx, dir); err != nil {
 		return refuse(fmt.Errorf("no work tree: %w", err))
 	}
@@ -437,7 +437,7 @@ func (h *hook) ownFile(ctx context.Context) (string, error) {
 	if !local(rel) {
 		return "", nil
 	}
-	tracked, err := h.out(ctx, "ls-files", "--", rel)
+	tracked, err := h.git.Read(ctx, h.top, []string{"ls-files", "--"}, gitrun.Spec, rel)
 	if err != nil {
 		return "", err
 	}
@@ -528,7 +528,7 @@ func (h *hook) prePush(ctx context.Context, stdin io.Reader) int {
 		// top, or under --isolated on HEAD in a throwaway tree.
 		if !h.c.isolated {
 			p.here = true
-		} else if head, err := h.out(ctx, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"); err != nil {
+		} else if head, err := h.git.Commit(ctx, h.top, "HEAD"); err != nil {
 			fmt.Fprintf(h.stderr, "hatch hook pre-push: refused: git gave no ref line and there is no HEAD to run --isolated on\n")
 			return exitRefused
 		} else {
@@ -575,7 +575,7 @@ func (p *pushed) addRef(key, local, remote, name string) {
 func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 	p := pushed{full: "0", refs: map[string]string{}}
 	keyOf := map[string]string{} // a tree's key in p.refs
-	head, err := h.out(ctx, "rev-parse", "--verify", "--quiet", "HEAD^{tree}")
+	head, err := h.git.Read(ctx, h.top, []string{"rev-parse", "--verify", "--quiet", "--end-of-options"}, gitrun.Expr, "HEAD^{tree}")
 	if err != nil {
 		head = ""
 	}
@@ -604,11 +604,11 @@ func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 		}
 		obj := sha
 		// An annotated tag is pushed as its tag object, whose sha is no commit: read the commit it names.
-		peeled, err := h.out(ctx, "rev-parse", "--verify", sha+"^{commit}")
+		peeled, err := h.git.Commit(ctx, h.top, sha)
 		if err != nil {
 			return p, fmt.Errorf("the pushed object %s of %s is no commit and names none: %w", sha, ref, err)
 		}
-		sha = strings.TrimSpace(peeled)
+		sha = peeled
 		// The task and leak are given the object pushed (an annotated tag's own text is read by leak), and this
 		// hook reads the commit it names for its own checks.
 		if hidden != "" {
@@ -620,7 +620,7 @@ func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 		if err := h.mergeable(ctx, sha, &into); err != nil {
 			return p, err
 		}
-		tree, err := h.out(ctx, "rev-parse", "--verify", sha+"^{tree}")
+		tree, err := h.git.Read(ctx, h.top, []string{"rev-parse", "--verify", "--end-of-options"}, gitrun.Expr, sha+"^{tree}")
 		if err != nil {
 			return p, err
 		}
@@ -656,7 +656,7 @@ func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 // case and a skip-worktree one S (s for both). A sparse checkout sets
 // skip-worktree too, and its work tree is not the pushed tree either.
 func (h *hook) hidden(ctx context.Context) (string, error) {
-	out, err := h.out(ctx, "ls-files", "-v", "-z")
+	out, err := h.git.Read(ctx, h.top, []string{"ls-files", "-v", "-z"}, gitrun.Spec)
 	if err != nil {
 		return "", fmt.Errorf("git cannot list the index's flags: %w", err)
 	}
@@ -681,7 +681,7 @@ func (h *hook) hidden(ctx context.Context) (string, error) {
 // build from). readonly is appended to the GOFLAGS env holds, never in its
 // place, and go takes the last -mod it is given.
 func (h *hook) goBuild(ctx context.Context, dir string, env []string) ([]string, error) {
-	out, err := h.git.Out(ctx, dir, "ls-files", "-z", "--", "go.work", "vendor/modules.txt")
+	out, err := h.git.Read(ctx, dir, []string{"ls-files", "-z", "--"}, gitrun.Spec, "go.work", "vendor/modules.txt")
 	if err != nil {
 		return nil, fmt.Errorf("git cannot say whether go.work and vendor/modules.txt are tracked: %w", err)
 	}
@@ -748,14 +748,15 @@ func (h *hook) sameSources(ctx context.Context, sha string) error {
 
 // short is sha's short name, or sha when git gives none.
 func (h *hook) short(ctx context.Context, sha string) string {
-	out, err := h.out(ctx, "rev-parse", "--short", sha)
+	out, err := h.git.Read(ctx, h.top, []string{"rev-parse", "--short", "--end-of-options"}, gitrun.Expr, sha)
 	if err != nil {
 		return sha
 	}
 	return strings.TrimSpace(out)
 }
 
-// out is gitrun's Out at the top of the tree.
+// out is gitrun's Out at the top of the tree: for the calls go-gitrun has no
+// verb for (status, config, diff, merge-tree), until go-gitrun has them.
 func (h *hook) out(ctx context.Context, args ...string) (string, error) {
 	return h.git.Out(ctx, h.top, args...)
 }

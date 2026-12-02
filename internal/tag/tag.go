@@ -106,12 +106,15 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return exitRefuse
 		}
 	}
-	path, err := gitrun.Find()
+	gr, err := gitrun.Open(gitTimeout, 1<<20)
 	if err != nil {
 		fmt.Fprintf(stderr, "hatch tag: %v\n", err)
-		return exitNoGit
+		if errors.Is(err, gitrun.ErrNoGit) {
+			return exitNoGit
+		}
+		return exitRefuse
 	}
-	g := &guard{ctx: ctx, git: gitrun.Git{Path: path, Timeout: gitTimeout, MaxOutput: 1 << 20}, req: req}
+	g := &guard{ctx: ctx, git: gr, req: req}
 	said, err := g.step()
 	if err != nil {
 		fmt.Fprintf(stderr, "hatch tag: %v\n", err)
@@ -213,12 +216,6 @@ func (g *guard) remote(args ...string) (string, int, error) {
 	return string(res.Stdout), res.Code, err
 }
 
-// ok is whether git ran and exited 0.
-func (g *guard) ok(args ...string) bool {
-	_, code, err := g.run(args...)
-	return err == nil && code == 0
-}
-
 // line is the first line git printed, when it ran and exited 0.
 func (g *guard) line(args ...string) (string, bool) {
 	out, code, err := g.run(args...)
@@ -236,8 +233,8 @@ func (g *guard) step() (string, error) {
 	if n := countLines(status); n > 0 {
 		return "", refuse("the tree is not clean, %d paths: commit or remove what git status lists, so the release is the commit", n)
 	}
-	head, ok := g.line("rev-parse", "--verify", "-q", "HEAD^{commit}")
-	if !ok {
+	head, err := g.git.Commit(g.ctx, g.req.dir, "HEAD")
+	if err != nil {
 		return "", refuse("HEAD names no commit")
 	}
 	g.head = head
@@ -287,7 +284,7 @@ func (g *guard) before() (string, error) {
 	if err := g.sameAsRemote(tip); err != nil {
 		return "", err
 	}
-	if g.ok("rev-parse", "-q", "--verify", "refs/tags/"+v) {
+	if g.git.Names(g.ctx, g.req.dir, "refs/tags/"+v) {
 		return "", refuse("the tag %s exists here: it was released, so batch the next version", v)
 	}
 	// ls-remote --exit-code exits 2 for no matching ref; 0 is the tag found, and anything else a remote it
@@ -304,10 +301,10 @@ func (g *guard) before() (string, error) {
 
 func (g *guard) tagged() (string, error) {
 	v := g.req.tag
-	if kind, ok := g.line("cat-file", "-t", "refs/tags/"+v); !ok || kind != "tag" {
+	if kind, err := g.git.Kind(g.ctx, g.req.dir, "refs/tags/"+v); err != nil || kind != "tag" {
 		return "", refuse("%s is no annotated tag here: a release is published from the tag a person made with git tag -a", v)
 	}
-	if at, ok := g.line("rev-parse", "refs/tags/"+v+"^{commit}"); !ok || at != g.head {
+	if at, err := g.git.Commit(g.ctx, g.req.dir, "refs/tags/"+v); err != nil || at != g.head {
 		return "", refuse("%s is not HEAD: check out the tag, then publish", v)
 	}
 	there, ok, err := g.onRemote("refs/tags/" + v + "^{}")
@@ -338,10 +335,10 @@ func (g *guard) onBranch(v string) (string, error) {
 	if err != nil || !ok {
 		return "", refuse("%s has no branch %s, or it could not be read", g.req.remote, name)
 	}
-	if !g.ok("cat-file", "-e", tip+"^{commit}") {
+	if !g.git.Has(g.ctx, g.req.dir, tip+"^{commit}") {
 		return "", refuse("%s's %s is %s, which is not here: fetch, then publish", g.req.remote, name, tip)
 	}
-	if !g.ok("merge-base", "--is-ancestor", g.head, tip) {
+	if !g.git.Ancestor(g.ctx, g.req.dir, g.head, tip) {
 		return "", refuse("%s is %s, which is not on %s's %s (%s): a release is tagged on the branch", v, g.head, g.req.remote, name, tip)
 	}
 	return name, nil
@@ -402,10 +399,10 @@ func (g *guard) sameAsRemote(tip string) error {
 		return nil
 	}
 	b, r := g.branch, g.req.remote
-	if g.ok("cat-file", "-e", tip+"^{commit}") && g.ok("merge-base", "--is-ancestor", g.head, tip) {
+	if g.git.Has(g.ctx, g.req.dir, tip+"^{commit}") && g.git.Ancestor(g.ctx, g.req.dir, g.head, tip) {
 		return refuse("%s is behind %s's %s: HEAD is %s and %s has %s; pull, then run the release again", b, r, b, g.head, r, tip)
 	}
-	if g.ok("merge-base", "--is-ancestor", tip, g.head) {
+	if g.git.Ancestor(g.ctx, g.req.dir, tip, g.head) {
 		return refuse("%s is ahead of %s's %s: HEAD is %s and %s has %s; land it first", b, r, b, g.head, r, tip)
 	}
 	return refuse("%s is not %s's %s: HEAD is %s and %s has %s; fetch and pull", b, r, b, g.head, r, tip)

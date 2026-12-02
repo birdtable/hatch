@@ -142,16 +142,16 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 		fmt.Fprintf(stderr, "hatch leak: "+format+"\n", a...)
 		return exitError
 	}
-	gp, err := gitrun.Find()
+	g, err := gitrun.Open(timeout, 1<<28)
 	if err != nil {
 		return fail("%v", err)
 	}
-	r := &runner{ctx: ctx, git: gitrun.Git{Path: gp, Timeout: timeout, MaxOutput: 1 << 28}, environ: environ, stdout: stdout, stderr: stderr, timeout: timeout, baseRef: baseRef, rules: value(environ, AllowRulesVar) == "1"}
+	r := &runner{ctx: ctx, git: g, environ: environ, stdout: stdout, stderr: stderr, timeout: timeout, baseRef: baseRef, rules: value(environ, AllowRulesVar) == "1"}
 	if r.top, err = r.git.Top(ctx, dir); err != nil {
 		return fail("the work tree's top cannot be read: %v", gitrun.Bare(err))
 	}
 	if warm {
-		_, err := r.git.Out(ctx, r.top, "rev-parse", "--verify", "--quiet", baseRef+"^{commit}")
+		_, err := r.git.Commit(ctx, r.top, baseRef)
 		r.first = err != nil
 		if _, err := r.gitleaks(); err != nil {
 			return fail("%v", err)
@@ -167,11 +167,11 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	if refs == "" {
 		// No pushed refs (a hook that runs the task directly): the range is HEAD against its merge base with
 		// --base-ref, the same as a new ref's. A range that cannot be resolved is exit 2 in spans.
-		head, err := r.git.Out(ctx, r.top, "rev-parse", "--verify", "HEAD^{commit}")
+		head, err := r.git.Commit(ctx, r.top, "HEAD")
 		if err != nil {
 			return fail("%s is not set and HEAD is no commit: %v", RefsVar, gitrun.Bare(err))
 		}
-		refs = strings.TrimSpace(head) + ":" + strings.Repeat("0", 40)
+		refs = head + ":" + strings.Repeat("0", 40)
 		unnamed = true
 	}
 	spans, head, err := r.spans(refs, baseRef, unnamed)
@@ -227,11 +227,10 @@ func allNew(refs string) bool {
 // pushed commit must be the run's HEAD, which is what names and secrets read; anything else is refused.
 // With unnamed, no ref is pushed and each entry is two shas: there is no name to read.
 func (r *runner) spans(refs, baseRef string, unnamed bool) ([]span, string, error) {
-	headOut, err := r.git.Out(r.ctx, r.top, "rev-parse", "--verify", "HEAD^{commit}")
+	head, err := r.git.Commit(r.ctx, r.top, "HEAD")
 	if err != nil {
 		return nil, "", fmt.Errorf("HEAD is no commit: %v", gitrun.Bare(err))
 	}
-	head := strings.TrimSpace(headOut)
 	empty := ""
 	if allNew(refs) {
 		if r.first, err = r.emptyOrigin(); err != nil {
@@ -261,7 +260,7 @@ func (r *runner) spans(refs, baseRef string, unnamed bool) ([]span, string, erro
 			}
 		}
 		// An annotated tag is pushed as its tag object: the commit it names is what is pushed.
-		peeled, err := r.git.Out(r.ctx, r.top, "rev-parse", "--verify", "--quiet", l+"^{commit}")
+		peeled, err := r.git.Commit(r.ctx, r.top, l)
 		if err != nil {
 			return nil, "", errors.New("a pushed object is no commit and names none, so the pushed range is unknown")
 		}
@@ -269,7 +268,7 @@ func (r *runner) spans(refs, baseRef string, unnamed bool) ([]span, string, erro
 		if err != nil {
 			return nil, "", err
 		}
-		l = strings.TrimSpace(peeled)
+		l = peeled
 		if l != head {
 			return nil, "", errors.New("a pushed commit is not this run's HEAD, so what names and secrets read is not what is pushed")
 		}
@@ -277,12 +276,12 @@ func (r *runner) spans(refs, baseRef string, unnamed bool) ([]span, string, erro
 		if r.first {
 			base = empty
 		} else if strings.Trim(remote, "0") == "" {
-			mb, err := r.git.Out(r.ctx, r.top, "merge-base", l, baseRef)
+			mb, err := r.git.MergeBase(r.ctx, r.top, l, baseRef)
 			if err != nil {
 				return nil, "", fmt.Errorf("a new ref has no merge base with %s, so its range is unknown: %v", baseRef, gitrun.Bare(err))
 			}
-			base = strings.TrimSpace(mb)
-		} else if _, err := r.git.Out(r.ctx, r.top, "rev-parse", "--verify", "--quiet", remote+"^{commit}"); err != nil {
+			base = mb
+		} else if _, err := r.git.Commit(r.ctx, r.top, remote); err != nil {
 			return nil, "", errors.New("the remote's commit is not in this clone, so the pushed range is unknown: fetch first")
 		}
 		out = append(out, span{base: base, head: l, ref: name, tags: tags})
@@ -330,7 +329,7 @@ func (r *runner) hooks(spans []span, _, _ string) (int, string) {
 				continue
 			}
 			if !baseChecked {
-				if _, err := r.git.Out(r.ctx, r.top, "rev-parse", "--verify", "--quiet", r.baseRef+"^{commit}"); err != nil {
+				if _, err := r.git.Commit(r.ctx, r.top, r.baseRef); err != nil {
 					return exitError, fmt.Sprintf("%s is no commit, so a hooks file cannot be compared with it: fetch first", r.baseRef)
 				}
 				baseChecked = true
@@ -394,7 +393,7 @@ func (r *runner) hooks(spans []span, _, _ string) (int, string) {
 func (r *runner) shimmed(spans []span) (string, error) {
 	var versions []string
 	for _, s := range spans {
-		out, err := r.git.Out(r.ctx, r.top, "ls-tree", "-r", "-z", "--full-tree", s.head, "--", "hooks/")
+		out, err := r.git.Tree(r.ctx, r.top, s.head, "hooks/", true)
 		if err != nil {
 			return "", fmt.Errorf("the pushed hooks/ cannot be read: %v", gitrun.Bare(err))
 		}
@@ -403,7 +402,7 @@ func (r *runner) shimmed(spans []span) (string, error) {
 		if !ok || name != shim.Path {
 			return "", nil
 		}
-		text, err := r.git.Out(r.ctx, r.top, "cat-file", "blob", oid)
+		text, err := r.git.Blob(r.ctx, r.top, oid)
 		if err != nil {
 			return "", fmt.Errorf("the pushed %s cannot be read: %v", shim.Path, gitrun.Bare(err))
 		}
@@ -419,7 +418,7 @@ func (r *runner) shimmed(spans []span) (string, error) {
 		if !ok || (mode != "100644" && mode != "100755") {
 			return "", nil
 		}
-		body, err := r.git.Out(r.ctx, r.top, "cat-file", "blob", oid)
+		body, err := r.git.Blob(r.ctx, r.top, oid)
 		if err != nil {
 			return "", fmt.Errorf("the pushed %s cannot be read: %v", shim.PinPath, gitrun.Bare(err))
 		}
@@ -438,7 +437,7 @@ func (r *runner) shimmed(spans []span) (string, error) {
 // path is read as a literal pathspec and the entry is used only when its name is the path byte for byte; any
 // other answer (a second entry, another name) is an error, never equal.
 func (r *runner) entry(rev, p string) (string, error) {
-	out, err := r.git.Out(r.ctx, r.top, "ls-tree", "-z", rev, "--", ":(literal)"+p)
+	out, err := r.git.Tree(r.ctx, r.top, rev, ":(literal)"+p, false)
 	if err != nil {
 		return "", fmt.Errorf("%s at %s cannot be read: %v", p, rev, gitrun.Bare(err))
 	}
@@ -671,18 +670,18 @@ func redReason(stdout, stderr string) string {
 // It is read from the ref's objects as a blob, never from the work tree or the pushed range, so a push cannot
 // loosen its own scan.
 func (r *runner) baseConfig(dir string) (string, error) {
-	if res, err := r.git.Run(r.ctx, r.top, "cat-file", "-e", r.baseRef+":.gitleaks.toml"); err != nil || res.Code != 0 {
+	if !r.git.Has(r.ctx, r.top, r.baseRef+":.gitleaks.toml") {
 		return "", nil
 	}
-	res, err := r.git.Run(r.ctx, r.top, "cat-file", "blob", r.baseRef+":.gitleaks.toml")
-	if err != nil || res.Code != 0 {
+	text, err := r.git.Blob(r.ctx, r.top, r.baseRef+":.gitleaks.toml")
+	if err != nil {
 		return "", fmt.Errorf("%s has a .gitleaks.toml that cannot be read", r.baseRef)
 	}
-	if err := noExtendPath(res.Stdout); err != nil {
+	if err := noExtendPath([]byte(text)); err != nil {
 		return "", fmt.Errorf("%s has a .gitleaks.toml that is refused: %w", r.baseRef, err)
 	}
 	p := filepath.Join(dir, "gitleaks.toml")
-	if err := os.WriteFile(p, res.Stdout, 0o600); err != nil {
+	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
 		return "", err
 	}
 	return p, nil
@@ -692,14 +691,14 @@ func (r *runner) baseConfig(dir string) (string, error) {
 // once it lands it is the base ref's file, and baseConfig refuses a base file noExtendPath refuses, so the same
 // check holds the pushed one, under AllowRulesVar, before it can land. A head with no such file passes here.
 func (r *runner) pushedRulesRefused(head string) string {
-	if res, err := r.git.Run(r.ctx, r.top, "cat-file", "-e", head+":.gitleaks.toml"); err != nil || res.Code != 0 {
+	if !r.git.Has(r.ctx, r.top, head+":.gitleaks.toml") {
 		return ""
 	}
-	res, err := r.git.Run(r.ctx, r.top, "cat-file", "blob", head+":.gitleaks.toml")
-	if err != nil || res.Code != 0 {
+	text, err := r.git.Blob(r.ctx, r.top, head+":.gitleaks.toml")
+	if err != nil {
 		return "the pushed .gitleaks.toml cannot be read"
 	}
-	if err := noExtendPath(res.Stdout); err != nil {
+	if err := noExtendPath([]byte(text)); err != nil {
 		return fmt.Sprintf("the pushed .gitleaks.toml is refused, as it would be as the base ref's file, and every later push with it: %v", err)
 	}
 	return ""
@@ -763,11 +762,11 @@ func (r *runner) goRunIn(dir string, extra []string, args ...string) (proc.Resul
 // to trust.
 func (r *runner) pinFrom(dir string) (string, error) {
 	for _, name := range []string{"gitleaks.mod", "gitleaks.sum"} {
-		res, err := r.git.Run(r.ctx, r.top, "cat-file", "blob", r.baseRef+":tools/"+name)
-		if err != nil || res.Code != 0 {
+		text, err := r.git.Blob(r.ctx, r.top, r.baseRef+":tools/"+name)
+		if err != nil {
 			return "", fmt.Errorf("%s has no tools/%s, so there is no pinned gitleaks to build", r.baseRef, name)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "go"+filepath.Ext(name)), res.Stdout, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "go"+filepath.Ext(name)), []byte(text), 0o600); err != nil {
 			return "", err
 		}
 	}
@@ -779,14 +778,14 @@ func (r *runner) pinFrom(dir string) (string, error) {
 func (r *runner) tagTexts(obj string) ([]string, error) {
 	var texts []string
 	for range 16 {
-		kind, err := r.git.Out(r.ctx, r.top, "cat-file", "-t", obj)
+		kind, err := r.git.Kind(r.ctx, r.top, obj)
 		if err != nil {
 			return nil, fmt.Errorf("a pushed object cannot be read: %v", gitrun.Bare(err))
 		}
-		if strings.TrimSpace(kind) != "tag" {
+		if kind != "tag" {
 			return texts, nil
 		}
-		text, err := r.git.Out(r.ctx, r.top, "cat-file", "tag", obj)
+		text, err := r.git.Tag(r.ctx, r.top, obj)
 		if err != nil {
 			return nil, fmt.Errorf("a pushed tag cannot be read: %v", gitrun.Bare(err))
 		}

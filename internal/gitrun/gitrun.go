@@ -1,11 +1,15 @@
-// Package gitrun runs git for the hatch commands that read a repository, and
-// reads the files git tracks.
+// Package gitrun is what hatch still runs git with that go-gitrun has no verb
+// for, and the helpers that put hatch's git calls on go-gitrun.
 //
-// Built on: the standard library and github.com/birdtable/go-proc, its
-// proc.Run with gitenv.Env and gitenv.ReadArgs.
-// Adds: one bounded call that reads no configuration of the host's and
-// honours no replace ref, an exit error that never holds what git printed,
-// and the tracked files as they are on disk.
+// Built on: the standard library, github.com/birdtable/go-proc and
+// github.com/birdtable/go-gitrun (its gitrun and gitenv packages).
+// Adds: Open, which makes the Git every command reads a repository with, whose
+// R is go-gitrun's, and Do, Top, Cut, Paths and Expr, which run hatch's reads
+// through R. What go-gitrun has no verb for is Out, Run, RunIndex and Remote:
+// log, diff, merge-tree, config, stash and ls-remote, and the setup of a test's
+// repository (go-gitrun has been asked for the verbs, and this goes when it has them). Each of those is one
+// bounded call that reads no configuration of the host's and honours no replace
+// ref, with an exit error that never holds what git printed.
 // Configured by: the command, which gives the deadline and the output cap.
 package gitrun
 
@@ -17,10 +21,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/birdtable/go-gitrun/gitenv"
+	gg "github.com/birdtable/go-gitrun/gitrun"
 	"github.com/birdtable/go-proc/proc"
 )
 
@@ -35,6 +39,28 @@ type Git struct {
 	// each stream it may write. A run past either is ended, and is an error.
 	Timeout   time.Duration
 	MaxOutput int
+	// R is go-gitrun's Git at Path, which Open makes. Do, Top, Cut and Paths
+	// run through it, so a Git made as a struct literal has none and they
+	// refuse. Out, Run, RunIndex and Remote do not use it.
+	R *gg.Git
+}
+
+// maxDeadline is the longest a go-gitrun run may take, which its New holds.
+const maxDeadline = 10 * time.Second
+
+// Open is the Git of the git on PATH, held to timeout and maxOutput. A
+// timeout past go-gitrun's 10 seconds is 10 seconds for the runs through R,
+// and the whole timeout for the runs Out, Run, RunIndex and Remote make.
+func Open(timeout time.Duration, maxOutput int) (Git, error) {
+	p, err := Find()
+	if err != nil {
+		return Git{}, err
+	}
+	r, err := gg.New(p, gg.WithDeadline(min(max(timeout, time.Second), maxDeadline)))
+	if err != nil {
+		return Git{}, fmt.Errorf("git at %s cannot be run: %w", p, Bare(err))
+	}
+	return Git{Path: p, Timeout: timeout, MaxOutput: maxOutput, R: r}, nil
 }
 
 // Find is the absolute path of the git on PATH, or ErrNoGit.
@@ -137,67 +163,6 @@ func Verb(args []string) string {
 		return ""
 	}
 	return args[0]
-}
-
-// Cut is a finding for each way the repository in dir shows git a history cut
-// short or rejoined, which a scan of it cannot read whole: a grafts file, which
-// gives a commit other parents than it has, and a shallow clone, whose git shows
-// its oldest commits without their parents. hatch names and hatch secrets
-// refuse each in these words.
-func (g Git) Cut(ctx context.Context, dir string) ([]string, error) {
-	var found []string
-	grafts, err := g.Out(ctx, dir, "rev-parse", "--git-path", "info/grafts")
-	if err != nil {
-		return nil, err
-	}
-	file := filepath.FromSlash(strings.TrimRight(grafts, "\r\n"))
-	if !filepath.IsAbs(file) {
-		file = filepath.Join(dir, file)
-	}
-	switch _, err := os.Lstat(file); {
-	case err == nil:
-		found = append(found, "info/grafts in the git folder: git gives a commit other parents than it has, and the scan refuses it: delete the file")
-	case !errors.Is(err, fs.ErrNotExist):
-		return nil, fmt.Errorf("the git folder's info/grafts cannot be looked for: %w", Bare(err))
-	}
-	shallow, err := g.Out(ctx, dir, "rev-parse", "--is-shallow-repository")
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(shallow) != "false" {
-		found = append(found, "the clone is shallow: git shows its oldest commits without their parents, and the scan refuses it: run git fetch --unshallow")
-	}
-	return found, nil
-}
-
-// Top is the root of the work tree dir lies in, absolute. A folder that is
-// in no work tree is an error.
-func (g Git) Top(ctx context.Context, dir string) (string, error) {
-	out, err := g.Out(ctx, dir, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return "", err
-	}
-	top := strings.TrimRight(out, "\r\n")
-	if top == "" {
-		return "", errors.New("git rev-parse printed no work tree")
-	}
-	return filepath.Abs(filepath.FromSlash(top))
-}
-
-// TrackedPaths is the path of every file git tracks under root, relative to
-// it, with / between the parts, in git's order.
-func (g Git) TrackedPaths(ctx context.Context, root string) ([]string, error) {
-	out, err := g.Out(ctx, root, "ls-files", "-z")
-	if err != nil {
-		return nil, err
-	}
-	var paths []string
-	for p := range strings.SplitSeq(out, "\x00") {
-		if p != "" {
-			paths = append(paths, p)
-		}
-	}
-	return paths, nil
 }
 
 // ReadTracked reads the tracked file rel under root as it is on disk. A link

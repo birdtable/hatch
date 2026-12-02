@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	gg "github.com/birdtable/go-gitrun/gitrun"
 	"github.com/birdtable/hatch/internal/gitrun"
 )
 
@@ -39,7 +40,7 @@ func (s scanner) read(ctx context.Context, dir string, w want) (taken, error) {
 	}
 	if w.tree {
 		t.tree = true
-		if t.paths, err = s.git.TrackedPaths(ctx, top); err != nil {
+		if t.paths, err = s.git.Paths(ctx, top); err != nil {
 			return t, err
 		}
 		if len(t.paths) == 0 {
@@ -70,38 +71,59 @@ func (s scanner) read(ctx context.Context, dir string, w want) (taken, error) {
 }
 
 // branch is the branch HEAD is on in dir, "" when it is on none.
+//
+// go-gitrun has no symbolic-ref, so it is read as rev-parse --symbolic-full-name
+// HEAD, which prints HEAD for a HEAD on no branch. A branch with no commit yet
+// is an error, as rev-parse cannot read it: no name is guessed.
 func (s scanner) branch(ctx context.Context, dir string) (string, error) {
-	r, err := s.git.Run(ctx, dir, "symbolic-ref", "-q", "--short", "HEAD")
-	switch {
-	case err != nil:
-		return "", fmt.Errorf("git symbolic-ref: %w", err)
-	case r.Code == 1:
-		return "", nil
-	case r.Code != 0:
-		return "", &gitrun.ExitError{Verb: "symbolic-ref", Code: r.Code, Stderr: r.Stderr}
+	out, err := s.git.Do(ctx, dir, verbBranch)
+	if err != nil {
+		return "", fmt.Errorf("the branch cannot be read: %w", err)
 	}
-	return strings.TrimSpace(string(r.Stdout)), nil
+	name := strings.TrimSpace(out)
+	if name == "HEAD" {
+		return "", nil
+	}
+	if short, ok := strings.CutPrefix(name, "refs/heads/"); ok {
+		return short, nil
+	}
+	return strings.TrimPrefix(name, "refs/"), nil
 }
+
+var (
+	verbBranch = gg.Verb{Name: "branch-name", Args: gitrun.Word("rev-parse", "--symbolic-full-name", "HEAD"), Max: 4096}
+	verbCommit = gg.Verb{Name: "commit-of", Args: append(gitrun.Word("rev-parse", "-q", "--verify", "--end-of-options"), gg.Slot(gitrun.Expr)), Max: 4096}
+	verbCount  = gg.Verb{Name: "count-commits", Args: append(gitrun.Word("rev-list", "--count", "--end-of-options"), gg.Slot(gitrun.Expr)), Max: 64}
+	verbRefs   = gg.Verb{Name: "replace-refs", Args: gitrun.Word("for-each-ref", "--format=%(refname)", "refs/replace/"), Max: gitrun.MaxListing}
+)
 
 // past reads the commits of dir past base, newest first, each with its
 // patch. It refuses a clone without base, and a log whose commits do not
 // match git's own count of them. A replace ref, a grafts file or a shallow
 // clone is a finding, and no commit is read.
 func (s scanner) past(ctx context.Context, dir, base string) ([]commit, []string, error) {
-	r, err := s.git.Run(ctx, dir, "rev-parse", "-q", "--verify", base+"^{commit}")
+	exprs, err := gitrun.Values(gitrun.Expr, base+"^{commit}")
+	if err != nil {
+		return nil, nil, errors.New("the base --base names is not a revision git can be asked for")
+	}
+	out, err := s.git.Do(ctx, dir, verbCommit, exprs...)
+	from := strings.TrimSpace(out)
+	if gitrun.Silent(err) || (err == nil && !commitID(from)) {
+		return nil, nil, errors.New("the base --commits names is no commit of this clone, so what is past it cannot be told: fetch it first")
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("git rev-parse: %w", err)
-	}
-	from := strings.TrimSpace(string(r.Stdout))
-	if r.Code != 0 || !commitID(from) {
-		return nil, nil, errors.New("the base --commits names is no commit of this clone, so what is past it cannot be told: fetch it first")
 	}
 	found, err := s.rewrites(ctx, dir)
 	if err != nil || len(found) > 0 {
 		return nil, found, err
 	}
 	span := from + "..HEAD"
-	count, err := s.git.Out(ctx, dir, "rev-list", "--count", span)
+	spanVals, err := gitrun.Values(gitrun.Expr, span)
+	if err != nil {
+		return nil, nil, err
+	}
+	count, err := s.git.Do(ctx, dir, verbCount, spanVals...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -168,7 +190,7 @@ func commitID(id string) bool {
 // replace ref is named by the commit it replaces; one whose name is not a
 // commit's id is not printed, as it may hold a name.
 func (s scanner) rewrites(ctx context.Context, dir string) ([]string, error) {
-	refs, err := s.git.Out(ctx, dir, "for-each-ref", "--format=%(refname)", "refs/replace/")
+	refs, err := s.git.Do(ctx, dir, verbRefs)
 	if err != nil {
 		return nil, err
 	}

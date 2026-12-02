@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	gg "github.com/birdtable/go-gitrun/gitrun"
 	"github.com/birdtable/hatch/internal/gitrun"
 )
 
@@ -179,20 +180,21 @@ func (a *arming) globalFile(ctx context.Context, path string) error {
 // none: git's rev-parse --show-toplevel from dir, in a bare environment,
 // which is 128 for a folder in no work tree, a bare repository's included.
 func (a *arming) workTreeOf(ctx context.Context, dir string) (string, error) {
-	res, err := a.git.Run(ctx, dir, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return "", err
+	out, err := a.git.Read(ctx, dir, []string{"rev-parse", "--show-toplevel"}, gitrun.Expr)
+	if err == nil {
+		return strings.TrimSpace(out), nil
 	}
-	switch res.Code {
-	case 0:
-		return strings.TrimSpace(string(res.Stdout)), nil
-	case 128:
+	ex, exited := errors.AsType[*gg.Exited](err)
+	switch {
+	case !exited:
+		return "", err
+	case ex.Code == 128:
 		// Every fatal error of git is 128, a folder under a .git it cannot
 		// read or refuses to trust as well as one in no work tree: only a
 		// folder with no .git above it is in none.
 		return dotGitAbove(dir)
 	default:
-		return "", fmt.Errorf("git rev-parse exited %d: %s", res.Code, strings.TrimSpace(string(res.Stderr)))
+		return "", fmt.Errorf("git rev-parse exited %d: %s", ex.Code, strings.TrimSpace(string(ex.Stderr)))
 	}
 }
 
@@ -310,12 +312,15 @@ func runArm(ctx context.Context, name, dir string, environ, args []string, stdou
 	if v := redirected(environ); v != "" {
 		return a.refuse("%s is set: it could point git at another repository or another config, so what %s reads or writes is not this clone's: unset it", v, name)
 	}
-	gp, err := gitrun.Find()
+	g, err := gitrun.Open(readTimeout, readMaxBytes)
 	if err != nil {
 		fmt.Fprintf(stderr, "hatch hook %s: %v\n", name, err)
-		return exitNoGit
+		if errors.Is(err, gitrun.ErrNoGit) {
+			return exitNoGit
+		}
+		return exitRefused
 	}
-	a.git = gitrun.Git{Path: gp, Timeout: readTimeout, MaxOutput: readMaxBytes}
+	a.git = g
 	if a.top, err = a.git.Top(ctx, dir); err != nil {
 		return a.refuse("no work tree here: %v", err)
 	}
@@ -327,7 +332,7 @@ func runArm(ctx context.Context, name, dir string, environ, args []string, stdou
 	if err := a.checkGlobal(ctx); err != nil {
 		return a.refuse("%v", err)
 	}
-	common, err := a.git.Out(ctx, a.top, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	common, err := a.git.Read(ctx, a.top, []string{"rev-parse", "--path-format=absolute", "--git-common-dir"}, gitrun.Expr)
 	if err != nil {
 		return a.refuse("git cannot name the clone's git dir: %v", err)
 	}
@@ -373,22 +378,20 @@ func sameFolder(a, b string) (bool, error) {
 // lacks, an entry that is a link, a folder or a submodule, and a hooks folder
 // without pre-push are each an error.
 func (a *arming) read(ctx context.Context) ([]hookFile, error) {
-	commit, err := a.git.Out(ctx, a.top, "rev-parse", "--verify", "--quiet", "--end-of-options", a.from+"^{commit}")
-	if err != nil || strings.TrimSpace(commit) == "" {
+	commit, err := a.git.Commit(ctx, a.top, a.from)
+	if err != nil || commit == "" {
 		return nil, fmt.Errorf("%s names no commit here: fetch it first", a.from)
 	}
-	commit = strings.TrimSpace(commit)
 	a.commit = commit
-	res, err := a.git.Run(ctx, a.top, "ls-tree", "-z", "--end-of-options", commit+":"+a.folder)
-	if err != nil {
+	listing, err := a.git.Tree(ctx, a.top, commit+":"+a.folder, "", false)
+	if ex, exited := errors.AsType[*gg.Exited](err); exited {
+		return nil, fmt.Errorf("%s has no folder %s: %s", a.from, a.folder, strings.TrimSpace(string(ex.Stderr)))
+	} else if err != nil {
 		return nil, err
-	}
-	if res.Code != 0 {
-		return nil, fmt.Errorf("%s has no folder %s: %s", a.from, a.folder, strings.TrimSpace(string(res.Stderr)))
 	}
 	var files []hookFile
 	found := false
-	for _, entry := range strings.Split(strings.TrimRight(string(res.Stdout), "\x00"), "\x00") {
+	for _, entry := range strings.Split(strings.TrimRight(listing, "\x00"), "\x00") {
 		if entry == "" {
 			continue
 		}
@@ -408,14 +411,13 @@ func (a *arming) read(ctx context.Context) ([]hookFile, error) {
 		if mode != "100644" && mode != "100755" {
 			return nil, fmt.Errorf("%s of %s is committed with mode %s: a link, a folder or a submodule, and arm installs files alone", rel, a.from, mode)
 		}
-		blob, err := a.git.Run(ctx, a.top, "cat-file", "blob", oid)
-		if err != nil {
+		blob, err := a.git.Blob(ctx, a.top, oid)
+		if ex, exited := errors.AsType[*gg.Exited](err); exited {
+			return nil, fmt.Errorf("git cat-file of %s exited %d: %s", rel, ex.Code, strings.TrimSpace(string(ex.Stderr)))
+		} else if err != nil {
 			return nil, err
 		}
-		if blob.Code != 0 {
-			return nil, fmt.Errorf("git cat-file of %s exited %d: %s", rel, blob.Code, strings.TrimSpace(string(blob.Stderr)))
-		}
-		files = append(files, hookFile{name: name, exec: mode == "100755", body: blob.Stdout})
+		files = append(files, hookFile{name: name, exec: mode == "100755", body: []byte(blob)})
 		if name == armedHook {
 			found = true
 			if mode != "100755" {

@@ -19,11 +19,11 @@ func (h *hook) mergeable(ctx context.Context, sha string, into *string) error {
 		return nil
 	}
 	if *into == "" {
-		out, err := h.out(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", h.c.merges+"^{commit}")
+		id, err := h.git.Commit(ctx, h.top, h.c.merges)
 		if err != nil {
 			return fmt.Errorf("--merges-into %s names no commit here, so whether %s merges into it is unknown: fetch it, then push again", h.c.merges, h.short(ctx, sha))
 		}
-		*into = strings.TrimSpace(out)
+		*into = id
 	}
 	res, err := h.git.Run(ctx, h.top, "merge-tree", "--write-tree", "--name-only", "--no-messages", *into, sha)
 	switch {
