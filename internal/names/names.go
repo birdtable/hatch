@@ -24,6 +24,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -197,24 +198,20 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 // in. Each folder above the list is held to the tree's top by file identity,
 // os.SameFile, not by its spelling, so on a case-insensitive disk a path that
 // spells the tree in another case is the same folder and is refused. The
-// folders are walked twice: as the path spells them, and as go-files'
-// confine.Resolve answers it, with every link on it followed one hop at a
-// time, on Windows a junction too, which filepath.EvalSymlinks has not
-// followed since Go 1.23. So a link or a junction outside the tree to a folder
-// inside it is refused, and so is a link in the tree to a list outside it when
-// the path spells the tree, since a commit can change that link.
-//
-// Not held yet: the folders a link passes between the path and Resolve's
-// answer. A path that reaches a link in the tree through a link outside it,
-// and so leads back out of the tree, is read, though a commit can change that
-// link too. Resolve hands out only its answer; the follow-up asks go-files
-// for every folder it passes, each link's own folder included, and holds each
-// to the tree's top. TestALinkInTheTreeReachedFromOutsideIsNotYetRefused pins
-// what this reads now. A path Resolve refuses, or a folder
-// above the list that cannot be read, refuses the run, as every guard here
-// fails closed; a folder that is not there is stepped over, and the read of
-// --list refuses a list in none. A list git does not track is refused all the
-// same, since a commit, or a checkout of one, can still write it.
+// folders are walked as the path spells them, and as go-files'
+// confine.ResolveVia walks the path, with every link on it followed one hop at
+// a time, on Windows a junction too, which filepath.EvalSymlinks has not
+// followed since Go 1.23: each folder the walk looks in, each link's own
+// folder and each folder a link leads through among them, and then the folder
+// the answer is in, is held to the tree's top. So a link or a junction outside
+// the tree to a folder inside it is refused, and so is a link in the tree to a
+// list outside it, however the path reaches the link, since a commit can
+// change that link. TestALinkInTheTreeReachedFromOutsideIsRefused holds the
+// path through two links. A path the walk refuses, or a folder above the
+// list that cannot be read, refuses the run, as every guard here fails
+// closed; a folder that is not there is stepped over, and the read of --list
+// refuses a list in none. A list git does not track is refused all the same,
+// since a commit, or a checkout of one, can still write it.
 func (s scanner) refuseInside(ctx context.Context, dir, list string) error {
 	top, err := s.git.Top(ctx, dir)
 	if err != nil {
@@ -224,23 +221,41 @@ func (s scanner) refuseInside(ctx context.Context, dir, list string) error {
 	if err != nil {
 		return fmt.Errorf("the work tree cannot be read: %w", gitrun.Bare(err))
 	}
-	resolved, err := confine.Resolve(list)
-	if err != nil {
-		return errors.New("the path of the list cannot be resolved, so whether it lies inside the work tree is unknown")
-	}
-	for _, start := range []string{filepath.Dir(list), filepath.Dir(resolved)} {
+	errInside := errors.New("the list lies inside the work tree: keep it outside every tree a scan reads")
+	errRead := errors.New("a folder above the list cannot be read, so whether it lies inside the work tree is unknown")
+	// held is whether the folder at start, or one above it, is the tree's top.
+	held := func(start string) error {
 		for p := start; ; p = filepath.Dir(p) {
 			info, err := os.Stat(p)
 			switch {
 			case errors.Is(err, os.ErrNotExist):
 			case err != nil:
-				return errors.New("a folder above the list cannot be read, so whether it lies inside the work tree is unknown")
+				return errRead
 			case os.SameFile(info, topInfo):
-				return errors.New("the list lies inside the work tree: keep it outside every tree a scan reads")
+				return errInside
 			}
 			if filepath.Dir(p) == p {
-				break
+				return nil
 			}
+		}
+	}
+	// Each folder the walk of the path looks in, each link's own folder and each
+	// folder a link leads through among them, is held to the tree's top.
+	resolved, err := confine.ResolveVia(list, func(name string, info fs.FileInfo) error {
+		if os.SameFile(info, topInfo) {
+			return errInside
+		}
+		return held(name)
+	})
+	switch {
+	case errors.Is(err, errInside), errors.Is(err, errRead):
+		return err
+	case err != nil:
+		return errors.New("the path of the list cannot be resolved, so whether it lies inside the work tree is unknown")
+	}
+	for _, start := range []string{filepath.Dir(list), filepath.Dir(resolved)} {
+		if err := held(start); err != nil {
+			return err
 		}
 	}
 	return nil

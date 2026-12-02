@@ -1,0 +1,4 @@
+kind: Security
+body: >-
+  hatch names now refuses a --list that reaches a link or a junction in the work tree through one outside it, as outside/l2 to repo/sub2 and repo/sub2/back to a folder outside the tree: every folder the path passes, each link's own folder included, is held to the tree's top, so a commit that rewrites the link in the tree can no longer choose the list. Before, such a path was read, and an empty list passed every scan.
+time: 2026-12-02T21:00:00Z
