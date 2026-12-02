@@ -278,7 +278,8 @@ func rules(cfg []byte) (code, tests, left []string, err error) {
 			Settings struct {
 				Depguard struct {
 					Rules map[string]struct {
-						Files []string `yaml:"files"`
+						Files    []string `yaml:"files"`
+						ListMode string   `yaml:"list-mode"`
 					} `yaml:"rules"`
 				} `yaml:"depguard"`
 			} `yaml:"settings"`
@@ -289,6 +290,16 @@ func rules(cfg []byte) (code, tests, left []string, err error) {
 	}
 	for name, r := range c.Linters.Settings.Depguard.Rules {
 		rest, ok := strings.CutPrefix(name, "layers-")
+		if r.ListMode == "strict" {
+			// a strict rule on one folder's glob holds that folder whatever its name: with !$test its code, without it too its tests
+			if p, ok := strings.CutPrefix(strings.Join(r.Files, " "), "**/"); ok {
+				if p, ok := strings.CutSuffix(p, "/** !$test"); ok && !strings.ContainsAny(p, " *") {
+					code = append(code, p)
+				} else if p, ok := strings.CutSuffix(p, "/**"); ok && !strings.ContainsAny(p, " *") {
+					tests = append(tests, p)
+				}
+			}
+		}
 		switch {
 		case !ok:
 		case rest == "no-row":
@@ -306,7 +317,7 @@ func rules(cfg []byte) (code, tests, left []string, err error) {
 	slices.Sort(code)
 	slices.Sort(tests)
 	slices.Sort(left)
-	return code, tests, left, nil
+	return slices.Compact(code), slices.Compact(tests), left, nil
 }
 
 var (
