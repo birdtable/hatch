@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -81,5 +82,42 @@ func TestTheSwitchPassesOnlyTheRootRulesFile(t *testing.T) {
 		if code != 1 || !strings.Contains(out.String(), c.want) {
 			t.Errorf("%s: exit %d, want 1 naming %q:\n%s", name, code, c.want, out.String())
 		}
+	}
+}
+
+// A clone whose own config prints a signature check hides no path from the rules-file read: git writes the
+// verifier's lines before a signed commit's first record, and the scan asks for no signature, so each record is
+// read as it is. Here a signed commit deletes the root .gitleaks.toml behind a first path that would be read as the
+// record's, and it stays red.
+//
+// What it costs when this fails: under the switch, a deleted or linked rules file gets by in a clone that shows
+// signatures, and the push is scanned by rules nobody read.
+func TestASignatureCheckInTheCloneHidesNoPathFromTheRulesRead(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in verifier is a shell script")
+	}
+	dir := repo(t, map[string]string{"a.txt": "nothing here\n", ".gitleaks.toml": "x\n"})
+	verifier := filepath.Join(t.TempDir(), "verify")
+	script := "#!/bin/sh\necho '[GNUPG:] GOODSIG 0 stand-in'\necho 'gpg: Good signature from stand-in' >&2\n"
+	if err := os.WriteFile(verifier, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, dir, "config", "log.showSignature", "true")
+	gitT(t, dir, "config", "gpg.program", verifier)
+	gitT(t, dir, "rm", "-q", ".gitleaks.toml")
+	commit(t, dir, "deletes the rules behind a name that sorts first", map[string]string{" :a b c d e": "x\n"})
+	raw := gitOut(t, dir, "cat-file", "commit", "HEAD")
+	head, body, _ := strings.Cut(raw, "\n\n")
+	signed := head + "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n stand-in\n -----END PGP SIGNATURE-----\n\n" + body
+	obj := filepath.Join(t.TempDir(), "commit")
+	if err := os.WriteFile(obj, []byte(signed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, dir, "reset", "-q", "--soft", strings.TrimSpace(gitOut(t, dir, "hash-object", "-t", "commit", "-w", obj)))
+	var out bytes.Buffer
+	code := RunAllowingRules(context.Background(), []string{"--range", "HEAD~1..HEAD", "--gitleaks", "none-here", "--dir", dir, "--config", "none.toml"}, &out, &out)
+	if code != 1 || !strings.Contains(out.String(), "is deleted, or left as no regular file") {
+		t.Errorf("a deleted rules file behind a signature check: exit %d, want 1 naming the deletion:\n%s", code, out.String())
 	}
 }

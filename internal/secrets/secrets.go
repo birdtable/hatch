@@ -411,7 +411,7 @@ func scan(ctx context.Context, bin, config, top, attrs string, scope []string, t
 // rules, the root .gitleaks.toml passes where rulesKept does.
 func ignoredPath(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, rules bool) string {
 	g.MaxOutput = maxOutput
-	args := append([]string{"--attr-source=" + attrs, "log", mergeDiffs, "--no-renames", "--name-only", "-z", "--format="}, scope...)
+	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", mergeDiffs, "--no-renames", "--name-only", "-z", "--format="}, scope...)
 	res, err := g.Run(ctx, top, args...)
 	if err != nil {
 		return "git could not list the paths of what is scanned: " + gitrun.Bare(err).Error()
@@ -441,7 +441,7 @@ func ignoredPath(ctx context.Context, g gitrun.Git, top, attrs string, scope []s
 // regular file under exactly that name. A deletion, a link, a submodule, and a
 // name that differs by a line break are refused.
 func rulesKept(ctx context.Context, g gitrun.Git, top, attrs string, scope []string) string {
-	args := append([]string{"--attr-source=" + attrs, "log", mergeDiffs, "--no-renames", "--raw", "-z", "--format="}, scope...)
+	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", mergeDiffs, "--no-renames", "--raw", "-z", "--format="}, scope...)
 	res, err := g.Run(ctx, top, args...)
 	if err != nil {
 		return "git could not read what a commit leaves at " + rulesFile + ": " + gitrun.Bare(err).Error()
