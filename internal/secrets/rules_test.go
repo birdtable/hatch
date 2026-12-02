@@ -102,7 +102,9 @@ func TestASignatureCheckInTheCloneHidesNoPathFromTheRulesRead(t *testing.T) {
 	gitT(t, dir, "config", "log.showSignature", "true")
 	gitT(t, dir, "config", "gpg.program", filepath.ToSlash(verifier))
 	gitT(t, dir, "rm", "-q", ".gitleaks.toml")
-	// The crafted name is put in the index, not on disk: a colon is no name a Windows file can have.
+	// The crafted name is put in the index, not on disk: a colon is no name a Windows file can have, and Git for
+	// Windows refuses it in the index unless this test repository alone turns its NTFS protection off.
+	gitT(t, dir, "config", "core.protectNTFS", "false")
 	blob := filepath.Join(t.TempDir(), "blob")
 	if err := os.WriteFile(blob, []byte("x\n"), 0o600); err != nil {
 		t.Fatal(err)
