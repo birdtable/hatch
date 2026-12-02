@@ -45,16 +45,19 @@ tree and refuse:
   of which could point git at another repository or another config, but
   GIT_CONFIG_NOSYSTEM, and GIT_CONFIG_GLOBAL as below
 - a GIT_CONFIG_GLOBAL other than the null device that names no absolute
-  path to a readable file outside the work tree, or a file there that sets
-  a hook.<name>.command or .event, an include.path or an includeIf.*.path;
-  the file is read when arm or armed runs, not at a later push, and the
-  home's own git config is not read
+  path to a readable file outside every git work tree (this one, a sibling
+  worktree, another clone; as spelled and as a link leads), or a file there
+  that sets a hook.<name>.command or .event, an include.path or an
+  includeIf.*.path; the file is read when arm or armed runs, not at a later
+  push, and the home's own git config is not read
 - a folder that is not the top of its work tree
 - a ref that names no commit, or a hooks folder there that holds a link,
   a folder or a submodule
 - an installed folder that is a link or holds anything but files
 - an include.path or includeIf.*.path in the clone's own config or the
-  worktree's, as an included file could set core.hooksPath unseen
+  worktree's, as an included file could set core.hooksPath unseen, and a
+  hook.<name>.command or .event there, which git 2.54 and later run beside
+  the install
 
 arm chooses which hook files git runs, not what they read: it holds only
 while the ref commits no hook git runs at a checkout, merge or rebase
@@ -110,20 +113,20 @@ func redirected(environ []string) string {
 
 // checkGlobal is an error when a globalVar of the environment, matched in any
 // case, names anything but the null device or an absolute path to a readable
-// file outside the work tree, where no branch writes it, or a file there that
-// sets a key of hookKeys.
+// file outside every git work tree, where no checkout writes it, or a file
+// there that sets a key of hookKeys.
 func (a *arming) checkGlobal(ctx context.Context) error {
 	for _, kv := range a.environ {
 		name, path, _ := strings.Cut(kv, "=")
 		if !strings.EqualFold(name, globalVar) || path == "/dev/null" || path == os.DevNull {
 			continue
 		}
-		err := a.globalFile(path)
+		err := a.globalFile(ctx, path)
 		if err == nil {
 			err = a.globalKeys(ctx, path)
 		}
 		if err != nil {
-			return fmt.Errorf("%s names %q, which %w: unset it, or name a file outside the work tree that git can read and that sets no hook and includes no file", name, path, err)
+			return fmt.Errorf("%s names %q, which %w: unset it, or name a file outside every git work tree that git can read and that sets no hook and includes no file", name, path, err)
 		}
 	}
 	return nil
@@ -131,7 +134,7 @@ func (a *arming) checkGlobal(ctx context.Context) error {
 
 // globalFile is why path is not a global config arm and armed run beside, or
 // nil.
-func (a *arming) globalFile(path string) error {
+func (a *arming) globalFile(ctx context.Context, path string) error {
 	if !filepath.IsAbs(path) {
 		return errors.New("is not an absolute path")
 	}
@@ -155,12 +158,60 @@ func (a *arming) globalFile(path string) error {
 		if in {
 			return errors.New("is in the work tree, so a branch could write it")
 		}
+		// Any other work tree too: a sibling worktree or another clone has a
+		// checkout that can rewrite the file as well.
+		top, err := a.workTreeOf(ctx, filepath.Dir(p))
+		if err != nil {
+			return fmt.Errorf("cannot be read (%v)", err)
+		}
+		if top != "" {
+			return fmt.Errorf("is in a git work tree (%s), so a checkout there could write it", top)
+		}
 	}
 	f, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("cannot be read (%v)", err)
 	}
 	return f.Close()
+}
+
+// workTreeOf is the top of the git work tree dir is in, or "" when it is in
+// none: git's rev-parse --show-toplevel from dir, in a bare environment,
+// which is 128 for a folder in no work tree, a bare repository's included.
+func (a *arming) workTreeOf(ctx context.Context, dir string) (string, error) {
+	res, err := a.git.Run(ctx, dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", err
+	}
+	switch res.Code {
+	case 0:
+		return strings.TrimSpace(string(res.Stdout)), nil
+	case 128:
+		// Every fatal error of git is 128, a folder under a .git it cannot
+		// read or refuses to trust as well as one in no work tree: only a
+		// folder with no .git above it is in none.
+		return dotGitAbove(dir)
+	default:
+		return "", fmt.Errorf("git rev-parse exited %d: %s", res.Code, strings.TrimSpace(string(res.Stderr)))
+	}
+}
+
+// dotGitAbove is the first folder, dir itself or one above it, that holds a
+// .git (a folder or a file), or "" for none: a look at the file system that
+// needs no git, so a refusal does not rest on git being able to read it.
+func dotGitAbove(dir string) (string, error) {
+	for ; ; dir = filepath.Dir(dir) {
+		_, err := os.Lstat(filepath.Join(dir, ".git"))
+		switch {
+		case err == nil:
+			return dir, nil
+		case !errors.Is(err, fs.ErrNotExist):
+			return "", err
+		}
+		if filepath.Dir(dir) == dir {
+			return "", nil
+		}
+	}
 }
 
 // hookKeys matches the keys of a global config that change which hooks git runs
@@ -384,7 +435,7 @@ func (a *arming) read(ctx context.Context) ([]hookFile, error) {
 // hatch's git reads set core.hooksPath on the command line, and neither scope
 // reads it, nor any config of the host's.
 func (a *arming) hooksPath(ctx context.Context) ([]string, error) {
-	if err := a.noInclude(ctx, "--local", "the clone's own config"); err != nil {
+	if err := a.noHookKeys(ctx, "--local", "the clone's own config"); err != nil {
 		return nil, err
 	}
 	all, err := a.values(ctx, "--local", "core.hooksPath")
@@ -396,7 +447,7 @@ func (a *arming) hooksPath(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	if len(on) > 0 && on[len(on)-1] == "true" {
-		if err := a.noInclude(ctx, "--worktree", "this worktree's own config"); err != nil {
+		if err := a.noHookKeys(ctx, "--worktree", "this worktree's own config"); err != nil {
 			return nil, err
 		}
 		wt, err := a.values(ctx, "--worktree", "core.hooksPath")
@@ -417,20 +468,36 @@ func (a *arming) hooksPath(ctx context.Context) ([]string, error) {
 // config --get-regexp names them, its section in lower case.
 const includeKeys = `^(include|includeif\..*)\.path$`
 
-// noInclude is an error when the config of scope includes another file. git
-// reads an included file where the include stands, and git config with a
-// scope leaves it out, so a core.hooksPath set there, by a file a branch
-// commits or for one branch alone (onbranch:), would run in place of the
-// install with armed none the wiser: a person looks at it first.
-func (a *arming) noInclude(ctx context.Context, scope, what string) error {
-	res, err := a.git.Run(ctx, a.top, "config", scope, "--name-only", "--get-regexp", includeKeys)
+// noHookKeys is an error when the config of scope includes another file or
+// sets a hook, the keys of hookKeys. git reads an included file where the
+// include stands, and git config with a scope leaves it out, so a
+// core.hooksPath set there, by a file a branch commits or for one branch
+// alone (onbranch:), would run in place of the install with armed none the
+// wiser; and git 2.54 and later run a hook.<name>.command of any config
+// beside the hooks folder: a person looks at it first.
+func (a *arming) noHookKeys(ctx context.Context, scope, what string) error {
+	res, err := a.git.Run(ctx, a.top, "config", scope, "--name-only", "--get-regexp", hookKeys)
 	if err != nil {
 		return err
 	}
 	switch res.Code {
 	case 0:
-		names := strings.Fields(string(res.Stdout))
-		return fmt.Errorf("%s includes another file (%s), which can set core.hooksPath where arm and armed cannot see it: a person looks at it first", what, strings.Join(names, ", "))
+		var includes, hooks []string
+		for _, name := range strings.Fields(string(res.Stdout)) {
+			if strings.HasPrefix(name, "hook.") {
+				hooks = append(hooks, name)
+			} else {
+				includes = append(includes, name)
+			}
+		}
+		var why []string
+		if len(includes) > 0 {
+			why = append(why, fmt.Sprintf("includes another file (%s), which can set core.hooksPath where arm and armed cannot see it", strings.Join(includes, ", ")))
+		}
+		if len(hooks) > 0 {
+			why = append(why, fmt.Sprintf("sets %s, which git 2.54 and later run beside the hooks folder", strings.Join(hooks, ", ")))
+		}
+		return fmt.Errorf("%s %s: a person looks at it first", what, strings.Join(why, ", and "))
 	case 1:
 		return nil
 	default:

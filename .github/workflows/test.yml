@@ -1,5 +1,5 @@
-# Runs go vet, go test, the lint and the release checks on GitHub's hosted runners: Linux, macOS and Windows for every pull request,
-# every push to main, every tag push, and by hand. By hand only, it also runs
+# Runs go test on GitHub's hosted Linux, macOS and Windows runners, and go vet, the lint and the release checks on Linux for
+# each of those systems, for every pull request, every push to main, every tag push, and by hand. By hand only, it also runs
 # the release tier ten times on Windows (release-windows, at the end).
 # It holds no secret, and its token reads the repository's contents alone. Every module is fetched through the public Go module proxy, as a program that
 # imports hatch fetches them, and nothing is kept in the Actions cache.
@@ -39,28 +39,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The whole history and its tags: the api gate holds the breaks since the last v* tag, and is red on a shallow clone.
+          # The whole history and its tags: tests read them.
           fetch-depth: 0
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
           cache: false
-      # GOFLAGS=-mod=mod would let go vet and go test pass on a go.mod or go.sum that is not tidy, so
+      # GOFLAGS=-mod=mod would let go test pass on a go.mod or go.sum that is not tidy, so
       # this step fails first on any change go mod tidy would make, and prints it.
       - name: go mod tidy
         run: go mod tidy -diff
-      - name: go vet
-        run: go vet ./...
-      # govulncheck, at the version tools/govulncheck.mod pins, reads the module against the Go
-      # vulnerability database on each system, the standard library of go.mod's go version among it;
-      # a vulnerability hatch's code reaches fails the job.
-      - name: govulncheck
-        run: go tool -modfile=tools/govulncheck.mod govulncheck ./...
-      # The api gate, at the apidiff tools/apidiff.mod pins: the public packages' surface alike on darwin,
-      # linux and windows but as api/systems.txt says, every break since the last tag in api/breaks, and
-      # every line of api/marks.txt a name go doc finds.
-      - name: api
-        run: go tool gates api
       # go test runs as the release tier runs it, with the race detector, in shuffled order and never
       # from the test cache, and without -short, so the rows on the real gitleaks run: the tests build
       # the gitleaks that tools/gitleaks.mod pins, with the checksums of tools/gitleaks.sum, on each
@@ -133,15 +121,27 @@ jobs:
             exit 1
           fi
 
-  # What a push no longer runs: the push tier guards what leaves and tests nothing (hatch leak), so the lint, the
-  # build for each system, the Taskfile's own tests, the module, licence and changelog checks that the release tier
-  # holds run here, on every pull request, on all three systems. Every tool is built from its pin in tools/*.mod.
+  # What a push no longer runs: the push tier guards what leaves and tests nothing (hatch leak), so the static
+  # checks, the build for each system, the Taskfile's own tests, and the module, licence, changelog and API checks
+  # run here, on every pull request. Each leg runs on Linux and reads the code built for one system, with GOOS
+  # set, so a run takes one macOS job, test's. A step that reads the code of one system runs on every leg; one
+  # whose answer no system changes, or that covers every system itself, runs on the linux leg alone. The
+  # Taskfile's and the second consumer's rows are Go tests, which test also runs on each system itself. Every
+  # tool is built from its pin in tools/*.mod, for the runner: with GOOS set, go tool would build it for the
+  # system being read, so each step first asks go tool -n for the built program and sets GOOS on that alone.
   checks:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
+    name: checks (${{ matrix.goos }})
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
       GOFLAGS: -mod=mod
@@ -153,12 +153,37 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The whole history and its tags: the api gate holds the breaks since the last v* tag, and is red on a shallow clone.
+          fetch-depth: 0
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
           cache: false
-      - name: lint, build, taskfile, second-consumer, verify, licenses, changelog
-        run: go tool -modfile=tools/task.mod task lint build taskfile second-consumer verify licenses changelog
+      - name: go vet
+        run: GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} CGO_ENABLED=0 go vet ./...
+      - name: lint
+        run: |
+          lint=$(go tool -modfile=tools/golangci-lint.mod -n golangci-lint)
+          GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} CGO_ENABLED=0 "$lint" run ./...
+      # govulncheck reads the module against the Go vulnerability database as built for each system, the
+      # standard library of go.mod's go version among it; a vulnerability hatch's code reaches fails the job.
+      - name: govulncheck
+        run: |
+          vuln=$(go tool -modfile=tools/govulncheck.mod -n govulncheck)
+          GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} CGO_ENABLED=0 "$vuln" ./...
+      - name: licenses
+        run: |
+          licenses=$(go tool -modfile=tools/go-licenses.mod -n go-licenses)
+          GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} CGO_ENABLED=0 "$licenses" check ./... --allowed_licenses=BSD-2-Clause,BSD-3-Clause,MIT,Apache-2.0,ISC
+      - name: build, taskfile, second-consumer, verify, changelog
+        if: matrix.goos == 'linux'
+        run: go tool -modfile=tools/task.mod task build taskfile second-consumer verify changelog
+      # The api gate, at the apidiff tools/apidiff.mod pins: the public packages' surface alike on darwin,
+      # linux and windows but as api/systems.txt says, every break since the last tag in api/breaks, and
+      # every line of api/marks.txt a name go doc finds. It reads all three systems itself.
+      - name: api
+        if: matrix.goos == 'linux'
+        run: go tool gates api
 
   # The patterns hatch leak reads are the shared public-text check's, and its Go reading of them (regexp2, in
   # ECMAScript mode) finds what the shared check.mjs finds. Both tests skip without the folder, so this job
