@@ -3,6 +3,7 @@ package secrets
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -101,17 +102,32 @@ func TestASignatureCheckInTheCloneHidesNoPathFromTheRulesRead(t *testing.T) {
 	}
 	gitT(t, dir, "config", "log.showSignature", "true")
 	gitT(t, dir, "config", "gpg.program", filepath.ToSlash(verifier))
-	gitT(t, dir, "rm", "-q", ".gitleaks.toml")
-	// The crafted name is put in the index, not on disk: a colon is no name a Windows file can have, and Git for
-	// Windows refuses it in the index unless this test repository alone turns its NTFS protection off.
-	gitT(t, dir, "config", "core.protectNTFS", "false")
+	// The commit is built with no index and no file: its tree is written as bytes, because a colon is no name a
+	// Windows file can have, and Git for Windows refuses it in an index whatever core.protectNTFS says. The tree
+	// holds the crafted name, which sorts first, and a.txt, and no .gitleaks.toml, so the commit deletes it.
 	blob := filepath.Join(t.TempDir(), "blob")
 	if err := os.WriteFile(blob, []byte("x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	oid := strings.TrimSpace(gitOut(t, dir, "hash-object", "-w", blob))
-	gitT(t, dir, "update-index", "--add", "--cacheinfo", "100644,"+oid+", :a b c d e")
-	gitT(t, dir, "commit", "-q", "-m", "deletes the rules behind a name that sorts first")
+	oid := func(hexID string) []byte {
+		b, err := hex.DecodeString(strings.TrimSpace(hexID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	var tree bytes.Buffer
+	tree.WriteString("100644  :a b c d e\x00")
+	tree.Write(oid(gitOut(t, dir, "hash-object", "-w", blob)))
+	tree.WriteString("100644 a.txt\x00")
+	tree.Write(oid(gitOut(t, dir, "rev-parse", "HEAD:a.txt")))
+	treeFile := filepath.Join(t.TempDir(), "tree")
+	if err := os.WriteFile(treeFile, tree.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	treeID := strings.TrimSpace(gitOut(t, dir, "hash-object", "-t", "tree", "--literally", "-w", treeFile))
+	made := strings.TrimSpace(gitOut(t, dir, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit-tree", "-p", "HEAD", "-m", "deletes the rules behind a name that sorts first", treeID))
+	gitT(t, dir, "reset", "-q", "--soft", made)
 	raw := gitOut(t, dir, "cat-file", "commit", "HEAD")
 	head, body, _ := strings.Cut(raw, "\n\n")
 	signed := head + "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n stand-in\n -----END PGP SIGNATURE-----\n\n" + body
