@@ -80,6 +80,7 @@ func disclaimHere() bool {
 
 // config is a parsed command line.
 type config struct {
+	pid      int
 	limit    int64
 	every    time.Duration
 	runFor   time.Duration
