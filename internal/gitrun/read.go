@@ -204,7 +204,8 @@ func (g Git) Read(ctx context.Context, dir string, fixed []string, k gg.Kind, va
 // Commit is the id of the commit expr names in dir. A name that names none is
 // ErrNoCommit; any other failure is git's own error.
 func (g Git) Commit(ctx context.Context, dir, expr string) (string, error) {
-	if _, err := Expr.Value(expr + "^{commit}"); err != nil {
+	if _, err := Expr.Value(expr + "^{commit}"); err != nil || strings.HasPrefix(expr, "-") {
+		// A name that starts with a dash is no ref name go-gitrun's slot takes.
 		// A name no revision can be spelled as names no commit.
 		return "", ErrNoCommit
 	}
