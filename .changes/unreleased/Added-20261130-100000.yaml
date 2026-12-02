@@ -1,0 +1,3 @@
+kind: Added
+body: '`hatch tests --json <file>` writes the stream `go test` printed to the file after the run, whole, with an atomic replace, on a green run, a red one and one ended at `--timeout` (the part printed before the end). Stdout and the exit code are as without it; a file that cannot be written is exit 2, naming `--json`. Without the flag nothing changes. For the slowest tests, read the file with `gotestsum tool slowest --jsonfile <file>`.'
+time: 2026-11-30T10:00:00.000000Z

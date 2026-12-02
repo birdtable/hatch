@@ -60,6 +60,10 @@ const RefsVar = "HATCH_HOOK_REFS"
 // AllowHooksVar allows a change under hooks/ at one push, when the person sets it to 1.
 const AllowHooksVar = "HATCH_ALLOW_HOOKS"
 
+// AllowRulesVar lets one push add or change the root .gitleaks.toml, when the person sets it to 1. It is not
+// AllowHooksVar, and neither stands for the other.
+const AllowRulesVar = "HATCH_ALLOW_LEAK_RULES"
+
 const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--timeout <duration>]
        hatch leak --warm [--base-ref <ref>] [--timeout <duration>]
   --warm            check nothing: build the pinned gitleaks the secrets step would run, when go's cache lacks it
@@ -75,6 +79,11 @@ file whose mode and content equal the base ref's, as last fetched, is left out a
 that is no commit, a push that lists a hooks file is exit 2. A change also passes without the variable when
 hooks/ at every pushed head holds hatch's shim alone (hatch hook shim prints it), as hooks/pre-push with mode
 100755, and that head's tools/hatch.mod pins a release of hatch.
+A push that adds or changes the root .gitleaks.toml is refused by the secrets step, unless
+HATCH_ALLOW_LEAK_RULES=1 is set on the push. The push is then scanned by the base ref's .gitleaks.toml, or by
+gitleaks' default rules where it holds none, never by the pushed file, whose own text the default rules skip.
+A base ref's .gitleaks.toml whose [extend] table holds more than useDefault, or that holds the word extend
+elsewhere or a \u, \U or \x escape outside a comment line, is exit 2: it could name another file.
 A first push (the base ref left at its default and naming no commit, every pushed ref new, and git ls-remote
 origin listing no ref) reads every commit reachable from the pushed commit through every step, lists every hooks
 file as new, and scans with hatch's own gitleaks pin and default rules, obeying no config of the push.
@@ -107,6 +116,7 @@ type runner struct {
 	timeout time.Duration
 	baseRef string // the ref the gitleaks pin is read from: the armed one, never the pushed tree
 	first   bool   // a first push to an empty origin: no base ref, and the whole history is read
+	rules   bool   // AllowRulesVar is 1: the push may add or change the root .gitleaks.toml
 }
 
 // Run runs hatch leak in dir with environ, as the pre-push task, and returns its exit code.
@@ -136,7 +146,7 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	if err != nil {
 		return fail("%v", err)
 	}
-	r := &runner{ctx: ctx, git: gitrun.Git{Path: gp, Timeout: timeout, MaxOutput: 1 << 28}, environ: environ, stdout: stdout, stderr: stderr, timeout: timeout, baseRef: baseRef}
+	r := &runner{ctx: ctx, git: gitrun.Git{Path: gp, Timeout: timeout, MaxOutput: 1 << 28}, environ: environ, stdout: stdout, stderr: stderr, timeout: timeout, baseRef: baseRef, rules: value(environ, AllowRulesVar) == "1"}
 	if r.top, err = r.git.Top(ctx, dir); err != nil {
 		return fail("the work tree's top cannot be read: %v", gitrun.Bare(err))
 	}
@@ -598,6 +608,9 @@ func (r *runner) secrets(spans []span, _, _ string) (int, string) {
 	if code == exitOK && r.first {
 		line = ", first-push rules"
 	}
+	if code == exitOK && r.rules {
+		line += ", " + AllowRulesVar + "=1 lets the root .gitleaks.toml change, and a pushed one scans nothing of this push"
+	}
 	return code, line
 }
 
@@ -613,6 +626,11 @@ func (r *runner) scan(spans []span, bin string) (int, string) {
 		return exitError, err.Error()
 	}
 	for _, s := range spans {
+		if r.rules {
+			if reason := r.pushedRulesRefused(s.head); reason != "" {
+				return exitRefused, reason
+			}
+		}
 		var out, errs bytes.Buffer
 		// A first push has no base: the scan is the whole history of the pushed commit, every root included.
 		mode, rng := "--range", s.base+".."+s.head
@@ -623,7 +641,11 @@ func (r *runner) scan(spans []span, bin string) (int, string) {
 		if config != "" {
 			args = append(args, "--config", config)
 		}
-		switch code := secrets.Run(r.ctx, args, &out, &errs); code {
+		run := secrets.Run
+		if r.rules {
+			run = secrets.RunAllowingRules
+		}
+		switch code := run(r.ctx, args, &out, &errs); code {
 		case 0:
 		case 1:
 			return exitRefused, redReason(out.String(), errs.String())
@@ -656,11 +678,31 @@ func (r *runner) baseConfig(dir string) (string, error) {
 	if err != nil || res.Code != 0 {
 		return "", fmt.Errorf("%s has a .gitleaks.toml that cannot be read", r.baseRef)
 	}
+	if err := noExtendPath(res.Stdout); err != nil {
+		return "", fmt.Errorf("%s has a .gitleaks.toml that is refused: %w", r.baseRef, err)
+	}
 	p := filepath.Join(dir, "gitleaks.toml")
 	if err := os.WriteFile(p, res.Stdout, 0o600); err != nil {
 		return "", err
 	}
 	return p, nil
+}
+
+// pushedRulesRefused is why the root .gitleaks.toml a push leaves at head would lock out the pushes after it, or "":
+// once it lands it is the base ref's file, and baseConfig refuses a base file noExtendPath refuses, so the same
+// check holds the pushed one, under AllowRulesVar, before it can land. A head with no such file passes here.
+func (r *runner) pushedRulesRefused(head string) string {
+	if res, err := r.git.Run(r.ctx, r.top, "cat-file", "-e", head+":.gitleaks.toml"); err != nil || res.Code != 0 {
+		return ""
+	}
+	res, err := r.git.Run(r.ctx, r.top, "cat-file", "blob", head+":.gitleaks.toml")
+	if err != nil || res.Code != 0 {
+		return "the pushed .gitleaks.toml cannot be read"
+	}
+	if err := noExtendPath(res.Stdout); err != nil {
+		return fmt.Sprintf("the pushed .gitleaks.toml is refused, as it would be as the base ref's file, and every later push with it: %v", err)
+	}
+	return ""
 }
 
 // gitleaks is the path of the program the base ref's tools/gitleaks.mod pins: go builds it on first use and keeps

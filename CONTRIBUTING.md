@@ -9,7 +9,7 @@ hatch pins its own tools, so nothing needs installing beyond Go. `task` below is
 ```sh
 task hooks       # per clone, and after main moves: hatch hook arm installs origin/main's hooks/ in the git dir
 task armed       # hatch hook armed: proves git runs that install here, and no branch's own hooks
-task pre-commit  # format, vet and the lint of the Taskfile; a commit runs it
+task pre-commit  # format, vet and the lint of the Taskfile, by name; a commit runs gofmt alone
 task pre-push    # hatch leak: what a push would publish, no test; a push runs it. CI runs the tests on the pull request
 ```
 

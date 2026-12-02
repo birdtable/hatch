@@ -94,7 +94,7 @@ passes them bare, as "$@" does, is refused.
 
 pre-push with no other flag and no -- is the built-in push check, as the shim hatch hook shim prints runs
 it. It holds each pushed commit to the checkout's tools/hatch.mod, tools/hatch.sum and hook file,
-keeps GRAGAS_NAMES_FILE, HATCH_ALLOW_HOOKS and HATCH_MOUNTS besides the allowlist, and on each
+keeps GRAGAS_NAMES_FILE, HATCH_ALLOW_HOOKS, HATCH_ALLOW_LEAK_RULES and HATCH_MOUNTS besides the allowlist, and on each
 pushed tree refuses a tools/hatch.mod that is no release pin (a replace, or hatch or another
 github.com/birdtable module at a pseudo-version or a pre-release), then runs this hatch:
 leak --names-list-env GRAGAS_NAMES_FILE, then fmt --dir .

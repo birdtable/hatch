@@ -1,0 +1,4 @@
+kind: Security
+body: >-
+  hatch leak lets a push add or change the root .gitleaks.toml when HATCH_ALLOW_LEAK_RULES=1 is set on it. The push is scanned by the base ref's rules, or gitleaks' default rules where it holds none, never by the pushed file. Without the switch such a push is refused, as before.
+time: 2026-12-01T17:20:00Z

@@ -21,6 +21,7 @@ import (
 
 	"github.com/birdtable/go-proc/proc"
 
+	"github.com/birdtable/hatch/internal/apigate"
 	"github.com/birdtable/hatch/internal/ending"
 )
 
@@ -112,6 +113,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprint(stderr, usage)
 	return exitUsage
+}
+
+// api runs hatch apigate on the module at dir, with -before-head: hatch's own gate runs at its tags too, where
+// the breaks held are those since the tag before.
+func api(ctx context.Context, dir string, stdout, stderr io.Writer) int {
+	return apigate.Run(ctx, []string{"-dir", dir, "-before-head"}, stdout, stderr)
 }
 
 // find is the absolute path of the program name on PATH.

@@ -1,0 +1,4 @@
+kind: Security
+body: >-
+  hatch leak refuses (exit 2) a base ref's .gitleaks.toml that could name another file: an [extend] table holding more than useDefault, the word extend anywhere else outside a comment line, or a \u, \U or \x escape there. It reads the text, not TOML, so a file that trips it in a description or a pattern is reworded before the re-pin.
+time: 2026-12-01T17:30:00Z
