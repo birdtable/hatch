@@ -79,6 +79,10 @@ hatch holds no policy: the caller names each value.
                  a hang guard only: a command still running at 10 times it is killed, and fails as hung.
                  The 1-minute load and the CPU count are read once, just before the command starts, and
                  printed on the CPU line.
+                 The command gets the path of a control file in HATCH_BUDGET_CLOCK. A line "wait <who>"
+                 appended to it pauses the hang guard's clock, "go" resumes it, and the wait is reported
+                 ("budget: <id> waited <time> for <who>"). A command that writes "wait" and never "go" has
+                 no hang guard from then on, and the report says so; one that writes nothing is judged as before.
                  With the load above the CPU count, a CPU time over budget is void ("time void: load L on N
                  CPUs") and the tier's result is its command's; at or under it, or with no load
                  figure or no CPU count, an overrun fails. A tier with no CPU row is refused by name, and never
@@ -253,7 +257,7 @@ func Run(ctx context.Context, args []string, now time.Time, load LoadSource, std
 		host := readHost(ctx, load)
 		multiple := host.hangMultiple()
 		began := time.Now()
-		code, u, err := measure(ctx, fl.Args(), hangAfter(limitSecs, multiple), host.hangWords(multiple), stdout, stderr)
+		code, u, err := measure(ctx, id, fl.Args(), hangAfter(limitSecs, multiple), host.hangWords(multiple), stdout, stderr)
 		now = now.Add(time.Since(began))
 		// A command that failed is red for that, whatever else the run says: its exit is named first, and
 		// a tree not read after it (on Windows a console host the job still holds, say).
