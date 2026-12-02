@@ -196,3 +196,27 @@ func TestAProofWithDriftIsRedAndNamesIt(t *testing.T) {
 	code, out, errb := f.run()
 	f.wantRed(code, out, errb, "the allow list of the depguard rule a-imports allows the package example.com/lib/b and the row of the layer a does not list it")
 }
+
+// A table whose rules are not named layers-<path> but are paired with the rows by their files, as go-console's
+// ui-imports is, is the same set of folders as its rows: the proof holds it, and names a rule by the name it has.
+//
+// What it costs when this fails: a library that holds its layers by files, with rules it named itself, is refused
+// by the name check before the drift check is reached.
+func TestRulesPairedByFilesAreTheRowsFolders(t *testing.T) {
+	f := newFixture(t)
+	f.write(".golangci.yml", strings.Replace(strings.Replace(lintFile,
+		"        layers-b:\n          files: [\"$all\", \"!**/*_test.go\"]\n",
+		"        b-imports:\n          files: [\"**/b/**\", \"!$test\"]\n          list-mode: strict\n          allow: [example.com/lib/a]\n", 1),
+		"        layers-b-tests:\n          files: [\"$test\"]\n",
+		"        b-all:\n          files: [\"**/b/**\"]\n          list-mode: strict\n          allow: [example.com/lib/a]\n", 1))
+	f.write("plants/b/p.go", "package p\n\nimport _ \"net\" // want b-imports\n")
+	f.write("issues.txt", strings.Replace(issueText, "list 'layers-b'", "list 'b-imports'", 1))
+	code, out, errb := f.run()
+	if code != 0 || !strings.Contains(out, "3 planted imports red, each by its rule") {
+		t.Errorf("exit %d, out %q, err %q, want 0 and the three planted imports", code, out, errb)
+	}
+	// and a row whose files-paired rule is gone is still named.
+	f.write(".golangci.yml", strings.Replace(lintFile, "        layers-b:\n          files: [\"$all\", \"!**/*_test.go\"]\n", "", 1))
+	code, out, errb = f.run()
+	f.wantRed(code, out, errb, "the layers-<path> rules are not the rows")
+}
