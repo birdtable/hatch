@@ -186,7 +186,8 @@ func (g Git) Read(ctx context.Context, dir string, fixed []string, k gg.Kind, va
 	if err != nil {
 		return "", err
 	}
-	v := gg.Verb{Name: strings.Join(fixed[:min(2, len(fixed))], "-"), Args: Word(fixed...)}
+	// A verb's name is 1 to 64 bytes of a-z, 0-9 and -: the git subcommand, never a flag.
+	v := gg.Verb{Name: fixed[0], Args: Word(fixed...)}
 	for range vals {
 		v.Args = append(v.Args, gg.Slot(k))
 	}
