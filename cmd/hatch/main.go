@@ -63,7 +63,7 @@ hatch size counts a module's non-test Go lines and holds them to a ceiling: run 
 hatch fmt holds a module's Go files to gofmt: run it with -h for its usage.
 hatch layers plants proves a module's layer rows are red, by planted packages and the issues the linter gives them: run it with no flag for its usage.
 hatch each runs one command once for each system you name, all together, with GOOS and GOARCH set: run it with no flag for its usage.
-hatch peak runs a program and reports the memory peak of the set it starts, against a limit: run it with no flag for its usage.
+hatch peak runs a program, or samples a running process by --pid, and reports the memory peak of the set against a limit: run it with no flag for its usage.
 
 hatch tests packages [exclude...] prints go list ./... without the paths named; exit 1 when none is left.
 

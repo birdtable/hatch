@@ -243,7 +243,10 @@ func TestARefusedCommandLineExitsTwoAndSaysWhy(t *testing.T) {
 		{"a limit that is not whole", []string{"--limit", "1.5GiB", "--", os.Args[0]}, "not a size"},
 		{"an interval under the floor", []string{"--every", "10ms", "--", os.Args[0]}, "give 50ms or more"},
 		{"a negative --for", []string{"--for", "-1s", "--", os.Args[0]}, "--for is negative"},
-		{"a pid, which is not here", []string{"--pid", "1", "--", os.Args[0]}, "flag provided but not defined"},
+		{"a pid and a program", []string{"--pid", "1", "--", os.Args[0]}, "--pid or a program after --, not both"},
+		{"a pid of zero", []string{"--pid", "0"}, "--pid must be above zero"},
+		{"a negative pid", []string{"--pid", "-4"}, "--pid must be above zero"},
+		{"a pid no process has", []string{"--pid", "2147480000"}, "no process 2147480000"},
 		{"a program that is not there", []string{"--", filepath.Join(t.TempDir(), "no-such-program")}, "not found"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -333,5 +336,73 @@ func TestAProgramThatIsNotItsOwnResponsibleProcessSaysHelpersAreNotCounted(t *te
 		if got := strings.Contains(text, "helpers are not counted"); got != tc.says {
 			t.Errorf("responsible %d: says helpers are not counted %v, want %v:\n%s", tc.responsible, got, tc.says, text)
 		}
+	}
+}
+
+// held is memory this test process touches, so that a run attached to it has something to read.
+func held(t *testing.T, mb int) []byte {
+	t.Helper()
+	b := make([]byte, mb<<20)
+	for i := 0; i < len(b); i += 4096 {
+		b[i] = 1
+	}
+	t.Cleanup(func() { _ = b[0] })
+	return b
+}
+
+func TestPidSamplesARunningProcessAgainstALimit(t *testing.T) {
+	_ = held(t, 120)
+	pid := strconv.Itoa(os.Getpid())
+	for _, tc := range []struct {
+		limit string
+		code  int
+		want  string
+	}{{"50MiB", 1, ": over"}, {"4GiB", 0, ": within"}, {"", 0, "limit none"}} {
+		t.Run("limit "+tc.limit, func(t *testing.T) {
+			flags := []string{"--pid", pid, "--every", "100ms", "--for", "700ms"}
+			if tc.limit != "" {
+				flags = append(flags, "--limit", tc.limit)
+			}
+			code, errs := peaked(t, t.Context(), nil, flags...)
+			if code != tc.code || !strings.Contains(errs, tc.want) {
+				t.Fatalf("exit %d, want %d and %q:\n%s", code, tc.code, tc.want, errs)
+			}
+			if n := strings.Count(errs, "hatch peak: sample "); n < 2 {
+				t.Errorf("%d sample lines, want 2 or more:\n%s", n, errs)
+			}
+			if !strings.Contains(errs, "the sampling was ended at --for") {
+				t.Errorf("the summary does not say how it ended:\n%s", errs)
+			}
+		})
+	}
+}
+
+func TestPidWritesEverySampleToTheJSONFile(t *testing.T) {
+	_ = held(t, 60)
+	file := filepath.Join(t.TempDir(), "peak.json")
+	code, errs := peaked(t, t.Context(), nil, "--pid", strconv.Itoa(os.Getpid()), "--every", "100ms", "--for", "600ms", "--json", file)
+	if code != 0 {
+		t.Fatalf("exit %d, want 0:\n%s", code, errs)
+	}
+	lines := strings.Count(errs, "hatch peak: sample ")
+	if j := readJSON(t, file); lines < 2 || len(j.Samples) != lines || j.Ended != "for" {
+		t.Fatalf("%d sample lines and %d samples in the file, ended %q:\n%s", lines, len(j.Samples), j.Ended, errs)
+	}
+}
+
+func TestAnInterruptEndsAnAttachedSamplingNormally(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	code, errs := peaked(t, ctx, nil, "--pid", strconv.Itoa(os.Getpid()), "--every", "100ms")
+	if code != 0 || !strings.Contains(errs, "the sampling was ended by an interrupt") {
+		t.Fatalf("exit %d, want 0 and an interrupt:\n%s", code, errs)
+	}
+}
+
+func TestAnAttachedProcessThatEndedIsSaidToHaveEnded(t *testing.T) {
+	res := proc.Result{Memory: proc.Memory{Samples: []proc.MemorySample{sample(10*meg, map[int]int64{4242: 10 * meg})}, Peak: 10 * meg}}
+	text := summarize(res, map[int]string{4242: "app"}, config{pid: 4242}, "").text()
+	if !strings.Contains(text, "process 4242 ended") {
+		t.Fatalf("the summary does not say the process ended:\n%s", text)
 	}
 }
