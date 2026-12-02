@@ -23,6 +23,35 @@ func TestTheSecretsStepLetsTheRulesFileByOnlyUnderTheSwitch(t *testing.T) {
 	}
 }
 
+// Under the switch the pushed rules file is held to the check a base file is held to, because once it lands it is the
+// base file: one that fails it is refused with the reason, and one that passes goes on past the path.
+//
+// What it costs when this fails: a push lands a rules file that every later push refuses, the push that rewords it
+// included, and only a commit made on GitHub mends it.
+func TestAPushedRulesFileThatTheBaseCheckWouldRefuseIsRefusedUnderTheSwitch(t *testing.T) {
+	for _, c := range []struct {
+		name, text string
+		refused    bool
+	}{
+		{"a comment on a key line", "[extend]\nuseDefault = true # keep the defaults\n", true},
+		{"the word in a description", "[extend]\nuseDefault = true\n\n[[rules]]\ndescription = 'extend the defaults'\n", true},
+		{"a table of its own beside it", "[extend]\nuseDefault = true\ndisabledRules = ['generic-api-key']\n", true},
+		{"the plain table", "[extend]\nuseDefault = true\n# keep the defaults\n", false},
+	} {
+		dir := repoWithConfig(t, "[extend]\nuseDefault = true\n", c.text)
+		spans := []span{{base: git(t, dir, "rev-parse", "HEAD~1"), head: git(t, dir, "rev-parse", "HEAD")}}
+		r := configRunner(t, dir)
+		r.rules = true
+		code, line := r.scan(spans, "none-here")
+		if c.refused && (code != exitRefused || !strings.Contains(line, "the pushed .gitleaks.toml is refused")) {
+			t.Errorf("%s: %d, %q; want refused with the reason", c.name, code, line)
+		}
+		if !c.refused && strings.Contains(line, "the pushed .gitleaks.toml is refused") {
+			t.Errorf("%s: %d, %q; want it past the check", c.name, code, line)
+		}
+	}
+}
+
 // Under the switch a base ref with no rules file gives the defaults by name, so a pushed file is not taken from the
 // work tree; without it there is no config, as before.
 //

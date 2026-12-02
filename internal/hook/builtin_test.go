@@ -126,6 +126,32 @@ func TestTheShimsPushRunsTheChecksAtTheTop(t *testing.T) {
 	}
 }
 
+// The built-in check hands the rules-file switch and the hooks switch on to its checks, and nothing else a person
+// has set: without the switch the leak step reads it unset, so a rules-file push is refused there.
+//
+// What it costs when this fails: HATCH_ALLOW_LEAK_RULES=1 never reaches hatch leak through the shim, so a
+// library on the shim cannot push a change to its rules file at all.
+func TestTheShimsPushHandsTheRulesSwitchOn(t *testing.T) {
+	tr, head := shimTree(t, standinCfg{show: []string{leak.AllowRulesVar, leak.AllowHooksVar, "PLANTED_TOKEN"}}, releasePin)
+	standinCheck(t, tr, time.Minute)
+	for _, c := range []struct {
+		name string
+		env  []string
+		want string
+	}{
+		{"the rules switch set", []string{leak.AllowRulesVar + "=1", "PLANTED_TOKEN=planted"}, " " + leak.AllowRulesVar + "=1 " + leak.AllowHooksVar + "= PLANTED_TOKEN= @top"},
+		{"both switches set", []string{leak.AllowRulesVar + "=1", leak.AllowHooksVar + "=1"}, " " + leak.AllowRulesVar + "=1 " + leak.AllowHooksVar + "=1 PLANTED_TOKEN= @top"},
+		{"no switch set", nil, " " + leak.AllowRulesVar + "= " + leak.AllowHooksVar + "= PLANTED_TOKEN= @top"},
+	} {
+		if code, out := shimPush(t, tr, head, append([]string{"GRAGAS_NAMES_FILE=list"}, c.env...)...); code != 0 {
+			t.Fatalf("%s: exit %d:\n%s", c.name, code, out)
+		}
+		if got := tr.calls(t); !slices.Contains(got, "leak"+c.want) {
+			t.Errorf("%s: ran %q, want leak%q", c.name, got, c.want)
+		}
+	}
+}
+
 // A pushed commit that is not the clean HEAD is checked in a throwaway tree.
 //
 // What it costs when this fails: a push is checked on files it does not send.
