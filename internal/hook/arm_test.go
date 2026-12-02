@@ -437,6 +437,12 @@ func TestArmAndArmedRefuseAGlobalConfig(t *testing.T) {
 			put(t, sibling, "gitconfig", "")
 			return filepath.Join(sibling, "gitconfig")
 		}, "is in a git work tree"},
+		"a file under a .git git cannot read": {"GIT_CONFIG_GLOBAL", func(t *testing.T, _ string) string {
+			other := t.TempDir()
+			put(t, other, ".git", "gitdir: "+filepath.Join(other, "nowhere")+"\n")
+			put(t, other, "sub/gitconfig", "")
+			return filepath.Join(other, "sub", "gitconfig")
+		}, "is in a git work tree"},
 		"a link into another clone": {"GIT_CONFIG_GLOBAL", func(t *testing.T, _ string) string {
 			other := t.TempDir()
 			gitT(t, other, "init", "-q")
