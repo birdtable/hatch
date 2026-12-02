@@ -77,7 +77,7 @@ func newMeter() (meter, error) {
 // command's exit code is returned beside it. The command is killed at timeout, the caller's hang guard:
 // go-proc's kill ends its whole tree, what it started in a group, session or job of its own included
 // (its bounds are proc.EndTree's), and hung and then stillAlive end the error that says so.
-func measure(ctx context.Context, argv []string, timeout time.Duration, hung string, stdout, stderr io.Writer) (code int, used time.Duration, err error) {
+func measure(ctx context.Context, id string, argv []string, timeout time.Duration, hung string, stdout, stderr io.Writer) (code int, used time.Duration, err error) {
 	read, err := newMeterFor()
 	if err != nil {
 		return 0, 0, err
@@ -89,19 +89,35 @@ func measure(ctx context.Context, argv []string, timeout time.Duration, hung str
 	if path, err = filepath.Abs(path); err != nil {
 		return 0, 0, err
 	}
-	res, err := proc.Run(ctx, ending.Graced(proc.Cmd{
+	// The hang guard is the clock's, not go-proc's Timeout: the command may say it is waiting (clockVar), and the
+	// time it waits is not the tier's.
+	clk, err := newClock(timeout, time.Now())
+	if err != nil {
+		return 0, 0, err
+	}
+	defer clk.remove()
+	runCtx, cancel := context.WithCancelCause(ctx)
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		clk.watch(runCtx, cancel)
+	}()
+	res, err := proc.Run(runCtx, ending.Graced(proc.Cmd{
 		Path:      path,
 		Args:      argv[1:],
-		Env:       os.Environ(), // the tier is the caller's own command: proc's bare environment has no GOCACHE or LocalAppData on Windows
-		Timeout:   timeout,
+		Env:       append(os.Environ(), clockVar+"="+clk.path), // the tier is the caller's own command: proc's bare environment has no GOCACHE or LocalAppData on Windows
+		Timeout:   tierCeiling,
 		MaxOutput: maxOutput,
 		Drain:     2 * time.Second,
 		Stdout:    stdout,
 		Stderr:    stderr,
 	}))
-	var ended proc.Ended
-	if errors.As(err, &ended) && ended.Why == proc.WhyDeadline {
-		return 0, 0, fmt.Errorf("hung: still running at %v, %s%s", timeout, hung, stillAlive(res))
+	cancel(nil)
+	<-watched
+	waits := clk.finish(time.Now())
+	reportWaits(stdout, id, waits)
+	if errors.Is(context.Cause(runCtx), errHung) {
+		return 0, 0, fmt.Errorf("hung: still running at %v, %s%s%s", timeout, hung, waitedWords(waits), stillAlive(res))
 	}
 	if err != nil {
 		return 0, 0, err

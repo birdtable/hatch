@@ -67,6 +67,22 @@ func TestHelperProcess(t *testing.T) {
 		time.Sleep(600 * time.Millisecond)
 	case "hang":
 		time.Sleep(time.Minute)
+	case "waits":
+		// waits <who> <wait ms> <after ms> [nogo]: says on the guard's control file that it waits for <who>, waits,
+		// says it is over unless told nogo, and then runs on for <after ms>.
+		f, err := os.OpenFile(os.Getenv(clockVar), os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			os.Exit(4)
+		}
+		waitMs, _ := strconv.Atoi(args[2])
+		afterMs, _ := strconv.Atoi(args[3])
+		f.WriteString("wait " + args[1] + "\n")
+		time.Sleep(time.Duration(waitMs) * time.Millisecond)
+		if len(args) < 5 || args[4] != "nogo" {
+			f.WriteString("go\n")
+		}
+		f.Close()
+		time.Sleep(time.Duration(afterMs) * time.Millisecond)
 	case "fail":
 		os.Exit(7)
 	case "env":
