@@ -214,11 +214,19 @@ func TestJSONHoldsEverySampleTheRunPrinted(t *testing.T) {
 	}
 }
 
-func TestAProgramThatEndsBeforeTheFirstSampleExitsTwo(t *testing.T) {
+// go-proc samples as the run starts, so a program that ends at once still has one sample.
+func TestAProgramThatEndsAtOnceStillHasASample(t *testing.T) {
 	prog := program(t, 0, 0, 0)
 	code, errs := peaked(t, t.Context(), prog, "--every", "30s")
-	if code != 2 || !strings.Contains(errs, "could not be read") {
-		t.Fatalf("exit %d, want 2 and %q:\n%s", code, "could not be read", errs)
+	if code != 0 || !strings.Contains(errs, "hatch peak: sample 1 ") {
+		t.Fatalf("exit %d, want 0 and a first sample:\n%s", code, errs)
+	}
+}
+
+func TestARunWithNoSampleReadIsExitedTwoBySummary(t *testing.T) {
+	r := summarize(proc.Result{}, map[int]string{}, config{}, "")
+	if !r.unread || !strings.Contains(r.text(), "could not be read") {
+		t.Fatalf("no sample is read as %v, text:\n%s", r.unread, r.text())
 	}
 }
 
