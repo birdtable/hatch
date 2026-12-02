@@ -187,9 +187,30 @@ func (a *arming) workTreeOf(ctx context.Context, dir string) (string, error) {
 	case 0:
 		return strings.TrimSpace(string(res.Stdout)), nil
 	case 128:
-		return "", nil
+		// Every fatal error of git is 128, a folder under a .git it cannot
+		// read or refuses to trust as well as one in no work tree: only a
+		// folder with no .git above it is in none.
+		return dotGitAbove(dir)
 	default:
 		return "", fmt.Errorf("git rev-parse exited %d: %s", res.Code, strings.TrimSpace(string(res.Stderr)))
+	}
+}
+
+// dotGitAbove is the first folder, dir itself or one above it, that holds a
+// .git (a folder or a file), or "" for none: a look at the file system that
+// needs no git, so a refusal does not rest on git being able to read it.
+func dotGitAbove(dir string) (string, error) {
+	for ; ; dir = filepath.Dir(dir) {
+		_, err := os.Lstat(filepath.Join(dir, ".git"))
+		switch {
+		case err == nil:
+			return dir, nil
+		case !errors.Is(err, fs.ErrNotExist):
+			return "", err
+		}
+		if filepath.Dir(dir) == dir {
+			return "", nil
+		}
 	}
 }
 
