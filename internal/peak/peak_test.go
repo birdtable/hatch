@@ -37,7 +37,7 @@ func helper() {
 	var kids sync.WaitGroup
 	for range children {
 		kids.Go(func() {
-			if _, err := proc.Run(context.Background(), proc.Cmd{Path: os.Args[0], Env: env}); err != nil {
+			if _, err := proc.Run(context.Background(), proc.Cmd{Path: os.Args[0], Env: env, Timeout: time.Minute, MaxOutput: 1 << 20}); err != nil {
 				os.Exit(3)
 			}
 		})

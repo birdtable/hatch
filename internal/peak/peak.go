@@ -30,6 +30,13 @@ import (
 )
 
 const (
+	// longest bounds a run with no --for: go-proc gives every run a deadline.
+	longest = 24 * time.Hour
+	// maxOutput is how much of each of the program's streams go-proc keeps.
+	maxOutput = 256 << 20
+)
+
+const (
 	exitWithin = 0
 	exitOver   = 1
 	exitUsage  = 2
@@ -44,7 +51,7 @@ on macOS, its proportional set size on Linux and its private working set on Wind
 
   --limit  the most the set may use, as 300MiB, 2GiB or a byte count; none is the default
   --every  the time between samples, at least 50ms; 1s is the default
-  --for    end the run after this long: the program is ended and the summary is printed
+  --for    end the run after this long: the program is ended and the summary is printed; 24h if not given
   --json   write every sample to <file>, replacing it whole
 
 A line a sample is printed to stderr when the run ends, then a summary: the peak total, when it
@@ -163,17 +170,23 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, disclaim 
 		fmt.Fprintf(stderr, "hatch peak: %s not found on PATH\n", c.program)
 		return exitUsage
 	}
+	timeout := c.runFor
+	if timeout == 0 {
+		timeout = longest
+	}
 	names := watch(ctx, min(c.every, 250*time.Millisecond))
 	res, err := proc.Run(ctx, proc.Cmd{
-		Path:     path,
-		Args:     c.args,
-		Env:      os.Environ(),
-		Timeout:  c.runFor,
-		Grace:    5 * time.Second,
-		Stdout:   stdout,
-		Stderr:   stderr,
-		Disclaim: disclaim,
-		Memory:   proc.Sampling{Every: c.every, Limit: c.limit},
+		Path:    path,
+		Args:    c.args,
+		Env:     os.Environ(),
+		Timeout: timeout,
+		Grace:   5 * time.Second,
+		// go-proc keeps each stream up to this and ends a program that writes more, as an error.
+		MaxOutput: maxOutput,
+		Stdout:    stdout,
+		Stderr:    stderr,
+		Disclaim:  disclaim,
+		Memory:    proc.Sampling{Every: c.every, Limit: c.limit},
 	})
 	named := names.stop()
 	ended, normal := endOf(err)
