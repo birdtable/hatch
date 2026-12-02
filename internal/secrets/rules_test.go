@@ -5,7 +5,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -94,9 +93,6 @@ func TestTheSwitchPassesOnlyTheRootRulesFile(t *testing.T) {
 // signatures, and the push is scanned by rules nobody read.
 func TestASignatureCheckInTheCloneHidesNoPathFromTheRulesRead(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in verifier is a shell script")
-	}
 	dir := repo(t, map[string]string{"a.txt": "nothing here\n", ".gitleaks.toml": "x\n"})
 	verifier := filepath.Join(t.TempDir(), "verify")
 	script := "#!/bin/sh\necho '[GNUPG:] GOODSIG 0 stand-in'\necho 'gpg: Good signature from stand-in' >&2\n"
@@ -104,7 +100,7 @@ func TestASignatureCheckInTheCloneHidesNoPathFromTheRulesRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	gitT(t, dir, "config", "log.showSignature", "true")
-	gitT(t, dir, "config", "gpg.program", verifier)
+	gitT(t, dir, "config", "gpg.program", filepath.ToSlash(verifier))
 	gitT(t, dir, "rm", "-q", ".gitleaks.toml")
 	commit(t, dir, "deletes the rules behind a name that sorts first", map[string]string{" :a b c d e": "x\n"})
 	raw := gitOut(t, dir, "cat-file", "commit", "HEAD")
