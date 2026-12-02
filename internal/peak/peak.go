@@ -44,6 +44,12 @@ const (
 )
 
 const usage = `usage: hatch peak [--limit <size>] [--every <duration>] [--for <duration>] [--json <file>] -- <program> [args...]
+       hatch peak --pid <pid> [--limit <size>] [--every <duration>] [--for <duration>] [--json <file>]
+
+With --pid, samples a process that is already running, and its set, in place of one hatch starts;
+nothing is signalled or ended, and the sampling ends when that process does, --for passes, or an
+interrupt is caught. It is refused for a pid no process has and for one whose figure the system will
+not give this user.
 
 Runs the program and reports the memory peak of the set it starts, against a limit: the program and
 every process it starts, and on macOS the helpers of an app that is its own responsible process
@@ -92,21 +98,31 @@ type config struct {
 func parse(args []string) (config, error) {
 	c := config{every: time.Second}
 	i := slices.Index(args, "--")
-	if i < 0 {
-		return c, errors.New("no -- before the program")
-	}
-	flags, program := args[:i], args[i+1:]
-	if len(program) == 0 {
-		return c, errors.New("no program after --")
+	flags, program := args, []string(nil)
+	if i >= 0 {
+		flags, program = args[:i], args[i+1:]
 	}
 	fl := flag.NewFlagSet("hatch peak", flag.ContinueOnError)
 	fl.SetOutput(io.Discard)
+	fl.IntVar(&c.pid, "pid", 0, "")
 	limit := fl.String("limit", "", "")
 	fl.DurationVar(&c.every, "every", time.Second, "")
 	fl.DurationVar(&c.runFor, "for", 0, "")
 	fl.StringVar(&c.jsonFile, "json", "", "")
 	if err := fl.Parse(flags); err != nil {
 		return c, err
+	}
+	pidSet := false
+	fl.Visit(func(f *flag.Flag) { pidSet = pidSet || f.Name == "pid" })
+	switch {
+	case pidSet && i >= 0:
+		return c, errors.New("give --pid or a program after --, not both")
+	case pidSet && c.pid < 1:
+		return c, errors.New("--pid must be above zero")
+	case !pidSet && i < 0:
+		return c, errors.New("no -- before the program")
+	case !pidSet && len(program) == 0:
+		return c, errors.New("no program after --")
 	}
 	if fl.NArg() > 0 {
 		return c, fmt.Errorf("unexpected argument %q before --", fl.Arg(0))
@@ -124,7 +140,9 @@ func parse(args []string) (config, error) {
 	if c.runFor < 0 {
 		return c, errors.New("--for is negative")
 	}
-	c.program, c.args = program[0], program[1:]
+	if len(program) > 0 {
+		c.program, c.args = program[0], program[1:]
+	}
 	return c, nil
 }
 
@@ -164,36 +182,51 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, disclaim 
 		fmt.Fprintf(stderr, "hatch peak: %v\n\n%s", err, usage)
 		return exitUsage
 	}
-	path, err := exec.LookPath(c.program)
-	if err == nil {
-		path, err = filepath.Abs(path)
-	}
-	if err != nil {
-		fmt.Fprintf(stderr, "hatch peak: %s not found on PATH\n", c.program)
-		return exitUsage
-	}
-	timeout := c.runFor
-	if timeout == 0 {
-		timeout = longest
-	}
-	names := watch(ctx, min(c.every, 250*time.Millisecond))
-	res, err := proc.Run(ctx, ending.Graced(proc.Cmd{
-		Path:    path,
-		Args:    c.args,
-		Env:     os.Environ(),
-		Timeout: timeout,
-		// go-proc keeps each stream up to this and ends a program that writes more, as an error.
-		MaxOutput: maxOutput,
-		Stdout:    stdout,
-		Stderr:    stderr,
-		Disclaim:  disclaim,
-		Memory:    proc.Sampling{Every: c.every, Limit: c.limit},
-	}))
-	named := names.stop()
-	ended, normal := endOf(err)
-	if !normal {
-		fmt.Fprintf(stderr, "hatch peak: %v\n", err)
-		return exitUsage
+	var res proc.Result
+	var ended string
+	var named map[int]string
+	if c.pid > 0 {
+		names := watch(ctx, min(c.every, 250*time.Millisecond))
+		var err error
+		res.Memory, ended, err = attached(ctx, c)
+		named = names.stop()
+		if err != nil {
+			fmt.Fprintf(stderr, "hatch peak: %v\n", err)
+			return exitUsage
+		}
+	} else {
+		path, err := exec.LookPath(c.program)
+		if err == nil {
+			path, err = filepath.Abs(path)
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "hatch peak: %s not found on PATH\n", c.program)
+			return exitUsage
+		}
+		timeout := c.runFor
+		if timeout == 0 {
+			timeout = longest
+		}
+		names := watch(ctx, min(c.every, 250*time.Millisecond))
+		res, err = proc.Run(ctx, ending.Graced(proc.Cmd{
+			Path:    path,
+			Args:    c.args,
+			Env:     os.Environ(),
+			Timeout: timeout,
+			// go-proc keeps each stream up to this and ends a program that writes more, as an error.
+			MaxOutput: maxOutput,
+			Stdout:    stdout,
+			Stderr:    stderr,
+			Disclaim:  disclaim,
+			Memory:    proc.Sampling{Every: c.every, Limit: c.limit},
+		}))
+		named = names.stop()
+		var normal bool
+		ended, normal = endOf(err)
+		if !normal {
+			fmt.Fprintf(stderr, "hatch peak: %v\n", err)
+			return exitUsage
+		}
 	}
 	rep := summarize(res, named, c, ended)
 	fmt.Fprint(stderr, rep.text())
@@ -214,6 +247,34 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, disclaim 
 		return exitOver
 	}
 	return exitWithin
+}
+
+// attached samples the process c.pid and its set, which go-proc's Attach reads, until the process
+// ends, --for passes or ctx ends. It gives what Stop read and how the sampling ended: "for",
+// "interrupt", or "" for the process's own end.
+func attached(ctx context.Context, c config) (proc.Memory, string, error) {
+	s, err := proc.Attach(c.pid, proc.Sampling{Every: c.every, Limit: c.limit})
+	switch {
+	case errors.Is(err, proc.ErrNoProcess):
+		return proc.Memory{}, "", fmt.Errorf("no process %d", c.pid)
+	case err != nil:
+		return proc.Memory{}, "", err
+	}
+	var forC <-chan time.Time
+	if c.runFor > 0 {
+		t := time.NewTimer(c.runFor)
+		defer t.Stop()
+		forC = t.C
+	}
+	var ended string
+	select {
+	case <-s.Done():
+	case <-forC:
+		ended = "for"
+	case <-ctx.Done():
+		ended = "interrupt"
+	}
+	return s.Stop(), ended, nil
 }
 
 // endOf says how a run that go-proc ended itself ended: "for" at --for, "interrupt" at the caller's
@@ -307,6 +368,7 @@ type report struct {
 	names  map[int]string
 	limit  int64
 	ended  string
+	pid    int // the process attached to, or 0 for a program the run started
 	peakAt int // the index of the peak's sample
 	byName []namePeak
 	unread bool // no sample holds a figure for any process: the set could not be read
@@ -318,7 +380,7 @@ type namePeak struct {
 }
 
 func summarize(res proc.Result, names map[int]string, c config, ended string) report {
-	r := report{res: res, names: names, limit: c.limit, ended: ended}
+	r := report{res: res, names: names, limit: c.limit, ended: ended, pid: c.pid}
 	best := map[string]int64{}
 	read := false
 	for i, s := range res.Memory.Samples {
@@ -395,11 +457,17 @@ func (r report) text() string {
 	default:
 		fmt.Fprintf(&b, "hatch peak: limit %s: within\n", mib(r.limit))
 	}
-	switch r.ended {
-	case "for":
-		b.WriteString("hatch peak: the program was ended at --for\n")
-	case "interrupt":
-		b.WriteString("hatch peak: the program was ended by an interrupt\n")
+	what := "the program was"
+	if r.pid > 0 {
+		what = "the sampling was"
+	}
+	switch {
+	case r.ended == "for":
+		fmt.Fprintf(&b, "hatch peak: %s ended at --for\n", what)
+	case r.ended == "interrupt":
+		fmt.Fprintf(&b, "hatch peak: %s ended by an interrupt\n", what)
+	case r.pid > 0:
+		fmt.Fprintf(&b, "hatch peak: process %d ended\n", r.pid)
 	default:
 		fmt.Fprintf(&b, "hatch peak: the program exited %d\n", r.res.Code)
 	}
