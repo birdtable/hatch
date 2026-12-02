@@ -626,6 +626,11 @@ func (r *runner) scan(spans []span, bin string) (int, string) {
 		return exitError, err.Error()
 	}
 	for _, s := range spans {
+		if r.rules {
+			if reason := r.pushedRulesRefused(s.head); reason != "" {
+				return exitRefused, reason
+			}
+		}
 		var out, errs bytes.Buffer
 		// A first push has no base: the scan is the whole history of the pushed commit, every root included.
 		mode, rng := "--range", s.base+".."+s.head
@@ -681,6 +686,23 @@ func (r *runner) baseConfig(dir string) (string, error) {
 		return "", err
 	}
 	return p, nil
+}
+
+// pushedRulesRefused is why the root .gitleaks.toml a push leaves at head would lock out the pushes after it, or "":
+// once it lands it is the base ref's file, and baseConfig refuses a base file noExtendPath refuses, so the same
+// check holds the pushed one, under AllowRulesVar, before it can land. A head with no such file passes here.
+func (r *runner) pushedRulesRefused(head string) string {
+	if res, err := r.git.Run(r.ctx, r.top, "cat-file", "-e", head+":.gitleaks.toml"); err != nil || res.Code != 0 {
+		return ""
+	}
+	res, err := r.git.Run(r.ctx, r.top, "cat-file", "blob", head+":.gitleaks.toml")
+	if err != nil || res.Code != 0 {
+		return "the pushed .gitleaks.toml cannot be read"
+	}
+	if err := noExtendPath(res.Stdout); err != nil {
+		return fmt.Sprintf("the pushed .gitleaks.toml is refused, as it would be as the base ref's file, and every later push with it: %v", err)
+	}
+	return ""
 }
 
 // gitleaks is the path of the program the base ref's tools/gitleaks.mod pins: go builds it on first use and keeps
