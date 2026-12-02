@@ -1,0 +1,4 @@
+kind: Added
+body: >-
+  hatch peak runs a program and reports the memory peak of the set it starts against a limit: the program and every process it starts, on macOS the helpers of an app (WebKit's WebContent among them) too, each process name's own peak, and the limit as within or over. It exits 0 within the limit, 1 over it, and 2 when the set could not be read; --for ends the run after a time, and --json writes every sample.
+time: 2026-12-02T18:15:00Z

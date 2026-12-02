@@ -5,10 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,23 +32,22 @@ func helper() {
 	mb, _ := strconv.Atoi(os.Getenv("PEAK_MB"))
 	hold, _ := strconv.Atoi(os.Getenv("PEAK_HOLD_MS"))
 	children, _ := strconv.Atoi(os.Getenv("PEAK_CHILDREN"))
-	var kids []*exec.Cmd
+	env := slices.DeleteFunc(os.Environ(), func(e string) bool { return strings.HasPrefix(e, "PEAK_CHILDREN=") })
+	env = append(env, "PEAK_CHILDREN=0")
+	var kids sync.WaitGroup
 	for range children {
-		c := exec.Command(os.Args[0])
-		c.Env = append(os.Environ(), "PEAK_CHILDREN=0")
-		if err := c.Start(); err != nil {
-			os.Exit(3)
-		}
-		kids = append(kids, c)
+		kids.Go(func() {
+			if _, err := proc.Run(context.Background(), proc.Cmd{Path: os.Args[0], Env: env}); err != nil {
+				os.Exit(3)
+			}
+		})
 	}
 	b := make([]byte, mb<<20)
 	for i := 0; i < len(b); i += 4096 {
 		b[i] = 1
 	}
 	time.Sleep(time.Duration(hold) * time.Millisecond)
-	for _, c := range kids {
-		_ = c.Wait()
-	}
+	kids.Wait()
 	if len(b) > 0 && b[0] != 1 {
 		os.Exit(4)
 	}
