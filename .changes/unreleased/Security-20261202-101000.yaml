@@ -1,4 +1,0 @@
-kind: Security
-body: >-
-  hatch secrets reads the paths of what it scans with no signature check in git's stream (--no-show-signature), as hatch leak and hatch names do, so a clone whose own config sets log.showSignature=true cannot hide a deleted or linked root .gitleaks.toml behind a crafted first path under HATCH_ALLOW_LEAK_RULES=1.
-time: 2026-12-02T10:10:00Z

@@ -1,4 +1,0 @@
-kind: Security
-body: >-
-  Under HATCH_ALLOW_LEAK_RULES=1, hatch leak holds the pushed root .gitleaks.toml to the same check as a base ref's file and refuses, with the reason, one that fails it, so a push cannot land a rules file that every later push refuses.
-time: 2026-12-02T10:20:00Z

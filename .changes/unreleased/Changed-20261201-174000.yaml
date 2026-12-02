@@ -1,4 +1,0 @@
-kind: Changed
-body: >-
-  The pre-commit hook of this repository runs gofmt over the staged Go files and nothing else. go vet and go test run in CI. Run hatch hook arm after the change lands.
-time: 2026-12-01T17:40:00Z

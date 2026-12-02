@@ -1,4 +1,0 @@
-kind: Fixed
-body: >-
-  hatch hook arm and armed run under a credential environment: they accept GIT_CONFIG_NOSYSTEM, and a GIT_CONFIG_GLOBAL that names the null device, or a readable file outside the work tree that sets no hook.<name>.command or .event and includes no file. Every other GIT_CONFIG* variable is refused as before.
-time: 2026-12-01T17:00:00Z

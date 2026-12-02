@@ -1,4 +1,0 @@
-kind: Fixed
-body: >-
-  The built-in push check (hatch hook pre-push with no task, as the shim runs it) keeps HATCH_ALLOW_LEAK_RULES=1 on to hatch leak, as it keeps HATCH_ALLOW_HOOKS, so a push that adds or changes a library's root .gitleaks.toml reaches the reviewed path through the shim: it is scanned by the base ref's rules, never the pushed file. Without the variable the push is refused for the path. This repository's own hooks/pre-push keeps it too.
-time: 2026-12-02T10:00:00Z

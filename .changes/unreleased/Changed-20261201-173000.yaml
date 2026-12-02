@@ -1,3 +1,0 @@
-kind: Changed
-body: '`hatch apigate` is red on a line of `api/marks.txt` whose package starts with `/` or has a `..` element: it names a package outside the module. hatch''s own api gate is now `hatch apigate -before-head`, so it is proved once; its second copy, which took `#` lines in `api/breaks/`, is gone.'
-time: 2026-12-01T17:30:00.000000Z
