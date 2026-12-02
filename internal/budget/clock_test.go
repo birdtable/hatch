@@ -18,16 +18,18 @@ func quickClock(t *testing.T, limit time.Duration) {
 	hangAfter = func(float64, float64) time.Duration { return limit }
 }
 
-// A command that says it waits is not hung while it does: here the wait runs for 3 s against a hang guard of 1.5 s,
+// A command that says it waits is not hung while it does: here the wait runs for 5 s against a hang guard of 4 s,
 // and the command then runs 100 ms on. The wait is reported on a line of its own, who waited and how long, and the
 // tier passes.
 //
 // What it costs when this fails: a push that queues for a slot another job holds is killed as hung, at any load,
 // with none of its tests reached.
 func TestACommandThatSaysItWaitsIsNotHungWhileItDoes(t *testing.T) {
-	// The limit is well over the command's own time (its start under -race, and 100 ms), which the guard does count.
-	quickClock(t, 1500*time.Millisecond)
-	code, out, errb := judgeCPUAt(t, onCPUsLoad(7.5, 15), "burn-under", helper("waits", "slot-holder", "3000", "100"))
+	// The limit is far over the command's own time, which the guard does count: its start under -race on a loaded
+	// Windows runner took 1.5 s, and 100 ms after it. It is still under the wait, so a guard that counted the wait
+	// would kill the command at 4 s.
+	quickClock(t, 4*time.Second)
+	code, out, errb := judgeCPUAt(t, onCPUsLoad(7.5, 15), "burn-under", helper("waits", "slot-holder", "5000", "100"))
 	if code != exitDone || errb != "" ||
 		!regexp.MustCompile(`budget: tier-burn-under waited [0-9.]+s for slot-holder: the hang guard did not count it\n`).MatchString(out) {
 		t.Fatalf("code %d\nstdout: %s\nstderr: %s", code, out, errb)
