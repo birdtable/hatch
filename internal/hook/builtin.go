@@ -9,15 +9,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/birdtable/hatch/internal/leak"
 	"github.com/birdtable/hatch/internal/shim"
 )
 
 // namesVar is the variable the built-in push check reads the private-names list from.
 const namesVar = "GRAGAS_NAMES_FILE"
 
-// builtinKeep are the variables the built-in push check keeps beside the allowlist: the names list, the switch a
-// person sets to push a change under hooks/, and the mounts hatch secrets' name checks trust.
-func builtinKeep() []string { return []string{namesVar, "HATCH_ALLOW_HOOKS", "HATCH_MOUNTS"} }
+// builtinKeep are the variables the built-in push check keeps beside the allowlist: the names list, the two
+// switches a person sets to push a change under hooks/ or to the root rules file, and the mounts hatch secrets'
+// name checks trust.
+func builtinKeep() []string {
+	return []string{namesVar, leak.AllowHooksVar, leak.AllowRulesVar, "HATCH_MOUNTS"}
+}
 
 // builtin is the push check hatch hook pre-push runs when its line gives no task: what it runs, and in how long.
 // A change to it reaches a library by a move of its pin.
