@@ -425,6 +425,28 @@ func TestArmAndArmedRefuseAGlobalConfig(t *testing.T) {
 			return link
 		}, "is in the work tree"},
 		"a file git cannot parse": {"GIT_CONFIG_GLOBAL", file("[\n"), "git cannot read"},
+		"a file in another clone": {"GIT_CONFIG_GLOBAL", func(t *testing.T, _ string) string {
+			other := t.TempDir()
+			gitT(t, other, "init", "-q")
+			put(t, other, "gitconfig", "")
+			return filepath.Join(other, "gitconfig")
+		}, "is in a git work tree"},
+		"a file in a sibling worktree": {"GIT_CONFIG_GLOBAL", func(t *testing.T, top string) string {
+			sibling := filepath.Join(t.TempDir(), "sibling")
+			gitT(t, top, "worktree", "add", "-q", "--detach", sibling)
+			put(t, sibling, "gitconfig", "")
+			return filepath.Join(sibling, "gitconfig")
+		}, "is in a git work tree"},
+		"a link into another clone": {"GIT_CONFIG_GLOBAL", func(t *testing.T, _ string) string {
+			other := t.TempDir()
+			gitT(t, other, "init", "-q")
+			put(t, other, "gitconfig", "")
+			link := filepath.Join(t.TempDir(), "gitconfig")
+			if err := os.Symlink(filepath.Join(other, "gitconfig"), link); err != nil {
+				t.Skipf("no link can be made here: %v", err)
+			}
+			return link
+		}, "is in a git work tree"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -655,6 +677,56 @@ func TestArmAndArmedRefuseAnIncludeThatSetsHooksPath(t *testing.T) {
 		for _, verb := range []string{"armed", "arm"} {
 			if code, out := hookRun(t, top, baseEnv(), "", verb); code != exitRefused || !strings.Contains(out, "this worktree's own config includes another file") {
 				t.Errorf("%s with a worktree include: exit %d, want %d:\n%s", verb, code, exitRefused, out)
+			}
+		}
+	})
+}
+
+// TestArmAndArmedRefuseAHookSetInTheCloneConfig: a hook.<name>.command or
+// .event in the clone's own config or the worktree's is a refusal of both,
+// as git 2.54 and later run it beside the install and armed would answer 0.
+// A hook set after arm turns armed from 0 to a refusal, and a refused arm
+// writes nothing.
+func TestArmAndArmedRefuseAHookSetInTheCloneConfig(t *testing.T) {
+	t.Parallel()
+	t.Run("a command in the clone's config after arm", func(t *testing.T) {
+		t.Parallel()
+		top := armTree(t)
+		if code, out := hookRun(t, top, baseEnv(), "", "arm"); code != exitDone {
+			t.Fatalf("arm: exit %d:\n%s", code, out)
+		}
+		gitT(t, top, "config", "--local", "hook.x.command", "true")
+		for _, verb := range []string{"armed", "arm"} {
+			if code, out := hookRun(t, top, baseEnv(), "", verb); code != exitRefused || !strings.Contains(out, "the clone's own config sets hook.x.command") {
+				t.Errorf("%s with a hook in the clone's config: exit %d, want %d and the hook named:\n%s", verb, code, exitRefused, out)
+			}
+		}
+	})
+	t.Run("an event in the clone's config before arm", func(t *testing.T) {
+		t.Parallel()
+		top := armTree(t)
+		gitT(t, top, "config", "--local", "hook.x.event", "pre-push")
+		if code, out := hookRun(t, top, baseEnv(), "", "arm"); code != exitRefused || !strings.Contains(out, "the clone's own config sets hook.x.event") {
+			t.Errorf("arm with a hook event: exit %d, want %d and the hook named:\n%s", code, exitRefused, out)
+		}
+		if got := hooksPathOf(t, top); got != "" {
+			t.Errorf("a refused arm wrote core.hooksPath %q", got)
+		}
+		if exists(installedOf(t, top)) {
+			t.Error("a refused arm installed hooks")
+		}
+	})
+	t.Run("a command in the worktree's own config", func(t *testing.T) {
+		t.Parallel()
+		top := armTree(t)
+		if code, out := hookRun(t, top, baseEnv(), "", "arm"); code != exitDone {
+			t.Fatalf("arm: exit %d:\n%s", code, out)
+		}
+		gitT(t, top, "config", "extensions.worktreeConfig", "true")
+		gitT(t, top, "config", "--worktree", "hook.x.command", "true")
+		for _, verb := range []string{"armed", "arm"} {
+			if code, out := hookRun(t, top, baseEnv(), "", verb); code != exitRefused || !strings.Contains(out, "this worktree's own config sets hook.x.command") {
+				t.Errorf("%s with a hook in the worktree's config: exit %d, want %d and the hook named:\n%s", verb, code, exitRefused, out)
 			}
 		}
 	})
