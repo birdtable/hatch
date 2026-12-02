@@ -54,6 +54,13 @@ the layers-<path>-tests rules of the lint file, the folders layers-no-row leaves
 must be the same folders, and each row a folder of Go files. With --system, the linter then runs depguard alone
 over ./... once for each system named, all together, as hatch each does.
 
+Each row's may and std are held to the allow list of its depguard rule too. A strict rule whose files are
+**/<path>/** with !$test is the code rule of the row's package at that path, and a strict rule whose files are
+**/<path>/** alone, or that is named layers-<path>-tests, is its tests rule. The proof fails, naming the layer, the
+rule and each import on one side only, when the row's may and the rule's allow of the module's packages differ,
+or the row's std and the rule's allow of standard packages differ. A rule that allows $gostd is not held to std,
+and an allow of a library is not read. A row with no such rule, and a rule with no row, say nothing.
+
 Run it from the module's top: --table, --lint and --plants are paths from there, and --plants is a clean
 relative path with no "..".
 
@@ -148,6 +155,18 @@ func prove(ctx context.Context, table, lint, plants, bin string, stdout, stderr 
 	code, tests, left, err := rules(cfg)
 	if err != nil {
 		fmt.Fprintf(stderr, "hatch layers plants: %s: %v\n", lint, err)
+		return false
+	}
+	gs, err := guards(cfg)
+	if err != nil {
+		fmt.Fprintf(stderr, "hatch layers plants: %s: %v\n", lint, err)
+		return false
+	}
+	if bad := drift(t, gs); len(bad) > 0 {
+		fmt.Fprintf(stderr, "layers: the rows of %s and the depguard rules of %s say different imports:\n", table, lint)
+		for _, l := range bad {
+			fmt.Fprintln(stderr, l)
+		}
 		return false
 	}
 	for _, set := range []struct {
@@ -259,7 +278,8 @@ func rules(cfg []byte) (code, tests, left []string, err error) {
 			Settings struct {
 				Depguard struct {
 					Rules map[string]struct {
-						Files []string `yaml:"files"`
+						Files    []string `yaml:"files"`
+						ListMode string   `yaml:"list-mode"`
 					} `yaml:"rules"`
 				} `yaml:"depguard"`
 			} `yaml:"settings"`
@@ -270,6 +290,16 @@ func rules(cfg []byte) (code, tests, left []string, err error) {
 	}
 	for name, r := range c.Linters.Settings.Depguard.Rules {
 		rest, ok := strings.CutPrefix(name, "layers-")
+		if r.ListMode == "strict" {
+			// a strict rule on one folder's glob holds that folder whatever its name: with !$test its code, without it too its tests
+			if p, ok := strings.CutPrefix(strings.Join(r.Files, " "), "**/"); ok {
+				if p, ok := strings.CutSuffix(p, "/** !$test"); ok && !strings.ContainsAny(p, " *") {
+					code = append(code, p)
+				} else if p, ok := strings.CutSuffix(p, "/**"); ok && !strings.ContainsAny(p, " *") {
+					tests = append(tests, p)
+				}
+			}
+		}
 		switch {
 		case !ok:
 		case rest == "no-row":
@@ -287,7 +317,7 @@ func rules(cfg []byte) (code, tests, left []string, err error) {
 	slices.Sort(code)
 	slices.Sort(tests)
 	slices.Sort(left)
-	return code, tests, left, nil
+	return slices.Compact(code), slices.Compact(tests), left, nil
 }
 
 var (
