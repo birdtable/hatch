@@ -50,6 +50,8 @@ func TestAPinThatIsNoReleaseIsRefused(t *testing.T) {
 		"a pre-release":              {head + tool + "require github.com/birdtable/hatch v0.14.0-rc.1\n", "no release"},
 		"a library's pseudo-version": {head + tool + release + "require github.com/birdtable/go-proc v0.24.1-0.20261130163556-3abcedc467a5 // indirect\n", "no release"},
 		"a library's pre-release":    {head + tool + release + "require github.com/birdtable/go-files v0.17.0-rc.1 // indirect\n", "no release"},
+		"an owner in another case":   {head + tool + release + "require github.com/Birdtable/go-proc v0.24.1-0.20261130163556-3abcedc467a5 // indirect\n", "no release"},
+		"another case, pre-release":  {head + tool + release + "require github.com/BIRDTABLE/go-files v0.17.0-rc.1 // indirect\n", "no release"},
 		"a nested module's":          {head + tool + "require github.com/birdtable/go-testkit/taskfile v0.1.2-0.20261130163556-3abcedc467a5\n" + release, "no release"},
 		"a replace by a path":        {head + tool + release + "replace github.com/birdtable/hatch => ../hatch\n", "replace"},
 		"a replace by a module":      {head + tool + release + "replace github.com/birdtable/hatch v0.14.0 => example.com/hatch v0.14.0\n", "replace"},

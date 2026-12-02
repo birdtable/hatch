@@ -156,6 +156,21 @@ func (c *configs) Set(s string) error {
 // Run runs hatch secrets and returns its exit code. It fails closed: a result
 // it cannot read is red, never green.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	return run(ctx, args, false, stdout, stderr)
+}
+
+// RunAllowingRules is Run, but a commit of what is scanned may add or change the root .gitleaks.toml, as a
+// regular file: not delete it, and no other path holding gitleaks.toml. It is hatch leak's, under the switch a
+// person sets for one push, and the caller names a --config of its own, so the file's rules scan nothing.
+// gitleaks's default allow-list still skips the file's own text. hatch secrets has no flag for it.
+func RunAllowingRules(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	return run(ctx, args, true, stdout, stderr)
+}
+
+// rulesFile is the root path RunAllowingRules lets a commit add or change.
+const rulesFile = ".gitleaks.toml"
+
+func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Writer) int {
 	fl := flag.NewFlagSet("secrets", flag.ContinueOnError)
 	fl.SetOutput(io.Discard)
 	var gitleaks, dir, rng, ref string
@@ -293,7 +308,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return red("%v", err)
 		}
 	}
-	if reason := ignoredPath(ctx, g, top, attrs, scope); reason != "" {
+	if reason := ignoredPath(ctx, g, top, attrs, scope, rules); reason != "" {
 		return red("%s", reason)
 	}
 	bin, err := find(gitleaks)
@@ -392,10 +407,11 @@ func scan(ctx context.Context, bin, config, top, attrs string, scope []string, t
 // ignoredPath is why a path of what scope names would silence gitleaks, or "":
 // a .gitleaksignore at any path, and a path holding gitleaks.toml, which
 // gitleaks's default allow-list skips unread. Every path a commit of scope
-// adds, changes or deletes is read, a merge's against its first parent.
-func ignoredPath(ctx context.Context, g gitrun.Git, top, attrs string, scope []string) string {
+// adds, changes or deletes is read, a merge's against its first parent. With
+// rules, the root .gitleaks.toml passes where rulesKept does.
+func ignoredPath(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, rules bool) string {
 	g.MaxOutput = maxOutput
-	args := append([]string{"--attr-source=" + attrs, "log", mergeDiffs, "--no-renames", "--name-only", "-z", "--format="}, scope...)
+	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", mergeDiffs, "--no-renames", "--name-only", "-z", "--format="}, scope...)
 	res, err := g.Run(ctx, top, args...)
 	if err != nil {
 		return "git could not list the paths of what is scanned: " + gitrun.Bare(err).Error()
@@ -407,10 +423,46 @@ func ignoredPath(ctx context.Context, g gitrun.Git, top, attrs string, scope []s
 		p = strings.Trim(p, "\n")
 		switch {
 		case p == "":
+		case rules && p == rulesFile:
+			if reason := rulesKept(ctx, g, top, attrs, scope); reason != "" {
+				return reason
+			}
 		case path.Base(p) == ".gitleaksignore":
 			return fmt.Sprintf("%q is a .gitleaksignore in what is scanned, which gitleaks reads to drop findings, and the scan refuses one at any path: delete it", p)
 		case strings.Contains(p, "gitleaks.toml"):
 			return fmt.Sprintf("%q holds gitleaks.toml, which gitleaks's default allow-list skips unread, and the scan refuses it: rename it", p)
+		}
+	}
+	return ""
+}
+
+// rulesKept is why a change of the root .gitleaks.toml in scope is refused
+// though the rules may change, or "": every commit that lists it leaves it a
+// regular file under exactly that name. A deletion, a link, a submodule, and a
+// name that differs by a line break are refused.
+func rulesKept(ctx context.Context, g gitrun.Git, top, attrs string, scope []string) string {
+	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", mergeDiffs, "--no-renames", "--raw", "-z", "--format="}, scope...)
+	res, err := g.Run(ctx, top, args...)
+	if err != nil {
+		return "git could not read what a commit leaves at " + rulesFile + ": " + gitrun.Bare(err).Error()
+	}
+	if res.Code != 0 {
+		return "git could not read what a commit leaves at " + rulesFile
+	}
+	// Each change is two fields: ":<old mode> <new mode> <old> <new> <status>", then the path.
+	fields := strings.Split(string(res.Stdout), "\x00")
+	for i := 0; i+1 < len(fields); i++ {
+		meta := strings.Fields(strings.Trim(fields[i], "\n"))
+		if len(meta) != 5 || !strings.HasPrefix(meta[0], ":") {
+			continue
+		}
+		p := fields[i+1]
+		i++
+		if strings.Trim(p, "\n") != rulesFile {
+			continue
+		}
+		if p != rulesFile || (meta[1] != "100644" && meta[1] != "100755") {
+			return fmt.Sprintf("%q is deleted, or left as no regular file, in what is scanned: only an added or changed regular file of that name passes", rulesFile)
 		}
 	}
 	return ""

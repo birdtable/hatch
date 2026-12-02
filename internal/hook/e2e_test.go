@@ -126,7 +126,7 @@ func TestAFreshCloneRunsItsHooksAndAPlantedFailureStopsTheCommitAndThePush(t *te
 	tr.writeCfg(t, standinCfg{red: "state.txt"})
 	task := `"` + filepath.ToSlash(exe) + `" standin-task "` + filepath.ToSlash(tr.cfg) + `"`
 	put(t, clone, "hooks/pre-commit", "#!/bin/sh\nexec \""+hatch+"\" hook pre-commit -- "+task+" pre-commit\n")
-	put(t, clone, "hooks/pre-push", "#!/bin/sh\nexec \""+hatch+"\" hook pre-push \"$@\" --sources hooks/pre-commit -- "+task+" pre-push\n")
+	put(t, clone, "hooks/pre-push", "#!/bin/sh\nexec \""+hatch+"\" hook pre-push --remote=\"$1\" --url=\"$2\" --sources hooks/pre-commit -- "+task+" pre-push\n")
 	for _, h := range []string{"pre-commit", "pre-push"} {
 		if err := os.Chmod(filepath.Join(clone, "hooks", h), 0o755); err != nil {
 			t.Fatal(err)

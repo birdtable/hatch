@@ -9,15 +9,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/birdtable/hatch/internal/leak"
 	"github.com/birdtable/hatch/internal/shim"
 )
 
 // namesVar is the variable the built-in push check reads the private-names list from.
 const namesVar = "GRAGAS_NAMES_FILE"
 
-// builtinKeep are the variables the built-in push check keeps beside the allowlist: the names list, the switch a
-// person sets to push a change under hooks/, and the mounts hatch secrets' name checks trust.
-func builtinKeep() []string { return []string{namesVar, "HATCH_ALLOW_HOOKS", "HATCH_MOUNTS"} }
+// builtinKeep are the variables the built-in push check keeps beside the allowlist: the names list, the two
+// switches a person sets to push a change under hooks/ or to the root rules file, and the mounts hatch secrets'
+// name checks trust.
+func builtinKeep() []string {
+	return []string{namesVar, leak.AllowHooksVar, leak.AllowRulesVar, "HATCH_MOUNTS"}
+}
 
 // builtin is the push check hatch hook pre-push runs when its line gives no task: what it runs, and in how long.
 // A change to it reaches a library by a move of its pin.
@@ -40,26 +44,16 @@ func pushCheck() builtin {
 	}
 }
 
-// shimmed is the call a pre-push line with no flag and no -- makes, as hatch's shim writes it, with git's remote
-// and url as its arguments, or false for any other line. The pin's two files are held, so the hatch that runs is
+// shimCall is the call of hatch's shim's pre-push line. The pin's two files are held, so the hatch that runs is
 // the one the pushed commit pins.
-func shimmed(args []string) (call, bool) {
-	if len(args) == 0 || len(args) > 3 || args[0] != "pre-push" {
-		return call{}, false
-	}
-	for _, a := range args[1:] {
-		if strings.HasPrefix(a, "-") {
-			return call{}, false
-		}
-	}
+func shimCall() call {
 	return call{
-		name:      args[0],
-		builtin:   true,
-		sources:   []string{shim.PinPath, shim.SumPath},
-		keep:      builtinKeep(),
-		timeout:   defaultTimeout,
-		remoteArg: args[1:],
-	}, true
+		name:    "pre-push",
+		builtin: true,
+		sources: []string{shim.PinPath, shim.SumPath},
+		keep:    builtinKeep(),
+		timeout: defaultTimeout,
+	}
 }
 
 // check runs the built-in push check on the tree at dir, with env: the pin there must be a release, then each

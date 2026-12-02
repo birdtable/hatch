@@ -316,6 +316,19 @@ func TestEachCheckOfTheGateIsRedUnderItsBreak(t *testing.T) {
 			},
 		},
 		{
+			name: "a mark naming a package outside the module",
+			tree: func(r *repo) {
+				r.write(map[string]string{"api/marks.txt": "# The marks.\n../p\tA\tstable\n/p\tA\tstable\n"})
+				r.commit()
+			},
+			code: 1,
+			lines: []string{
+				"api: api/marks.txt line '../p\tA\tstable' names a package outside the module",
+				"api: api/marks.txt line '/p\tA\tstable' names a package outside the module",
+				"api: api/marks.txt marks 2 names other than experimental",
+			},
+		},
+		{
 			name: "a shallow clone",
 			tree: func(r *repo) {
 				r.commit("v0.1.0")

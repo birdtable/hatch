@@ -54,6 +54,8 @@ hatch tests: <n> passed, 0 failed, 0 skipped: ship
 
 The first command is also a Go example test in this repository, so it is checked on every run.
 
+Add `--json <file>` before the Go arguments to keep the run's `go test -json` stream in a file, red or green, such as for `gotestsum tool slowest --jsonfile <file>`.
+
 ## What's inside
 
 | Command | What it does |
@@ -92,11 +94,13 @@ A hook is one committed line that runs `hatch hook`, and its flags are the whole
 
 ```sh
 #!/bin/sh
-exec go tool -modfile=tools/hatch.mod hatch hook pre-push "$@" \
+exec go tool -modfile=tools/hatch.mod hatch hook pre-push --remote="$1" --url="$2" \
   --sources hooks/pre-commit,tools/hatch.mod,tools/hatch.sum \
   --full-when refs/heads/main \
   -- go tool -modfile=tools/task.mod task pre-push
 ```
+
+git's remote name and URL go in `--remote` and `--url`, as above. A remote may be named like a flag, so a line that passes them bare (`"$@"`) is refused, and so is a name or URL that starts with `-`.
 
 - **What runs is what is committed.** Every pushed commit must carry the `--sources` files, and the hook file that runs, as the work tree holds them. A commit whose hook differs is refused, so no other file is read for what runs.
 - **The task runs on what is pushed.** Each tree pushed runs the task once. The clean checkout's tree (HEAD's, with no change and no untracked file git does not ignore) runs at the top of the work tree. Any other tree, another commit's or a changed HEAD's, runs in a throwaway tree: a detached `git worktree` in a fresh folder of the account's temp folder, removed after, pass or fail. An index entry marked assume-unchanged or skip-worktree is refused, as git reads neither its change nor its hook files. A push that only deletes runs nothing. At the top, a file git ignores is not read and does reach the task, so the task gets `GOWORK=off` unless go.work is tracked, and `-mod=readonly` at the end of `GOFLAGS` unless vendor/modules.txt is.
@@ -130,7 +134,7 @@ hatch hook armed   # proves it: exit 0 when armed, 1 with the fix when not
 - **arm never replaces another value.** It replaces a core.hooksPath of the tracked folder (`--hooks`, `hooks` by default) or of its own install, in the clone's own config, which its worktrees share. Any other value is a refusal, and a person looks at it first.
 - **In hatch's own clone the check is built from the ref.** When the ref's commit holds `cmd/hatch`, `arm` also builds it into the install (`hatch`, and `hatch.sha`, the commit it was built from), and the committed `pre-push` runs that build's `hatch leak`, building again first when origin/main has moved. A branch that changes `internal/leak` is checked by origin/main's, never its own. Any other clone gets the pinned hatch, or a copy of the one on PATH, as above, recorded in `hatch.pin`.
 - **armed proves what git runs.** core.hooksPath is the install alone, and the install holds the ref's hooks, byte for byte and mode for mode, `pre-push` among them, committed as a program (mode 100755).
-- **Both refuse what would point them elsewhere:** a `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR` or `GIT_CONFIG*` variable, a folder that is not the top of its work tree, a hooks folder in the ref that holds a link, a folder or a submodule, and an install that is a link or holds anything but files.
+- **Both refuse what would point them elsewhere:** a `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR` or `GIT_CONFIG*` variable (but `GIT_CONFIG_NOSYSTEM`, and a `GIT_CONFIG_GLOBAL` naming the null device, or a readable file outside the work tree that sets no hook and includes no file), a folder that is not the top of its work tree, a hooks folder in the ref that holds a link, a folder or a submodule, and an install that is a link or holds anything but files.
 
 ## Built on
 

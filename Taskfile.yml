@@ -104,7 +104,7 @@ tasks:
   # starts the tool once, and takes its start, its load and its budget there: internal/gates's members are
   # the tasks above, lint, taskfile and second-consumer by the same command, which a row of its test holds equal.
   pre-commit:
-    desc: the tier a commit runs
+    desc: format, vet and lint, run by name; a commit runs gofmt alone (hooks/pre-commit)
     cmds:
       - cmd: go tool gates tier pre-commit
         timeout: 30m

@@ -31,7 +31,7 @@ var Text string
 
 const (
 	// SHA256 is the SHA-256 of Text, in hex, as a release's notes give it.
-	SHA256 = "a85ef326d3c497f2e01a353d745b6a1c11180c684397dca7b92c17b88707f3b5"
+	SHA256 = "a8ce21b0bc10b03e761dc07300efbdcf3705c892cf6a90e576c08858178dd4ea"
 	// Path is where a library commits the shim, from the top of its tree, and Mode the mode it is committed with.
 	Path = "hooks/pre-push"
 	Mode = "100755"
@@ -46,8 +46,8 @@ const (
 
 // CheckPin is the version of hatch the modfile pins, or why the shim is not to be trusted with it: a replace
 // (of any module), no tool line for hatch's command, no require of hatch, or a require of any
-// github.com/birdtable module, hatch or another, at a version that is not a release. go builds hatch with the
-// versions the modfile selects, so another library raised there is code in the push check. A release is a tagged
+// github.com/birdtable module (in any letter case), hatch or another, at a version that is not a release. go builds
+// hatch with the versions the modfile selects, so another library raised there is code in the push check. A release is a tagged
 // vX.Y.Z: a pseudo-version names a commit no tag vouches for, and a pre-release is not one. That a release's
 // bytes are the ones first published is go's check, against the sum file.
 //
@@ -70,7 +70,8 @@ func CheckPin(body []byte) (string, error) {
 	}
 	version := ""
 	for _, r := range f.Require {
-		if !strings.HasPrefix(r.Mod.Path, libraries) {
+		// In any letter case, as the shim reads the owner: GitHub serves it in each.
+		if p := r.Mod.Path; len(p) < len(libraries) || !strings.EqualFold(p[:len(libraries)], libraries) {
 			continue
 		}
 		v := r.Mod.Version

@@ -41,11 +41,11 @@ func standinCheck(t *testing.T, tr tree, budget time.Duration) {
 	}
 }
 
-// shimPush runs the shim's line, hatch hook pre-push with git's two arguments, for a push of sha.
+// shimPush runs the shim's line, hatch hook pre-push with git's two values, for a push of sha.
 func shimPush(t *testing.T, tr tree, sha string, env ...string) (int, string) {
 	t.Helper()
 	line := "refs/heads/topic " + sha + " refs/heads/topic " + zero + "\n"
-	return hookRun(t, tr.top, append(baseEnv(), env...), line, "pre-push", "origin", "https://example.invalid/r.git")
+	return hookRun(t, tr.top, append(baseEnv(), env...), line, "pre-push", "--remote=origin", "--url=https://example.invalid/r.git")
 }
 
 // The built-in check is hatch's leak with the private-names list and hatch's fmt over the tree, in 10 seconds, after
@@ -76,18 +76,22 @@ func TestTheBuiltInPushCheckIsLeakAndFmtInTenSeconds(t *testing.T) {
 	}
 }
 
-// A line with no flag and no -- is the shim's; any other line without a task is refused as before.
+// A line with git's two values or nothing, and no --, is the shim's; any other line without a task is refused.
 //
-// What it costs when this fails: a hook line that lost its task runs another check than the one it names.
-func TestOnlyAPrePushLineWithNoFlagIsTheShims(t *testing.T) {
-	for _, args := range [][]string{{"pre-push"}, {"pre-push", "origin"}, {"pre-push", "origin", "https://example.invalid/r.git"}} {
+// What it costs when this fails: a hook line that lost its task runs another check than the one it names, or a
+// remote named like a flag changes the check.
+func TestOnlyAPrePushLineWithNoOtherFlagIsTheShims(t *testing.T) {
+	for _, args := range [][]string{{"pre-push"}, {"pre-push", "--remote=origin", "--url=https://example.invalid/r.git"}} {
 		if c, err := parse(args); err != nil || !c.builtin || !slices.Equal(c.sources, []string{shim.PinPath, shim.SumPath}) {
 			t.Errorf("%q: %+v, %v", args, c, err)
 		}
 	}
 	for _, args := range [][]string{
 		{"pre-commit"}, {"pre-push", "a", "b", "c"}, {"pre-push", "--sources", "tools.mod"},
-		{"pre-push", "origin", "url", "--"}, {"pre-push", "--keep", "HOME"}, {"pre-push", "--timeout=1h"},
+		{"pre-push", "--remote=origin", "--url=u", "--"}, {"pre-push", "--keep", "HOME"}, {"pre-push", "--timeout=1h"},
+		{"pre-push", "origin"}, {"pre-push", "origin", "u"}, {"pre-push", "--remote=origin"}, {"pre-push", "--url=u"},
+		{"pre-push", "--remote", "origin", "--url", "u"}, {"pre-push", "--remote=origin", "--url=u", "--isolated"},
+		{"pre-push", "--remote=--tools=x", "--url=u"}, {"pre-push", "--tools=x", "--isolated"},
 	} {
 		if c, err := parse(args); err == nil || c.builtin {
 			t.Errorf("%q was taken: %+v, %v", args, c, err)
@@ -119,6 +123,32 @@ func TestTheShimsPushRunsTheChecksAtTheTop(t *testing.T) {
 	env := " GRAGAS_NAMES_FILE=list " + RefsVar + "=" + head + ":" + zero + ":" + hexName("refs/heads/topic") + " PLANTED_TOKEN= @top"
 	if got, want := tr.calls(t), []string{"warm" + env, "leak" + env, "fmt" + env}; !slices.Equal(got, want) {
 		t.Errorf("ran %q, want %q", got, want)
+	}
+}
+
+// The built-in check hands the rules-file switch and the hooks switch on to its checks, and nothing else a person
+// has set: without the switch the leak step reads it unset, so a rules-file push is refused there.
+//
+// What it costs when this fails: HATCH_ALLOW_LEAK_RULES=1 never reaches hatch leak through the shim, so a
+// library on the shim cannot push a change to its rules file at all.
+func TestTheShimsPushHandsTheRulesSwitchOn(t *testing.T) {
+	tr, head := shimTree(t, standinCfg{show: []string{leak.AllowRulesVar, leak.AllowHooksVar, "PLANTED_TOKEN"}}, releasePin)
+	standinCheck(t, tr, time.Minute)
+	for _, c := range []struct {
+		name string
+		env  []string
+		want string
+	}{
+		{"the rules switch set", []string{leak.AllowRulesVar + "=1", "PLANTED_TOKEN=planted"}, " " + leak.AllowRulesVar + "=1 " + leak.AllowHooksVar + "= PLANTED_TOKEN= @top"},
+		{"both switches set", []string{leak.AllowRulesVar + "=1", leak.AllowHooksVar + "=1"}, " " + leak.AllowRulesVar + "=1 " + leak.AllowHooksVar + "=1 PLANTED_TOKEN= @top"},
+		{"no switch set", nil, " " + leak.AllowRulesVar + "= " + leak.AllowHooksVar + "= PLANTED_TOKEN= @top"},
+	} {
+		if code, out := shimPush(t, tr, head, append([]string{"GRAGAS_NAMES_FILE=list"}, c.env...)...); code != 0 {
+			t.Fatalf("%s: exit %d:\n%s", c.name, code, out)
+		}
+		if got := tr.calls(t); !slices.Contains(got, "leak"+c.want) {
+			t.Errorf("%s: ran %q, want leak%q", c.name, got, c.want)
+		}
 	}
 }
 

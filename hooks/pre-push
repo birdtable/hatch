@@ -17,7 +17,7 @@ if [ ! -x "$h" ] || [ "$(cat "$d/hatch.sha" 2>/dev/null || true)" != "$want" ]; 
     exit 2
   }
 fi
-exec "$h" hook pre-push "$@" \
+exec "$h" hook pre-push --remote="$1" --url="$2" \
   --sources hooks/pre-commit,hooks/pre-push \
-  --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE,HATCH_MOUNTS \
+  --keep HATCH_ALLOW_HOOKS,HATCH_ALLOW_LEAK_RULES,GRAGAS_NAMES_FILE,HATCH_MOUNTS \
   -- "$h" leak --names-list-env GRAGAS_NAMES_FILE

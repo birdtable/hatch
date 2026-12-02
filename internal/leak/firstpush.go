@@ -110,13 +110,25 @@ func ownPin(dir string) error {
 	return os.WriteFile(filepath.Join(dir, "go.sum"), ownSum, 0o600)
 }
 
-// scanConfig writes the scan's config into dir and returns its path: the first-push rules, or the base ref's.
+// defaultsConfig is gitleaks' default rules, named: with no --config gitleaks takes the work tree's
+// .gitleaks.toml, which under AllowRulesVar may be the pushed one.
+const defaultsConfig = `[extend]
+useDefault = true
+`
+
+// scanConfig writes the scan's config into dir and returns its path: the first-push rules, or the base ref's, or,
+// under AllowRulesVar with a base ref that holds none, the defaults.
 func (r *runner) scanConfig(dir string) (string, error) {
+	text := firstConfig
 	if !r.first {
-		return r.baseConfig(dir)
+		p, err := r.baseConfig(dir)
+		if err != nil || p != "" || !r.rules {
+			return p, err
+		}
+		text = defaultsConfig
 	}
 	p := filepath.Join(dir, "gitleaks.toml")
-	if err := os.WriteFile(p, []byte(firstConfig), 0o600); err != nil {
+	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
 		return "", err
 	}
 	return p, nil

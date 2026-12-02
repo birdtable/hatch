@@ -31,7 +31,8 @@ package apigate
 //     break the tree does not make. Without -before-head, at a new tag the base moves, no file is there
 //     for it, and the same tree is green with nothing edited.
 //  3. The marks. A name api/marks.txt does not list is experimental. Each line it holds is
-//     <package><tab><name><tab><mark>, the mark a word that is not experimental, and go doc must find
+//     <package><tab><name><tab><mark>, the package a folder of the module (no leading / and no ..
+//     element), the mark a word that is not experimental, and go doc must find
 //     the name in the package and print no line holding Experimental, which the name's doc would then
 //     say against its mark: the line and that doc line are named.
 //
@@ -649,6 +650,11 @@ func (g *gate) marks() (bool, error) {
 		f := strings.FieldsFunc(line, func(r rune) bool { return r == '\t' })
 		if len(f) != 3 || f[2] == "experimental" {
 			g.say("api: api/marks.txt line '%s' is not <package>, <name> and a mark other than experimental, tab-separated", line)
+			red = true
+			continue
+		}
+		if strings.HasPrefix(f[0], "/") || slices.Contains(strings.Split(f[0], "/"), "..") {
+			g.say("api: api/marks.txt line '%s' names a package outside the module", line)
 			red = true
 			continue
 		}
