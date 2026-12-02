@@ -27,6 +27,7 @@ import (
 
 	"github.com/birdtable/go-files/write"
 	"github.com/birdtable/go-proc/proc"
+	"github.com/birdtable/hatch/internal/ending"
 )
 
 const (
@@ -175,19 +176,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, disclaim 
 		timeout = longest
 	}
 	names := watch(ctx, min(c.every, 250*time.Millisecond))
-	res, err := proc.Run(ctx, proc.Cmd{
+	res, err := proc.Run(ctx, ending.Graced(proc.Cmd{
 		Path:    path,
 		Args:    c.args,
 		Env:     os.Environ(),
 		Timeout: timeout,
-		Grace:   5 * time.Second,
 		// go-proc keeps each stream up to this and ends a program that writes more, as an error.
 		MaxOutput: maxOutput,
 		Stdout:    stdout,
 		Stderr:    stderr,
 		Disclaim:  disclaim,
 		Memory:    proc.Sampling{Every: c.every, Limit: c.limit},
-	})
+	}))
 	named := names.stop()
 	ended, normal := endOf(err)
 	if !normal {
