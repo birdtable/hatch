@@ -102,7 +102,14 @@ func TestASignatureCheckInTheCloneHidesNoPathFromTheRulesRead(t *testing.T) {
 	gitT(t, dir, "config", "log.showSignature", "true")
 	gitT(t, dir, "config", "gpg.program", filepath.ToSlash(verifier))
 	gitT(t, dir, "rm", "-q", ".gitleaks.toml")
-	commit(t, dir, "deletes the rules behind a name that sorts first", map[string]string{" :a b c d e": "x\n"})
+	// The crafted name is put in the index, not on disk: a colon is no name a Windows file can have.
+	blob := filepath.Join(t.TempDir(), "blob")
+	if err := os.WriteFile(blob, []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oid := strings.TrimSpace(gitOut(t, dir, "hash-object", "-w", blob))
+	gitT(t, dir, "update-index", "--add", "--cacheinfo", "100644,"+oid+", :a b c d e")
+	gitT(t, dir, "commit", "-q", "-m", "deletes the rules behind a name that sorts first")
 	raw := gitOut(t, dir, "cat-file", "commit", "HEAD")
 	head, body, _ := strings.Cut(raw, "\n\n")
 	signed := head + "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n stand-in\n -----END PGP SIGNATURE-----\n\n" + body
