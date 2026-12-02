@@ -106,8 +106,11 @@ func Silent(err error) bool {
 }
 
 var (
-	verbTop     = gg.Verb{Name: "work-tree-top", Args: Word("rev-parse", "--show-toplevel"), Max: 4096}
-	verbGrafts  = gg.Verb{Name: "grafts-path", Args: Word("rev-parse", "--git-path", "info/grafts"), Max: 4096}
+	verbTop = gg.Verb{Name: "work-tree-top", Args: Word("rev-parse", "--show-toplevel"), Max: 4096}
+	// The grafts file is looked for under the git folder, not asked of git with
+	// --git-path info/grafts: go-gitrun sets GIT_GRAFT_FILE to the null device,
+	// which git answers there, and the null device always exists.
+	verbGrafts  = gg.Verb{Name: "git-common-dir", Args: Word("rev-parse", "--git-common-dir"), Max: 4096}
 	verbShallow = gg.Verb{Name: "is-shallow", Args: Word("rev-parse", "--is-shallow-repository"), Max: 64}
 )
 
@@ -136,10 +139,14 @@ func (g Git) Cut(ctx context.Context, dir string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	file := filepath.FromSlash(strings.TrimRight(grafts, "\r\n"))
-	if !filepath.IsAbs(file) {
-		file = filepath.Join(dir, file)
+	gitDir := filepath.FromSlash(strings.TrimRight(grafts, "\r\n"))
+	if gitDir == "" {
+		return nil, errors.New("git rev-parse printed no git folder")
 	}
+	if !filepath.IsAbs(gitDir) {
+		gitDir = filepath.Join(dir, gitDir)
+	}
+	file := filepath.Join(gitDir, "info", "grafts")
 	switch _, err := os.Lstat(file); {
 	case err == nil:
 		found = append(found, "info/grafts in the git folder: git gives a commit other parents than it has, and the scan refuses it: delete the file")
