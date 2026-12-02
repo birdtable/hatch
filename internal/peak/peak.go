@@ -73,8 +73,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 // disclaimHere is whether go-proc holds a Disclaim run here: macOS's alone, which go-proc says, so no
 // system's name is read in this package.
 func disclaimHere() bool {
-	_, err := proc.Holds(proc.Cmd{Path: os.Args[0], Disclaim: true})
-	return !errors.Is(err, proc.ErrNotHeld)
+	_, err := proc.Holds(proc.Cmd{Path: os.Args[0], Timeout: time.Second, MaxOutput: 1, Disclaim: true})
+	return err == nil
 }
 
 // config is a parsed command line.
