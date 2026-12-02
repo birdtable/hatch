@@ -197,6 +197,16 @@ func TestAProofWithDriftIsRedAndNamesIt(t *testing.T) {
 	f.wantRed(code, out, errb, "the allow list of the depguard rule a-imports allows the package example.com/lib/b and the row of the layer a does not list it")
 }
 
+// A pure row whose paired code rule allows $gostd is named: the rule holds the layer to every standard package,
+// more than the row's std, which a pure row lists each exactly.
+//
+// What it costs when this fails: the lint loosens a pure layer past its reviewed row and the proof stays green.
+func TestAPureRowWhoseRuleAllowsGostdIsNamed(t *testing.T) {
+	lint := strings.Replace(consoleLint, "            - fmt\n            - os\n", "            - $gostd\n", 1)
+	wantDrift(t, driftOf(t, consoleTable(), lint),
+		"the layer pure is a pure row and the depguard rule calc-imports allows $gostd, which allows every standard package, not the row's std")
+}
+
 // A table whose rules are not named layers-<path> but are paired with the rows by their files, as go-console's
 // ui-imports is, is the same set of folders as its rows: the proof holds it, and names a rule by the name it has.
 //
