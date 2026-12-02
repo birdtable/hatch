@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/birdtable/go-files/write"
 	"github.com/birdtable/go-proc/proc"
 	"gotest.tools/gotestsum/testjson"
 )
@@ -273,7 +274,7 @@ func skippedWords(s Summary) string {
 	return out
 }
 
-const usage = `usage: hatch tests --timeout <duration> --red-when <rule> --green-word <word> --red-word <word> [--stream] [go test arguments]
+const usage = `usage: hatch tests --timeout <duration> --red-when <rule> --green-word <word> --red-word <word> [--stream] [--json <file>] [go test arguments]
   --timeout     how long the whole go test run may take, such as 10m. It is
                 required: a run with none is refused, never left without a deadline.
                 A run that reaches it is killed, tree and all, and is red.
@@ -286,6 +287,9 @@ const usage = `usage: hatch tests --timeout <duration> --red-when <rule> --green
   --stream      opt-in: print one line for each package as its pass, fail or skip event
                 arrives, such as "pass example.com/p", before the verdict line. The verdict, the
                 counts and the output of a red run are as without it.
+  --json        opt-in: after the run, write the stream go test printed to <file>, replacing it whole,
+                on a green run, a red one and one ended at --timeout (the part printed before the end).
+                A file that cannot be written is exit 2. Stdout and the exit code are as without it.
 
   A green run that skipped tests prints a line for each above the verdict line, which
   stays the last: "hatch tests: skipped <package>.<Test>: <reason>" (the reason its t.Skip
@@ -321,10 +325,11 @@ type options struct {
 	words   Words
 	hasRule bool
 	stream  bool
+	json    string
 }
 
-// split reads hatch's own flags (--timeout, --red-when, --green-word and
-// --red-word) from the front of args. Only the double-dash spelling is
+// split reads hatch's own flags (--timeout, --red-when, --green-word,
+// --red-word and --json) from the front of args. Only the double-dash spelling is
 // hatch's: -timeout is go test's own and goes through to it. It returns the
 // flags given and the go test arguments.
 func split(args []string) (options, []string, error) {
@@ -341,7 +346,7 @@ func split(args []string) (options, []string, error) {
 			}
 			o.stream, args = true, args[1:]
 			continue
-		case "--timeout", "--red-when", "--green-word", "--red-word":
+		case "--timeout", "--red-when", "--green-word", "--red-word", "--json":
 		default:
 			return o, args, nil
 		}
@@ -366,6 +371,11 @@ func split(args []string) (options, []string, error) {
 			o.words.Green = v
 		case "--red-word":
 			o.words.Red = v
+		case "--json":
+			if v == "" {
+				return options{}, nil, errors.New("--json needs a file name")
+			}
+			o.json = v
 		}
 	}
 	return o, args, nil
@@ -432,6 +442,13 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	res, err := proc.Run(ctx, cmd)
 	end()
 	var ended proc.Ended
+	if o.json != "" && (err == nil || errors.As(err, &ended)) {
+		// The stream go test printed, whole or cut at the end, goes to the file before anything is judged.
+		if werr := write.File(o.json, res.Stdout); werr != nil {
+			fmt.Fprintf(stderr, "hatch tests: --json: %v\n", werr)
+			return 2
+		}
+	}
 	switch {
 	case errors.As(err, &ended):
 		// The run was cut short: red, with what it wrote before.

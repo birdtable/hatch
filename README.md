@@ -54,6 +54,8 @@ hatch tests: <n> passed, 0 failed, 0 skipped: ship
 
 The first command is also a Go example test in this repository, so it is checked on every run.
 
+Add `--json <file>` before the Go arguments to keep the run's `go test -json` stream in a file, red or green, such as for `gotestsum tool slowest --jsonfile <file>`.
+
 ## What's inside
 
 | Command | What it does |
