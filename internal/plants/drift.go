@@ -157,8 +157,11 @@ func compare(r layers.Row, g guard, mayWant []string, module string, skip map[st
 		}
 	}
 	side("the package", want, mod)
-	if !every {
+	switch {
+	case !every:
 		side("the standard package", r.Std, std)
+	case r.Kind == layers.KindPure:
+		out = append(out, fmt.Sprintf("layers: the layer %s is a pure row and the depguard rule %s allows $gostd, which allows every standard package, not the row's std", r.Layer, g.name))
 	}
 	return out
 }

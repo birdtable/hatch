@@ -58,7 +58,7 @@ Each row's may and std are held to the allow list of its depguard rule too. A st
 **/<path>/** with !$test is the code rule of the row's package at that path, and a strict rule whose files are
 **/<path>/** alone, or that is named layers-<path>-tests, is its tests rule. The proof fails, naming the layer, the
 rule and each import on one side only, when the row's may and the rule's allow of the module's packages differ,
-or the row's std and the rule's allow of standard packages differ. A rule that allows $gostd is not held to std,
+or the row's std and the rule's allow of standard packages differ. A rule that allows $gostd is not held to std, unless its row is pure, which is named,
 and an allow of a library is not read. A row with no such rule, and a rule with no row, say nothing.
 
 Run it from the module's top: --table, --lint and --plants are paths from there, and --plants is a clean
