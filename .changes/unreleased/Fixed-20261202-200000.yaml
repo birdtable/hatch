@@ -1,4 +1,0 @@
-kind: Fixed
-body: >-
-  hatch budget on Windows no longer refuses a tier with "a descendant outlived the tier: conhost.exe" when the console host of a finished tree has ended: go-proc v0.26.0 reads a host's own handle before it counts the host as held, and the line still names what a tree really held.
-time: 2026-12-02T20:00:00Z

@@ -1,4 +1,0 @@
-kind: Security
-body: >-
-  hatch hook armed and arm now refuse a hook.<name>.command or hook.<name>.event, an include.path or an includeIf.*.path in the clone's own config or the worktree's (git 2.54 and later run such a hook beside the install, and armed answered 0 beside it), and a GIT_CONFIG_GLOBAL file whose folder is in any git work tree, a sibling worktree or another clone as well as this one, where a checkout can rewrite it.
-time: 2026-12-02T14:00:00Z

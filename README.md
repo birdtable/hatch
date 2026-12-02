@@ -142,6 +142,7 @@ hatch hook armed   # proves it: exit 0 when armed, 1 with the fix when not
 hatch asks little of your module. Its direct requirements are:
 
 - [go-proc](https://github.com/birdtable/go-proc) starts every program hatch runs, in a tree it can kill, and reads the load.
+- [go-gitrun](https://github.com/birdtable/go-gitrun) runs every git command hatch reads a repository with, as a typed verb with its own limits on time, output and what a value may hold.
 - [go-files](https://github.com/birdtable/go-files) lists a tree by handle, without following a link, reads a trusted file, places a fetched program whole, and makes a throwaway tree's fresh folder and its link to the tools.
 - [go.yaml.in/yaml/v3](https://pkg.go.dev/go.yaml.in/yaml/v3) reads the layer table for `layers`, the lint file for `hatch layers plants`, the pins file for `hatch tools`, and the Taskfile in hatch's own tests.
 - [go-testkit/taskfile](https://github.com/birdtable/go-testkit) reads the Taskfile in hatch's own tests.
