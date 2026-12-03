@@ -1,15 +1,13 @@
 package secrets
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/birdtable/hatch/internal/gitrun"
 	"github.com/birdtable/hatch/internal/gittest"
+	"github.com/birdtable/hatch/internal/testgit"
 )
 
 // recordRun runs hatch secrets with the stand-in gitleaks in its recording mode
@@ -60,16 +58,7 @@ func stagedTree(t *testing.T, dir string, argv []string) string {
 	if !ok {
 		t.Fatalf("the last log option is not a range: %v", opts)
 	}
-	p, err := gitrun.Find()
-	if err != nil {
-		t.Skip("git is not on PATH")
-	}
-	g := gitrun.Git{Path: p, Timeout: time.Minute, MaxOutput: 1 << 20}
-	res, err := g.Run(context.Background(), dir, "ls-tree", "-r", "--name-only", c)
-	if err != nil || res.Code != 0 {
-		t.Fatalf("git ls-tree of the staged commit failed: %v\n%s", err, res.Stderr)
-	}
-	return string(res.Stdout)
+	return testgit.Out(t, dir, "ls-tree", "-r", "--name-only", c)
 }
 
 // The log options hatch hands gitleaks, in each of the three modes, hold the

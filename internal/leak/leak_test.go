@@ -217,7 +217,7 @@ func TestTheGitleaksPinIsTheBaseRefsNotTheBranchs(t *testing.T) {
 	write("gitleaks.mod", "module planted\n\nreplace x => ./mine\n")
 	write("gitleaks.sum", "planted sum\n")
 	git(t, dir, "commit", "-q", "-m", "plant")
-	r := &runner{ctx: context.Background(), git: gitrun.Git{Path: mustGit(t), Timeout: time.Minute, MaxOutput: 1 << 24}, top: dir, baseRef: "refs/remotes/origin/main"}
+	r := &runner{ctx: context.Background(), git: openGit(t), top: dir, baseRef: "refs/remotes/origin/main"}
 	out := t.TempDir()
 	mod, err := r.pinFrom(out)
 	if err != nil {
@@ -234,13 +234,17 @@ func TestTheGitleaksPinIsTheBaseRefsNotTheBranchs(t *testing.T) {
 	}
 }
 
-func mustGit(t *testing.T) string {
+// openGit is the git of a runner under test, with the output cap the tests need.
+func openGit(t *testing.T) gitrun.Git {
 	t.Helper()
-	p, err := exec.LookPath("git")
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not on PATH")
+	}
+	g, err := gitrun.Open(time.Minute, 1<<24)
 	if err != nil {
 		t.Skip("git is not on PATH")
 	}
-	return p
+	return g
 }
 
 // The scanner is built in a folder of its own: a pushed tree with a vendor/ at the pin's module path is not what is
@@ -271,7 +275,7 @@ func TestTheScannerIsBuiltFromTheBaseRefsPinAndNotTheTreesVendor(t *testing.T) {
 	put("vendor/example.com/gitleaks/main.go", "package main\n\nfunc main() { println(\"vendored program\") }\n")
 	git(t, dir, "commit", "-q", "-m", "pin and a vendor")
 	git(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
-	r := &runner{ctx: context.Background(), git: gitrun.Git{Path: mustGit(t), Timeout: time.Minute, MaxOutput: 1 << 24}, top: dir, baseRef: "refs/remotes/origin/main", timeout: time.Minute,
+	r := &runner{ctx: context.Background(), git: openGit(t), top: dir, baseRef: "refs/remotes/origin/main", timeout: time.Minute,
 		environ: append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off")}
 	// The tree's own go.mod declares the tool, so a build in the tree would find it.
 	bin, err := r.gitleaks()
@@ -306,7 +310,7 @@ func repoWithConfig(t *testing.T, base, pushed string) string {
 
 func configRunner(t *testing.T, dir string) *runner {
 	t.Helper()
-	return &runner{ctx: context.Background(), git: gitrun.Git{Path: mustGit(t), Timeout: time.Minute, MaxOutput: 1 << 24}, top: dir, baseRef: "refs/remotes/origin/main", timeout: time.Minute}
+	return &runner{ctx: context.Background(), git: openGit(t), top: dir, baseRef: "refs/remotes/origin/main", timeout: time.Minute}
 }
 
 // A root .gitleaks.toml at the base ref is the scan's config, and a base with none gives no config.

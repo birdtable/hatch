@@ -192,19 +192,17 @@ func TestACleanRunPrintsItsCounts(t *testing.T) {
 	}
 }
 
-// A gap, pinned as it is, not a rule: a list outside the tree, reached
-// through a link outside the tree to a link inside it that leads back out, is
-// read today. The link in the tree is one a commit can change, so it should
-// be refused, and is not yet: go-files' confine.Resolve hands out only the
-// folder it ends in, not the folders it passes. The follow-up asks go-files
-// for every folder it passes and holds each to the tree's top; it turns these
-// two rows to exit 2 and renames this test. Spelled through the tree itself,
-// the same link is refused already, and that row is held here too.
+// A list outside the tree, reached through a link outside the tree to a link
+// inside it that leads back out, is refused: the link in the tree is one a
+// commit can change, so it would pick which file is read as the list. The
+// walk of the path hands out each folder it passes, each link's own folder
+// included, and each is held to the tree's top. Spelled through the tree
+// itself, the same link is refused too, and that row is held here as well.
 //
-// What it costs while this holds: a commit that rewrites the link in the tree
+// What it costs when this fails: a commit that rewrites the link in the tree
 // picks which file is read as the list, so an empty one passes every scan of
 // a caller that names the list by such a path.
-func TestALinkInTheTreeReachedFromOutsideIsNotYetRefused(t *testing.T) {
+func TestALinkInTheTreeReachedFromOutsideIsRefused(t *testing.T) {
 	dir := repo(t)
 	ls, _ := HashLines(wordOne, false)
 	out := t.TempDir()
@@ -233,8 +231,8 @@ func TestALinkInTheTreeReachedFromOutsideIsNotYetRefused(t *testing.T) {
 		"through a link to the link in the tree":   filepath.Join(outside, "l3", "list"),
 	} {
 		code, out2 := runNames(t, "", "--list", p, "--dir", dir, "--tree")
-		if code != 0 || !strings.Contains(out2, "no name found") {
-			t.Errorf("%s: exit %d, want 0 as today, read past the gap:\n%s", name, code, out2)
+		if code != 2 || !strings.Contains(out2, "the list lies inside the work tree") {
+			t.Errorf("%s: exit %d, want 2 and the list inside the tree:\n%s", name, code, out2)
 		}
 	}
 }

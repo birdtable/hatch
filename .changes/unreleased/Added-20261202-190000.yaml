@@ -1,4 +1,0 @@
-kind: Added
-body: >-
-  hatch layers plants holds each layer row's may and std to the allow list of its depguard rule, a rule paired with the row by its files (**/<path>/**, with or without !$test) and not by its name: it fails, naming the layer, the rule and each import on one side only, when the two disagree. A row with no such rule, and a rule with no row, say nothing.
-time: 2026-12-02T19:00:00Z

@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	gg "github.com/birdtable/go-gitrun/gitrun"
 	"github.com/birdtable/hatch/internal/gitrun"
 )
 
@@ -91,7 +92,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, usage)
 		return exitUsage
 	}
-	gp, err := gitrun.Find()
+	g, err := gitrun.Open(gitTime, gitMax)
 	if errors.Is(err, gitrun.ErrNoGit) {
 		fmt.Fprintln(stderr, "hatch size:", err)
 		return exitNoGit
@@ -100,18 +101,24 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "hatch size:", err)
 		return exitUsage
 	}
-	g := gitrun.Git{Path: gp, Timeout: gitTime, MaxOutput: gitMax}
 	return count(ctx, g, *dir, *ceiling, *byModule, skip, stdout, stderr)
 }
 
 // listed is the files git knows in dir that match the pathspec words, less the excludes, as slash paths from dir.
 func listed(ctx context.Context, g gitrun.Git, dir string, words, skip []string) ([]string, error) {
-	args := []string{"ls-files", "-z", "--cached", "--others", "--exclude-standard", "--"}
-	args = append(args, words...)
+	specs := slices.Clone(words)
 	for _, s := range skip {
-		args = append(args, ":(exclude)"+s)
+		specs = append(specs, ":(exclude)"+s)
 	}
-	out, err := g.Out(ctx, dir, args...)
+	v := gg.Verb{Name: "list-files", Args: gitrun.Word("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--"), Max: gitrun.MaxListing}
+	for range specs {
+		v.Args = append(v.Args, gg.Slot(gitrun.Spec))
+	}
+	vals, err := gitrun.Values(gitrun.Spec, specs...)
+	if err != nil {
+		return nil, err
+	}
+	out, err := g.Do(ctx, dir, v, vals...)
 	if err != nil {
 		return nil, err
 	}

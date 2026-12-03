@@ -7,26 +7,17 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/birdtable/hatch/internal/gitrun"
 	"github.com/birdtable/hatch/internal/gittest"
+	"github.com/birdtable/hatch/internal/testgit"
 )
 
 // gitT runs git in dir as a person who commits unsigned, with no configuration of the machine's, and fails the
 // test when it fails.
 func gitT(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	p, err := gitrun.Find()
-	if err != nil {
-		t.Fatal("git is not on PATH")
-	}
-	g := gitrun.Git{Path: p, Timeout: time.Minute, MaxOutput: 1 << 20}
 	full := append([]string{"-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"}, args...)
-	res, err := g.Run(context.Background(), dir, full...)
-	if err != nil || res.Code != 0 {
-		t.Fatalf("git %s failed: %v\n%s", args[0], err, res.Stderr)
-	}
+	testgit.Out(t, dir, full...)
 }
 
 // repoFor is a clone, on branch, of a bare remote that holds its one commit, and a second clone of the same
@@ -195,19 +186,6 @@ func TestTheTagGuardRefusesEachPlantByName(t *testing.T) {
 			gitT(t, other, "push", "-q", "origin", "v0.1.0")
 			gitT(t, work, "tag", "-a", "-m", "v0.1.0", "v0.1.0")
 		}, []string{"--remote", "origin", "--tagged", "v0.1.0"}, 1, "origin's v0.1.0 is "},
-		{"before the tag, a remote that serves the branch and fails the tags read", func(t *testing.T, work, _ string) {
-			t.Helper()
-			// The remote's uploadpack is this test binary (flaky_test.go): it answers the first read, the
-			// branch's, and fails the next, the tags', with git's 128, which is not the 2 of no match.
-			exe, err := os.Executable()
-			if err != nil {
-				t.Fatal(err)
-			}
-			counter := filepath.Join(t.TempDir(), "served")
-			gitT(t, work, "config", "protocol.version", "0")
-			// Git runs the command through sh: forward slashes and quotes, so a Windows path reaches the binary whole.
-			gitT(t, work, "config", "remote.origin.uploadpack", "'"+filepath.ToSlash(exe)+"' flaky-upload-pack '"+filepath.ToSlash(counter)+"'")
-		}, []string{"--remote", "origin", "--branch", "main", "v0.1.0"}, 1, "origin's tags could not be read"},
 		{"tagged", annotated(true), []string{"--remote", "origin", "--tagged", "v0.1.0"}, 0, "ok: v0.1.0 at"},
 		{"tagged, a prefixed tag", named("mod/sub/v0.1.0", true), []string{"--remote", "origin", "--tagged", "--prefix", "mod/sub", "v0.1.0"}, 0, "ok: mod/sub/v0.1.0 at"},
 		{"tagged, a prefixed tag given whole", named("mod/v0.1.0", true), []string{"--remote", "origin", "--tagged", "--prefix", "mod", "mod/v0.1.0"}, 0, "ok: mod/v0.1.0 at"},

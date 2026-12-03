@@ -78,6 +78,7 @@ Add `--json <file>` before the Go arguments to keep the run's `go test -json` st
 | `hatch size` | Counts the non-test Go lines of the files git knows (tracked, or untracked and not ignored) and is red above the ceiling you name. `--exclude` takes a git pathspec, `--by-module` adds a line for each `go.mod`. The number is yours: hatch holds none. |
 | `hatch fmt` | Runs `gofmt -l` and is red on each file it would change. |
 | `hatch each` | Runs one command once for each system you name, all together, with `GOOS` and `GOARCH` set, each system's output held and written whole when it ends, and a line for each: ok or red. The systems and the program are yours. |
+| `hatch peak` | Runs a program and reports the memory peak of the set it starts, or samples a running process by `--pid` against a limit: the program, every process it starts, and on macOS the helpers of an app (WebKit's WebContent among them), each process name's own peak, and the limit as within or over. Exits 1 over the limit. |
 | `hatch census` | Lists every identifier of the standard library that differs by system, for the `go` on PATH, one line each with why. A report, not a gate. |
 | `hatch apigate` | Holds a module's public API on macOS, Linux and Windows, from one host: what differs between the systems, the breaks since the last tag and the marks, each against its file in `api/`. |
 | `hatch layers plants` | Proves a module's layer rows are red. Planted packages, one folder for each row, each import what their row forbids and say so in a `// want <rule>` comment; the linter, with depguard alone, lints them, and each issue's file, line and rule must be those of the want lines, no more and no fewer. The table's rows, the lint file's `layers-<path>` rules and the planted folders must name the same folders. With `--system` it then lints the whole module on each system, as `hatch each` does. The table, the rows and the linter are yours. |
@@ -141,6 +142,7 @@ hatch hook armed   # proves it: exit 0 when armed, 1 with the fix when not
 hatch asks little of your module. Its direct requirements are:
 
 - [go-proc](https://github.com/birdtable/go-proc) starts every program hatch runs, in a tree it can kill, and reads the load.
+- [go-gitrun](https://github.com/birdtable/go-gitrun) runs every git command hatch reads a repository with, as a typed verb with its own limits on time, output and what a value may hold.
 - [go-files](https://github.com/birdtable/go-files) lists a tree by handle, without following a link, reads a trusted file, places a fetched program whole, and makes a throwaway tree's fresh folder and its link to the tools.
 - [go.yaml.in/yaml/v3](https://pkg.go.dev/go.yaml.in/yaml/v3) reads the layer table for `layers`, the lint file for `hatch layers plants`, the pins file for `hatch tools`, and the Taskfile in hatch's own tests.
 - [go-testkit/taskfile](https://github.com/birdtable/go-testkit) reads the Taskfile in hatch's own tests.

@@ -186,15 +186,13 @@ func refusal(err error) string {
 
 // checkoutTop is the top of the git checkout the working folder is in, the default root.
 func checkoutTop(ctx context.Context, stderr io.Writer) (string, int) {
-	gitPath, err := gitrun.Find()
+	g, err := gitrun.Open(gitTimeout, 1<<20)
 	if err != nil {
 		fmt.Fprintln(stderr, "hatch writes: git is not on PATH, and no --root was given")
 		return "", exitNoGit
 	}
-	g := gitrun.Git{Path: gitPath, Timeout: gitTimeout, MaxOutput: 1 << 20}
-	out, err := g.Out(ctx, ".", "rev-parse", "--show-toplevel")
-	if top := strings.TrimSpace(out); err == nil && top != "" {
-		return filepath.FromSlash(top), exitGreen
+	if top, err := g.Top(ctx, "."); err == nil && top != "" {
+		return top, exitGreen
 	}
 	fmt.Fprintln(stderr, "hatch writes: the working folder is in no git checkout: give --root")
 	return "", exitUsage

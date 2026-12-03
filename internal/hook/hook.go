@@ -9,9 +9,9 @@
 // then runs its own push check, so a library changes it by moving its pin.
 //
 // Built on: the standard library, go-proc's proc.Run (the task and go env,
-// each killed tree and all at its bounds), internal/gitrun (every git read,
-// with gitenv.Env over proc.Bare and gitenv.ReadArgs, and the throwaway
-// tree's git worktree add and remove and merge-tree), and go-files'
+// each killed tree and all at its bounds), internal/gitrun (every git call, through
+// go-gitrun's typed verbs, the throwaway tree's worktree removal and
+// merge-tree among them), and go-files'
 // appdirs.Temp, confine.MkdirFresh and confine.LinkFolder (the throwaway
 // tree's fresh folder and its link to --tools).
 // Adds: git's pre-push ref lines read, a push that only deletes passed, the
@@ -43,6 +43,7 @@ import (
 	"strings"
 	"time"
 
+	gg "github.com/birdtable/go-gitrun/gitrun"
 	"github.com/birdtable/go-proc/proc"
 
 	"github.com/birdtable/hatch/internal/gitrun"
@@ -344,11 +345,11 @@ func newHook(ctx context.Context, c call, dir string, environ []string, stdout, 
 		}
 		return nil, exitRefused
 	}
-	gp, err := gitrun.Find()
+	g, err := gitrun.Open(readTimeout, readMaxBytes)
 	if err != nil {
 		return refuse(err)
 	}
-	h := &hook{c: c, git: gitrun.Git{Path: gp, Timeout: readTimeout, MaxOutput: readMaxBytes}, stdout: stdout, stderr: stderr}
+	h := &hook{c: c, git: g, stdout: stdout, stderr: stderr}
 	if h.top, err = h.git.Top(ctx, dir); err != nil {
 		return refuse(fmt.Errorf("no work tree: %w", err))
 	}
@@ -400,17 +401,14 @@ func newHook(ctx context.Context, c call, dir string, environ []string, stdout, 
 // value is from the top of the tree; one that leads out of it, or names the
 // home with ~, holds no file the tree can carry.
 func (h *hook) ownFile(ctx context.Context) (string, error) {
-	res, err := h.git.Run(ctx, h.top, "config", "--show-scope", "--get-all", "core.hooksPath")
+	paths, err := h.git.R.HooksPaths(ctx, h.top)
 	if err != nil {
 		return "", fmt.Errorf("git cannot name its hooks folder: %w", err)
 	}
-	if res.Code != 0 && res.Code != 1 {
-		return "", fmt.Errorf("git config of core.hooksPath exited %d: %s", res.Code, strings.TrimSpace(string(res.Stderr)))
-	}
 	dir := ""
-	for _, line := range strings.Split(strings.TrimRight(string(res.Stdout), "\r\n"), "\n") {
-		if scope, v, ok := strings.Cut(strings.TrimRight(line, "\r"), "\t"); ok && scope != "command" {
-			dir = v
+	for _, p := range paths {
+		if p.Scope != gg.ScopeCommand {
+			dir = p.Value
 		}
 	}
 	if dir == "" || strings.HasPrefix(dir, "~") {
@@ -437,7 +435,7 @@ func (h *hook) ownFile(ctx context.Context) (string, error) {
 	if !local(rel) {
 		return "", nil
 	}
-	tracked, err := h.out(ctx, "ls-files", "--", rel)
+	tracked, err := h.git.Read(ctx, h.top, []string{"ls-files", "--"}, gitrun.Spec, rel)
 	if err != nil {
 		return "", err
 	}
@@ -528,7 +526,7 @@ func (h *hook) prePush(ctx context.Context, stdin io.Reader) int {
 		// top, or under --isolated on HEAD in a throwaway tree.
 		if !h.c.isolated {
 			p.here = true
-		} else if head, err := h.out(ctx, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"); err != nil {
+		} else if head, err := h.git.Commit(ctx, h.top, "HEAD"); err != nil {
 			fmt.Fprintf(h.stderr, "hatch hook pre-push: refused: git gave no ref line and there is no HEAD to run --isolated on\n")
 			return exitRefused
 		} else {
@@ -575,16 +573,16 @@ func (p *pushed) addRef(key, local, remote, name string) {
 func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 	p := pushed{full: "0", refs: map[string]string{}}
 	keyOf := map[string]string{} // a tree's key in p.refs
-	head, err := h.out(ctx, "rev-parse", "--verify", "--quiet", "HEAD^{tree}")
+	head, err := h.git.Read(ctx, h.top, []string{"rev-parse", "--verify", "--quiet", "--end-of-options"}, gitrun.Expr, "HEAD^{tree}")
 	if err != nil {
 		head = ""
 	}
 	head = strings.TrimSpace(head)
-	status, err := h.out(ctx, "status", "--porcelain", "--untracked-files=all")
+	status, err := h.git.R.Status(ctx, h.top)
 	if err != nil {
 		return p, err
 	}
-	clean := strings.TrimSpace(status) == ""
+	clean := status.Staged+status.Changed+status.Untracked+status.Unmerged == 0
 	hidden, err := h.hidden(ctx)
 	if err != nil {
 		return p, err
@@ -604,11 +602,11 @@ func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 		}
 		obj := sha
 		// An annotated tag is pushed as its tag object, whose sha is no commit: read the commit it names.
-		peeled, err := h.out(ctx, "rev-parse", "--verify", sha+"^{commit}")
+		peeled, err := h.git.Commit(ctx, h.top, sha)
 		if err != nil {
 			return p, fmt.Errorf("the pushed object %s of %s is no commit and names none: %w", sha, ref, err)
 		}
-		sha = strings.TrimSpace(peeled)
+		sha = peeled
 		// The task and leak are given the object pushed (an annotated tag's own text is read by leak), and this
 		// hook reads the commit it names for its own checks.
 		if hidden != "" {
@@ -620,7 +618,7 @@ func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 		if err := h.mergeable(ctx, sha, &into); err != nil {
 			return p, err
 		}
-		tree, err := h.out(ctx, "rev-parse", "--verify", sha+"^{tree}")
+		tree, err := h.git.Read(ctx, h.top, []string{"rev-parse", "--verify", "--end-of-options"}, gitrun.Expr, sha+"^{tree}")
 		if err != nil {
 			return p, err
 		}
@@ -656,7 +654,7 @@ func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 // case and a skip-worktree one S (s for both). A sparse checkout sets
 // skip-worktree too, and its work tree is not the pushed tree either.
 func (h *hook) hidden(ctx context.Context) (string, error) {
-	out, err := h.out(ctx, "ls-files", "-v", "-z")
+	out, err := h.git.Read(ctx, h.top, []string{"ls-files", "-v", "-z"}, gitrun.Spec)
 	if err != nil {
 		return "", fmt.Errorf("git cannot list the index's flags: %w", err)
 	}
@@ -681,7 +679,7 @@ func (h *hook) hidden(ctx context.Context) (string, error) {
 // build from). readonly is appended to the GOFLAGS env holds, never in its
 // place, and go takes the last -mod it is given.
 func (h *hook) goBuild(ctx context.Context, dir string, env []string) ([]string, error) {
-	out, err := h.git.Out(ctx, dir, "ls-files", "-z", "--", "go.work", "vendor/modules.txt")
+	out, err := h.git.Read(ctx, dir, []string{"ls-files", "-z", "--"}, gitrun.Spec, "go.work", "vendor/modules.txt")
 	if err != nil {
 		return nil, fmt.Errorf("git cannot say whether go.work and vendor/modules.txt are tracked: %w", err)
 	}
@@ -730,34 +728,27 @@ func fullSha(s string) bool {
 }
 
 // sameSources is nil when sha carries the hook sources as the work tree holds
-// them, which is what runs: git diff --quiet exits 1 on a difference, and any
-// other code but 0 is refused too.
+// them, which is what runs: go-gitrun's WorkDiffers answers whether they
+// differ, and any error is refused too.
 func (h *hook) sameSources(ctx context.Context, sha string) error {
-	res, err := h.git.Run(ctx, h.top, append([]string{"diff", "--quiet", "--no-ext-diff", "--no-textconv", sha, "--"}, h.c.sources...)...)
+	differs, err := h.git.R.WorkDiffers(ctx, h.top, sha, h.c.sources)
 	switch {
 	case err != nil:
 		return fmt.Errorf("git diff of the hook sources: %w", err)
-	case res.Code == 1:
+	case differs:
 		return fmt.Errorf("%s carries hook sources (%s) that differ from the ones that run here, so push from a checkout of it (its hook differs)",
 			h.short(ctx, sha), strings.Join(h.c.sources, ", "))
-	case res.Code != 0:
-		return fmt.Errorf("git diff of the hook sources exited %d, so whether %s carries them is unknown", res.Code, h.short(ctx, sha))
 	}
 	return nil
 }
 
 // short is sha's short name, or sha when git gives none.
 func (h *hook) short(ctx context.Context, sha string) string {
-	out, err := h.out(ctx, "rev-parse", "--short", sha)
+	out, err := h.git.Read(ctx, h.top, []string{"rev-parse", "--short", "--end-of-options"}, gitrun.Expr, sha)
 	if err != nil {
 		return sha
 	}
 	return strings.TrimSpace(out)
-}
-
-// out is gitrun's Out at the top of the tree.
-func (h *hook) out(ctx context.Context, args ...string) (string, error) {
-	return h.git.Out(ctx, h.top, args...)
 }
 
 // runTask runs the task, its program found as program, in dir with env, by

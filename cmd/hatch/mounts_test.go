@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/birdtable/go-proc/proc"
-	"github.com/birdtable/hatch/internal/gitrun"
 	"github.com/birdtable/hatch/internal/gittest"
 	"github.com/birdtable/hatch/internal/names"
+	"github.com/birdtable/hatch/internal/testgit"
 )
 
 // mountRow is one HATCH_MOUNTS value, and what hatch names makes of it.
@@ -36,20 +36,13 @@ var unixMountRows func(t *testing.T) []mountRow
 // hardened /home is, is refused on every run with no way to name the mount,
 // or a wrong setting is passed over and the run reads as if none were given.
 func TestHatchNamesReadsTheTrustedMountsFromHatchMounts(t *testing.T) {
-	gp, err := gitrun.Find()
-	if err != nil {
-		t.Skip("git is not on PATH")
-	}
-	git := gitrun.Git{Path: gp, Timeout: time.Minute, MaxOutput: 1 << 20}
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("clean\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	gittest.Init(t, dir, "-b", "main")
 	for _, args := range [][]string{{"add", "a.txt"}, {"-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "first"}} {
-		if _, err := git.Out(context.Background(), dir, args...); err != nil {
-			t.Fatalf("git %s: %v", args[0], err)
-		}
+		testgit.Out(t, dir, args...)
 	}
 	ls, err := names.HashLines("quillfax", false)
 	if err != nil {

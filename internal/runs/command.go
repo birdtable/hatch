@@ -136,17 +136,16 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 // relative to it, and the module's path from its go.mod. A folder that holds a
 // go.mod of its own is another module, left out.
 func readModule(ctx context.Context, root string) (map[string][]byte, string, error) {
-	gp, err := gitrun.Find()
+	g, err := gitrun.Open(gitTimeout, gitMaxBytes)
 	if err != nil {
 		return nil, "", err
 	}
-	g := gitrun.Git{Path: gp, Timeout: gitTimeout, MaxOutput: gitMaxBytes}
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return nil, "", err
 	}
 	// git lists the tracked files under root, relative to it.
-	paths, err := g.TrackedPaths(ctx, abs)
+	paths, err := g.Paths(ctx, abs)
 	if err != nil {
 		return nil, "", err
 	}

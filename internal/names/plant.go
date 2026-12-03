@@ -84,7 +84,7 @@ func prove() error {
 }
 
 // patchOf is a one-file patch that adds line, in the shape git log -p
-// prints with the arguments patchArgs gives.
+// prints, as go-gitrun's CommitPatch answers it.
 func patchOf(path, line string) string {
 	return "diff --git a/" + path + " b/" + path + "\n--- /dev/null\n+++ b/" + path + "\n@@ -0,0 +1 @@\n" + line + "\n"
 }

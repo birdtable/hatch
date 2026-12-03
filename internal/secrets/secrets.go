@@ -3,8 +3,8 @@
 // over the work tree, and is green only when gitleaks ran, scanned what was
 // asked and found nothing. A run that names no mode is a usage error.
 //
-// Built on: the standard library, internal/gitrun (every git call, through
-// go-proc's proc.Run with gitenv.Env and gitenv.ReadArgs) and go-proc's
+// Built on: the standard library, internal/gitrun (each git call but the
+// three scope reads in its legacy.go, through go-gitrun's verbs) and go-proc's
 // proc.Run, which starts gitleaks.
 // Adds: the guards gitleaks leaves to its caller. gitleaks v8.30.1 exits 0
 // on a repository with no commit, and on one whose config sets format.pretty,
@@ -63,6 +63,7 @@ import (
 	"time"
 
 	"github.com/birdtable/go-gitrun/gitenv"
+	gg "github.com/birdtable/go-gitrun/gitrun"
 	"github.com/birdtable/go-proc/proc"
 
 	"github.com/birdtable/hatch/internal/gitrun"
@@ -216,12 +217,14 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 		fmt.Fprintf(stderr, "hatch secrets: red: "+format+"\n", a...)
 		return exitRed
 	}
-	gp, err := gitrun.Find()
+	g, err := gitrun.Open(gitTimeout, 1<<20)
 	if err != nil {
 		fmt.Fprintf(stderr, "hatch secrets: %v\n", err)
-		return exitNoGit
+		if errors.Is(err, gitrun.ErrNoGit) {
+			return exitNoGit
+		}
+		return exitRed
 	}
-	g := gitrun.Git{Path: gp, Timeout: gitTimeout, MaxOutput: 1 << 20}
 	top, err := g.Top(ctx, dir)
 	if err != nil {
 		return red("the folder is not in a git work tree, or git could not read it: %v", gitrun.Bare(err))
@@ -473,30 +476,26 @@ func rulesKept(ctx context.Context, g gitrun.Git, top, attrs string, scope []str
 // nothing is changed. It is an object and no more: no ref, stash or work tree
 // moves. A reason is why it cannot be made.
 func treeCommit(ctx context.Context, g gitrun.Git, top string) (string, string) {
-	res, err := g.Run(ctx, top, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-	if err != nil {
+	if _, err := g.Commit(ctx, top, "HEAD"); errors.Is(err, gitrun.ErrNoCommit) {
+		return "", "git reports no commit in this repository, so there is no work tree to record"
+	} else if err != nil {
 		return "", "git could not read HEAD: " + gitrun.Bare(err).Error()
 	}
-	if res.Code != 0 {
-		return "", "git reports no commit in this repository, so there is no work tree to record"
+	if g.R == nil {
+		return "", "the Git has no go-gitrun: make it with gitrun.Open"
 	}
-	ident := []string{"-c", "user.name=hatch", "-c", "user.email=hatch@localhost", "-c", "commit.gpgsign=false"}
-	res, err = g.Run(ctx, top, append(ident, "stash", "create")...)
+	from, err := g.R.Snapshot(ctx, top)
 	if err != nil {
 		return "", "git could not record the work tree: " + gitrun.Bare(err).Error()
 	}
-	if res.Code != 0 {
-		return "", "git could not record the work tree (git stash create), so it cannot be scanned"
-	}
-	from := strings.TrimSpace(string(res.Stdout))
 	if from == "" {
 		from = "HEAD"
 	}
-	t, err := g.Out(ctx, top, "rev-parse", "--verify", "--end-of-options", from+"^{tree}")
+	t, err := g.Read(ctx, top, []string{"rev-parse", "--verify", "--end-of-options"}, gitrun.Expr, from+"^{tree}")
 	if err != nil {
 		return "", "git could not read the work tree's tree: " + gitrun.Bare(err).Error()
 	}
-	c, err := g.Out(ctx, top, append(ident, "commit-tree", strings.TrimSpace(t), "-m", "hatch secrets: the work tree")...)
+	c, err := g.R.CommitTree(ctx, top, strings.TrimSpace(t), "", "hatch secrets: the work tree")
 	if err != nil {
 		return "", "git could not make the commit of the work tree: " + gitrun.Bare(err).Error()
 	}
@@ -508,37 +507,30 @@ func treeCommit(ctx context.Context, g gitrun.Git, top string) (string, string) 
 // work tree moves, and the object is left for git gc. A reason is why it
 // cannot be made, an unmerged index among them.
 func stagedCommit(ctx context.Context, g gitrun.Git, top string) (string, string) {
-	head := ""
-	if res, err := g.Run(ctx, top, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"); err != nil {
+	head, err := g.Commit(ctx, top, "HEAD")
+	if errors.Is(err, gitrun.ErrNoCommit) {
+		head = ""
+	} else if err != nil {
 		return "", "git could not read HEAD: " + gitrun.Bare(err).Error()
-	} else if res.Code == 0 {
-		head = strings.TrimSpace(string(res.Stdout))
 	}
 	// write-tree is the one call that reads the index the caller names: a
 	// hook of git commit -a or git commit <path> is handed another file than
 	// .git/index. It takes that file's lock and writes its cache tree back.
-	res, err := g.RunIndex(ctx, top, callerIndex(ctx, g, top), "write-tree")
-	if err != nil {
-		return "", "git could not write the index as a tree: " + gitrun.Bare(err).Error()
+	if g.R == nil {
+		return "", "the Git has no go-gitrun: make it with gitrun.Open"
 	}
-	if res.Code != 0 {
-		if bytes.Contains(res.Stderr, []byte("lock")) {
+	tree, err := g.R.WriteTree(ctx, top, callerIndex(ctx, g, top))
+	if err != nil {
+		if ex, ok := errors.AsType[*gg.Exited](err); ok && bytes.Contains(ex.Stderr, []byte("lock")) {
 			return "", "git could not write the index as a tree because its lock is held by another git (is GIT_INDEX_FILE the index being committed?), so the staged change cannot be read"
 		}
-		return "", "git could not write the index as a tree (an unmerged path?), so the staged change cannot be read"
+		return "", "git could not write the index as a tree (an unmerged path?), so the staged change cannot be read: " + gitrun.Bare(err).Error()
 	}
-	args := []string{"-c", "user.name=hatch", "-c", "user.email=hatch@localhost", "-c", "commit.gpgsign=false", "commit-tree", strings.TrimSpace(string(res.Stdout)), "-m", "hatch secrets: the staged change"}
-	if head != "" {
-		args = append(args, "-p", head)
-	}
-	res, err = g.Run(ctx, top, args...)
+	c, err := g.R.CommitTree(ctx, top, strings.TrimSpace(tree), head, "hatch secrets: the staged change")
 	if err != nil {
 		return "", "git could not make the commit of the staged change: " + gitrun.Bare(err).Error()
 	}
-	if res.Code != 0 {
-		return "", "git could not make the commit of the staged change"
-	}
-	c := strings.TrimSpace(string(res.Stdout))
+	c = strings.TrimSpace(c)
 	if head == "" {
 		return c, ""
 	}
@@ -549,12 +541,14 @@ func stagedCommit(ctx context.Context, g gitrun.Git, top string) (string, string
 // none: git rev-parse --verify of <ref>^{commit}, after --end-of-options, so
 // a ref that starts with a dash is read as a name.
 func refCommit(ctx context.Context, g gitrun.Git, top, ref string) (string, string) {
-	res, err := g.Run(ctx, top, "rev-parse", "--verify", "--quiet", "--end-of-options", ref+"^{commit}")
-	if err != nil {
+	c, err := g.Commit(ctx, top, ref)
+	if _, exited := gitrun.Code(err); exited {
+		err = gitrun.ErrNoCommit
+	}
+	if err != nil && !errors.Is(err, gitrun.ErrNoCommit) {
 		return "", "git could not read the ref: " + gitrun.Bare(err).Error()
 	}
-	c := strings.TrimSpace(string(res.Stdout))
-	if res.Code != 0 || c == "" || strings.ContainsAny(c, " \t\n-") {
+	if err != nil || c == "" || strings.ContainsAny(c, " \t\n-") {
 		return "", fmt.Sprintf("git knows no commit named %q, so there is no history to scan", ref)
 	}
 	return c, ""
@@ -580,11 +574,11 @@ func callerIndex(ctx context.Context, g gitrun.Git, top string) string {
 	if err != nil {
 		return ""
 	}
-	res, err := g.Run(ctx, top, "rev-parse", "--absolute-git-dir")
-	if err != nil || res.Code != 0 {
+	out, err := g.Read(ctx, top, []string{"rev-parse", "--absolute-git-dir"}, gitrun.Expr)
+	if err != nil {
 		return ""
 	}
-	folder, err := filepath.EvalSymlinks(strings.TrimSpace(string(res.Stdout)))
+	folder, err := filepath.EvalSymlinks(strings.TrimSpace(out))
 	if err != nil || filepath.Dir(file) != folder {
 		return ""
 	}
@@ -632,14 +626,14 @@ func rangeCount(ctx context.Context, g gitrun.Git, top, tree, rng string) (int, 
 // history is why the repository's history cannot be scanned, or "": git
 // reports no commit, or its config sets format.pretty.
 func history(ctx context.Context, g gitrun.Git, top string) string {
-	res, err := g.Run(ctx, top, "rev-list", "--count", "HEAD")
+	out, err := g.Read(ctx, top, []string{"rev-list", "--count", "--end-of-options"}, gitrun.Expr, "HEAD")
+	if _, exited := gitrun.Code(err); exited {
+		return "git reports no commit in this repository"
+	}
 	if err != nil {
 		return "git could not count the commits: " + gitrun.Bare(err).Error()
 	}
-	if res.Code != 0 {
-		return "git reports no commit in this repository"
-	}
-	if n, err := strconv.Atoi(strings.TrimSpace(string(res.Stdout))); err != nil || n < 1 {
+	if n, err := strconv.Atoi(strings.TrimSpace(out)); err != nil || n < 1 {
 		return "git reports no commit in this repository"
 	}
 	return formatPretty(ctx, g, top)
@@ -650,18 +644,17 @@ func history(ctx context.Context, g gitrun.Git, top string) string {
 func formatPretty(ctx context.Context, g gitrun.Git, top string) string {
 	// format.pretty set: gitleaks reads git's log in that format, reads no
 	// commit, and exits 0. git config exits 1 when the key is unset.
-	cfg, err := g.Run(ctx, top, "config", "--get-all", "format.pretty")
+	if g.R == nil {
+		return "the Git has no go-gitrun: make it with gitrun.Open"
+	}
+	set, err := g.R.FormatPretty(ctx, top)
 	if err != nil {
-		return "git could not read its configuration: " + gitrun.Bare(err).Error()
+		return "git could not read its configuration, so format.pretty cannot be ruled out: " + gitrun.Bare(err).Error()
 	}
-	switch cfg.Code {
-	case 1:
-		return ""
-	case 0:
+	if set {
 		return "the repository's config sets format.pretty, which makes gitleaks v8.30.1 read no commit and exit 0: unset it"
-	default:
-		return "git could not read its configuration, so format.pretty cannot be ruled out"
 	}
+	return ""
 }
 
 // find is the gitleaks the caller names: a path as it is, or a name looked up
@@ -711,14 +704,14 @@ const (
 // there is none: a git older than 2.42 has no GIT_ATTR_SOURCE, and a scan
 // without it would read the branch's own .gitattributes.
 func attrTree(ctx context.Context, g gitrun.Git, top string) (string, error) {
-	v, err := g.Out(ctx, top, "--version")
+	v, err := g.Read(ctx, top, []string{"version"}, gitrun.Expr)
 	if err != nil {
 		return "", fmt.Errorf("git's version cannot be read: %w", gitrun.Bare(err))
 	}
 	if err := checkGitVersion(v); err != nil {
 		return "", err
 	}
-	f, err := g.Out(ctx, top, "rev-parse", "--show-object-format")
+	f, err := g.Read(ctx, top, []string{"rev-parse", "--show-object-format"}, gitrun.Expr)
 	if err != nil {
 		return "", fmt.Errorf("git's object format cannot be read: %w", gitrun.Bare(err))
 	}

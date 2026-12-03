@@ -1,6 +1,6 @@
 // Package gittest makes the git repositories hatch's tests work in.
 //
-// Built on: the standard library and internal/gitrun.
+// Built on: the standard library and internal/testgit.
 // Adds: each repository's own config turns automatic maintenance and gc off,
 // so no commit, merge or push in a test starts a detached git that can still
 // hold the run's output, which go-proc reports as a failed run. The setting is
@@ -9,12 +9,10 @@
 package gittest
 
 import (
-	"context"
 	"os"
 	"testing"
-	"time"
 
-	"github.com/birdtable/hatch/internal/gitrun"
+	"github.com/birdtable/hatch/internal/testgit"
 )
 
 // Init makes a repository at dir, which it creates if need be, with git init
@@ -40,12 +38,5 @@ func Quiet(t testing.TB, dir string) {
 
 func run(t testing.TB, dir string, args ...string) {
 	t.Helper()
-	p, err := gitrun.Find()
-	if err != nil {
-		t.Skip("git is not on PATH")
-	}
-	g := gitrun.Git{Path: p, Timeout: time.Minute, MaxOutput: 1 << 20}
-	if _, err := g.Out(context.Background(), dir, args...); err != nil {
-		t.Fatalf("git %s in a test repository: %v", args[0], err)
-	}
+	testgit.Out(t, dir, args...)
 }

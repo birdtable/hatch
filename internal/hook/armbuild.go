@@ -47,22 +47,16 @@ func (a *arming) buildFiles(ctx context.Context) ([]hookFile, error) {
 // buildRef builds cmd/hatch as the commit holds it, from git's objects and never the work tree: hatch's own
 // clone. It returns the program and the commit it was built from.
 func (a *arming) buildRef(ctx context.Context) ([]hookFile, error) {
-	g := a.git
-	g.Timeout = buildTimeout
-	g.MaxOutput = 1 << 30
-	res, err := g.Run(ctx, a.top, "archive", "--format=tar", a.commit)
-	if err != nil {
+	var tarball bytes.Buffer
+	if err := a.git.R.Archive(ctx, a.top, a.commit, &tarball, 64<<20); err != nil {
 		return nil, fmt.Errorf("git archive of %s: %w", a.commit, err)
-	}
-	if res.Code != 0 {
-		return nil, fmt.Errorf("git archive of %s exited %d: %s", a.commit, res.Code, strings.TrimSpace(string(res.Stderr)))
 	}
 	src, err := os.MkdirTemp("", "hatch-armed-")
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(src) }()
-	if err := untar(res.Stdout, src); err != nil {
+	if err := untar(tarball.Bytes(), src); err != nil {
 		return nil, fmt.Errorf("%s cannot be unpacked: %w", a.commit, err)
 	}
 	env, err := allowed(ctx, a.environ, nil)
