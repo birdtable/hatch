@@ -143,7 +143,7 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 		fmt.Fprintf(stderr, "hatch leak: "+format+"\n", a...)
 		return exitError
 	}
-	g, err := gitrun.OpenLogin(timeout, 1<<28)
+	g, err := gitrun.OpenLogin(timeout, gitrun.MaxListing)
 	if err != nil {
 		return fail("%v", err)
 	}
