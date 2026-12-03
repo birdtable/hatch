@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -182,15 +183,24 @@ func (t *throwaway) remove(ctx context.Context, git gitrun.Git, top string, note
 		}
 		t.tools = ""
 	}
-	_ = notes
-	var errs []error
+	var gitErr error
 	if _, err := os.Lstat(t.tree); err == nil {
-		if err := removeWorktree(ctx, git, top, t.tree); err != nil {
-			errs = append(errs, err)
-		}
+		gitErr = removeWorktree(ctx, git, top, t.tree)
 	}
 	if err := removeFolder(t.base, t.name); err != nil {
-		errs = append(errs, fmt.Errorf("the folder %s is left: %w", t.dir, err))
+		return errors.Join(gitErr, fmt.Errorf("the folder %s is left: %w", t.dir, err), t.base.Close())
 	}
-	return errors.Join(append(errs, t.base.Close())...)
+	if _, err := t.base.Lstat(t.name); !errors.Is(err, fs.ErrNotExist) {
+		return errors.Join(gitErr, fmt.Errorf("the folder %s is left after its removal", t.dir), t.base.Close())
+	}
+	if gitErr != nil {
+		fmt.Fprintf(notes, "hatch hook pre-push: note: git worktree remove failed, but the throwaway tree's folder %s is removed: %v\n", t.dir, gitErr)
+		if res, err := git.Run(ctx, top, "worktree", "prune"); err != nil || res.Code != 0 {
+			if err == nil {
+				err = fmt.Errorf("exit %d: %s", res.Code, strings.TrimSpace(string(res.Stderr)))
+			}
+			fmt.Fprintf(notes, "hatch hook pre-push: note: git worktree prune failed, so git prunes the tree's entry itself later: %v\n", err)
+		}
+	}
+	return t.base.Close()
 }
