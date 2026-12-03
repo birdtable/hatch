@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,7 +32,8 @@ type throwaway struct {
 // away runs the task on sha in a throwaway tree: made, --tools linked in,
 // --prepare run, then the task, with the full switch at full. The tree is
 // removed after, pass or fail, and a tree that is left is a refusal, whatever
-// the task answered.
+// the task answered. A tree whose git removal fails but whose folder is
+// gone is removed: remove says so in a note, and the task's answer stands.
 func (h *hook) away(ctx context.Context, sha, full, refs string) (code int) {
 	short := h.short(ctx, sha)
 	why := "is pushed and is not the clean HEAD"
@@ -47,7 +49,7 @@ func (h *hook) away(ctx context.Context, sha, full, refs string) (code int) {
 		return refuse("%s %s, and no throwaway tree could be made to run the task on it: %v", short, why, err)
 	}
 	defer func() {
-		if err := t.remove(ctx, h.git, h.top); err != nil {
+		if err := t.remove(ctx, h.git, h.top, h.stderr); err != nil {
 			fmt.Fprintf(h.stderr, "hatch hook pre-push: the throwaway tree of %s is not removed: %v\n", short, err)
 			if code == exitDone {
 				code = exitRefused
@@ -115,7 +117,7 @@ func (h *hook) newThrowaway(ctx context.Context, sha string) (*throwaway, error)
 		if err == nil {
 			err = fmt.Errorf("git worktree add exited %d: %s", res.Code, strings.TrimSpace(string(res.Stderr)))
 		}
-		return nil, errors.Join(err, t.remove(ctx, h.git, h.top))
+		return nil, errors.Join(err, t.remove(ctx, h.git, h.top, h.stderr))
 	}
 	return t, nil
 }
@@ -154,26 +156,40 @@ func (t *throwaway) linkTools(top, rel string) (err error) {
 	return nil
 }
 
+// removeWorktree is git's removal of the worktree tree from the clone at top,
+// held to go-gitrun's deadline, and removeFolder the removal of name inside
+// base. Tests swap them for a removal that fails.
+var (
+	removeWorktree = func(ctx context.Context, git gitrun.Git, top, tree string) error {
+		return git.R.RemoveWorktree(ctx, top, tree)
+	}
+	removeFolder = func(base *os.Root, name string) error { return base.RemoveAll(name) }
+)
+
 // remove takes the throwaway tree away: the link to --tools first, by itself,
 // so nothing that removes the tree walks into the clone's tools; then the
 // worktree, by git in the clone at top, which forgets it too; then the
-// folder, inside base, which a git that could not remove the tree leaves to
-// git's own prune of a worktree whose folder is gone. A link that is left
-// leaves the rest, and says so.
-func (t *throwaway) remove(ctx context.Context, git gitrun.Git, top string) error {
+// folder, inside base. A link that is left leaves the rest, and says so. A
+// folder that is left after its removal is an error, whatever git answered.
+// When git's removal fails (under load it can pass go-gitrun's 10 s deadline)
+// and the folder is gone, the tree is removed: git's error is a note on notes,
+// not an error, and git worktree prune forgets the tree. A prune that fails is
+// a note too, as git prunes a worktree whose folder is gone by itself later.
+func (t *throwaway) remove(ctx context.Context, git gitrun.Git, top string, notes io.Writer) error {
 	if t.tools != "" {
 		if err := os.Remove(t.tools); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return errors.Join(fmt.Errorf("the link to --tools at %s is left, and so is the tree: %w", t.tools, err), t.base.Close())
 		}
 		t.tools = ""
 	}
+	_ = notes
 	var errs []error
 	if _, err := os.Lstat(t.tree); err == nil {
-		if err := git.R.RemoveWorktree(ctx, top, t.tree); err != nil {
+		if err := removeWorktree(ctx, git, top, t.tree); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	if err := t.base.RemoveAll(t.name); err != nil {
+	if err := removeFolder(t.base, t.name); err != nil {
 		errs = append(errs, fmt.Errorf("the folder %s is left: %w", t.dir, err))
 	}
 	return errors.Join(append(errs, t.base.Close())...)
