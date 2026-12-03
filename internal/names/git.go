@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -131,47 +132,46 @@ func (s scanner) past(ctx context.Context, dir, base string) ([]commit, []string
 	if err != nil {
 		return nil, nil, errors.New("git rev-list printed what is not a count of commits")
 	}
-	log, err := s.git.Out(ctx, dir, "log", "-z", "--no-show-signature", "--no-color", "--format=%H%x1f%ae%x1f%ce%x1f%B", span)
+	if s.git.R == nil {
+		return nil, nil, errors.New("the Git has no go-gitrun: make it with gitrun.Open")
+	}
+	head, err := s.git.R.Resolve(ctx, dir, "HEAD")
 	if err != nil {
 		return nil, nil, err
 	}
-	commits, err := parseLog(log)
+	entries, err := s.git.R.Log(ctx, dir, from, head)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := sameCount(len(commits), n); err != nil {
+	if err := sameCount(len(entries), n); err != nil {
 		return nil, nil, err
+	}
+	// Log answers each commit after its parents; the scan reads newest first.
+	commits := make([]commit, 0, len(entries))
+	ids := make([]string, 0, len(entries))
+	for _, e := range slices.Backward(entries) {
+		if !commitID(e.ID) {
+			return nil, nil, errors.New("git log printed a commit in a shape the scan cannot read")
+		}
+		commits = append(commits, commit{id: e.ID, author: e.Author.Email, committer: e.Committer.Email, message: e.Message})
+		ids = append(ids, e.ID)
+	}
+	changes, err := s.git.R.Changes(ctx, dir, ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(changes) != len(commits) {
+		return nil, nil, errors.New("git printed the changes of another number of commits than it was asked for")
 	}
 	for i := range commits {
-		if commits[i].patch, err = s.git.Out(ctx, dir, patchArgs(commits[i].id)...); err != nil {
-			return nil, nil, err
-		}
-		names, err := s.git.Out(ctx, dir, writtenArgs(commits[i].id)...)
+		patch, err := s.git.R.CommitPatch(ctx, dir, commits[i].id)
 		if err != nil {
 			return nil, nil, err
 		}
-		commits[i].written = writtenPaths(names)
+		commits[i].patch = string(patch)
+		commits[i].written = writtenPaths(changes[i])
 	}
 	return commits, nil, nil
-}
-
-// parseLog reads git log -z with the format past asks for: each commit's
-// hash, author and committer addresses and message, the fields split by the
-// unit separator and each commit ended by a NUL. A record it cannot read is
-// refused without its text, which may hold a name.
-func parseLog(out string) ([]commit, error) {
-	var cs []commit
-	for i, rec := range strings.Split(out, "\x00") {
-		if rec == "" {
-			continue
-		}
-		f := strings.SplitN(rec, "\x1f", 4)
-		if len(f) != 4 || !commitID(f[0]) {
-			return nil, fmt.Errorf("git log printed record %d in a shape the scan cannot read", i+1)
-		}
-		cs = append(cs, commit{id: f[0], author: f[1], committer: f[2], message: f[3]})
-	}
-	return cs, nil
 }
 
 // commitID is whether id is a commit's full id as git prints it: 40 or 64
@@ -208,32 +208,16 @@ func (s scanner) rewrites(ctx context.Context, dir string) ([]string, error) {
 	return append(found, cut...), nil
 }
 
-// patchArgs are git's arguments for the patch of the commit id: what it
-// adds, as text whatever the attributes say, with no textconv, external
-// diff, rename, colour or relative path, against its first parent when it
-// is a merge and against nothing when it is a root commit, with every
-// submodule entry shown, and with the prefixes and the quoting of a path
-// fixed, so no config of the repository's changes what the scan reads.
-func patchArgs(id string) []string {
-	return []string{"-c", "core.quotePath=false", "log", "-1", "-p", "--format=", "--text", "--no-textconv", "--no-ext-diff", "--no-renames", "--no-relative", "--no-color", "--diff-merges=first-parent", "--root", "--ignore-submodules=none", "--unified=0", "--src-prefix=a/", "--dst-prefix=b/", id}
-}
-
-// writtenArgs are git's arguments for the paths the commit id writes, with the
-// same choices of parent and root as patchArgs: a status and a path for each
-// file, NUL between the parts, so a path is never quoted. The patch has no
-// line to read a path from for a file with no line, an empty file among them.
-func writtenArgs(id string) []string {
-	return []string{"-c", "core.quotePath=false", "log", "-1", "-z", "--name-status", "--format=", "--no-renames", "--no-relative", "--no-color", "--diff-merges=first-parent", "--root", "--ignore-submodules=none", id}
-}
-
-// writtenPaths reads what writtenArgs printed: the path of each file the commit
-// adds, changes or changes the type of, and none of a file it removes.
-func writtenPaths(out string) []string {
+// writtenPaths is the path of each file the commit c adds, changes or changes
+// the type of, and none of a file it removes, as go-gitrun's Changes answers
+// it against the commit's first parent, a root commit's against nothing. The
+// patch has no line to read a path from for a file with no line, an empty file
+// among them.
+func writtenPaths(c gg.CommitChanges) []string {
 	var paths []string
-	parts := strings.Split(out, "\x00")
-	for i := 0; i+1 < len(parts); i += 2 {
-		if parts[i] != "D" && parts[i+1] != "" {
-			paths = append(paths, parts[i+1])
+	for _, f := range c.Files {
+		if f.Status != 'D' && f.Path != "" {
+			paths = append(paths, f.Path)
 		}
 	}
 	return paths

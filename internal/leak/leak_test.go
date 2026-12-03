@@ -234,8 +234,7 @@ func TestTheGitleaksPinIsTheBaseRefsNotTheBranchs(t *testing.T) {
 	}
 }
 
-// openGit is the git of a runner under test: go-gitrun's reads and the old
-// runner both, with the output cap the tests need.
+// openGit is the git of a runner under test, with the output cap the tests need.
 func openGit(t *testing.T) gitrun.Git {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {

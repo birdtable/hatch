@@ -7,26 +7,17 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/birdtable/hatch/internal/gitrun"
 	"github.com/birdtable/hatch/internal/gittest"
+	"github.com/birdtable/hatch/internal/testgit"
 )
 
 // gitT runs git in dir as a person who commits unsigned, with no configuration of the machine's, and fails the
 // test when it fails.
 func gitT(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	p, err := gitrun.Find()
-	if err != nil {
-		t.Fatal("git is not on PATH")
-	}
-	g := gitrun.Git{Path: p, Timeout: time.Minute, MaxOutput: 1 << 20}
 	full := append([]string{"-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"}, args...)
-	res, err := g.Run(context.Background(), dir, full...)
-	if err != nil || res.Code != 0 {
-		t.Fatalf("git %s failed: %v\n%s", args[0], err, res.Stderr)
-	}
+	testgit.Out(t, dir, full...)
 }
 
 // repoFor is a clone, on branch, of a bare remote that holds its one commit, and a second clone of the same

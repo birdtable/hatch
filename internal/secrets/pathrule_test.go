@@ -1,14 +1,12 @@
 package secrets
 
 import (
-	"context"
 	"crypto/rand"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
-	"github.com/birdtable/hatch/internal/gitrun"
+	"github.com/birdtable/hatch/internal/testgit"
 )
 
 // A rule that reads a file's path alone fires staged as it does in a range, a
@@ -64,14 +62,5 @@ func TestAPathRuleFiresStagedAsInARange(t *testing.T) {
 // gitOut is what git prints for args in dir.
 func gitOut(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	p, err := gitrun.Find()
-	if err != nil {
-		t.Skip("git is not on PATH")
-	}
-	g := gitrun.Git{Path: p, Timeout: time.Minute, MaxOutput: 1 << 20}
-	res, err := g.Run(context.Background(), dir, args...)
-	if err != nil || res.Code != 0 {
-		t.Fatalf("git %s failed: %v\n%s", args[0], err, res.Stderr)
-	}
-	return string(res.Stdout)
+	return testgit.Out(t, dir, args...)
 }

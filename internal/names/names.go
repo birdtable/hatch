@@ -4,7 +4,7 @@
 // the authors' addresses, and text on stdin.
 //
 // Built on: the standard library, internal/gitrun (every git call, through
-// go-proc's proc.Run with gitenv.Env and gitenv.ReadArgs), and go-files'
+// go-gitrun's typed verbs), and go-files'
 // trust.ReadOwned (the list and the exceptions file, 1 MiB at most).
 // Adds: the list line (a SHA-256, then an optional letter count and what), the
 // matcher (runs of 1 to 4 words, joined by a space and run together; with a

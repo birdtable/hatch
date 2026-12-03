@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
+
+	gg "github.com/birdtable/go-gitrun/gitrun"
 
 	"github.com/birdtable/hatch/internal/gitrun"
 	"github.com/birdtable/hatch/internal/secrets"
@@ -57,14 +59,11 @@ func (r *runner) emptyOrigin() (bool, error) {
 	if _, err := r.git.Commit(r.ctx, r.top, r.baseRef); err == nil {
 		return false, nil
 	}
-	res, err := r.git.Remote(r.ctx, r.top, "ls-remote", "origin")
-	if err == nil && res.Code != 0 {
-		err = fmt.Errorf("git ls-remote exited %d", res.Code)
-	}
+	refs, err := r.git.R.RemoteRefs(r.ctx, r.top, "origin", gg.AllRefs())
 	if err != nil {
 		return false, fmt.Errorf("%s is no commit, and origin could not be asked whether it is empty: %v", r.baseRef, gitrun.Bare(err))
 	}
-	return strings.TrimSpace(string(res.Stdout)) == "", nil
+	return len(refs) == 0, nil
 }
 
 // change is one diff the public-text and names steps read: head over base, and where is how a hit names it, empty
@@ -78,19 +77,19 @@ func (r *runner) changes(s span) ([]change, error) {
 	if !r.first {
 		return []change{{base: s.base, head: s.head}}, nil
 	}
-	out, err := r.git.Out(r.ctx, r.top, "log", "--no-show-signature", "--format=%H %P", s.head)
+	entries, err := r.git.R.Log(r.ctx, r.top, "", s.head)
 	if err != nil {
 		return nil, fmt.Errorf("the history cannot be read: %v", gitrun.Bare(err))
 	}
 	var all []change
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		ids := strings.Fields(line)
-		if len(ids) == 0 || !full(ids[0]) {
+	// Log answers each commit after its parents; the check reads newest first, as git log did.
+	for _, e := range slices.Backward(entries) {
+		if !full(e.ID) {
 			return nil, errors.New("git log wrote a record the check cannot read")
 		}
-		c := change{base: s.base, head: ids[0], where: "commit " + ids[0] + ", "}
-		if len(ids) > 1 {
-			c.base = ids[1]
+		c := change{base: s.base, head: e.ID, where: "commit " + e.ID + ", "}
+		if len(e.Parents) > 0 {
+			c.base = e.Parents[0]
 		}
 		all = append(all, c)
 	}

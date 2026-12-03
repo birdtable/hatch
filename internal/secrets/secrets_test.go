@@ -18,8 +18,8 @@ import (
 
 	"github.com/birdtable/go-proc/proc"
 
-	"github.com/birdtable/hatch/internal/gitrun"
 	"github.com/birdtable/hatch/internal/gittest"
+	"github.com/birdtable/hatch/internal/testgit"
 )
 
 // TestMain lets this test binary stand in for gitleaks: gitleaks is started as
@@ -96,16 +96,8 @@ func fakeGitleaks(args []string) int {
 
 func gitT(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	p, err := gitrun.Find()
-	if err != nil {
-		t.Skip("git is not on PATH")
-	}
-	g := gitrun.Git{Path: p, Timeout: time.Minute, MaxOutput: 1 << 20}
 	full := append([]string{"-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"}, args...)
-	res, err := g.Run(context.Background(), dir, full...)
-	if err != nil || res.Code != 0 {
-		t.Fatalf("git %s failed: %v\n%s", args[0], err, res.Stderr)
-	}
+	testgit.Out(t, dir, full...)
 }
 
 // repo is a git repository with the commits of files, one commit each.
@@ -547,16 +539,7 @@ func TestTheRealGitleaksOnARangeAndStaged(t *testing.T) {
 // revParse is HEAD~1's full name in dir, the base a range starts from.
 func revParse(t *testing.T, dir string) string {
 	t.Helper()
-	p, err := gitrun.Find()
-	if err != nil {
-		t.Skip("git is not on PATH")
-	}
-	g := gitrun.Git{Path: p, Timeout: time.Minute, MaxOutput: 1 << 20}
-	res, err := g.Run(context.Background(), dir, "rev-parse", "HEAD")
-	if err != nil || res.Code != 0 {
-		t.Fatalf("git rev-parse failed: %v", err)
-	}
-	return string(res.Stdout)
+	return testgit.Out(t, dir, "rev-parse", "HEAD")
 }
 
 // A commit that adds no text is not in gitleaks's count, so it is not in

@@ -1,7 +1,7 @@
 // Package tag holds a tree to what a release built from it must be: the commit its tag names.
 //
-// Built on: the standard library and internal/gitrun, which runs every git call through go-proc's proc.Run
-// with gitenv.Env and gitenv.ReadArgs.
+// Built on: the standard library and internal/gitrun, which runs each git call but the two symbolic-ref reads
+// (its legacy.go) through go-gitrun's verbs.
 // Adds: the three moments of a release, before the tag, the recipe's dry release (--snapshot) and the
 // publish (--tagged), each refusing a tree that is not clean; the remote asked with git ls-remote, the one
 // ref that answers for a name (a decoy whose name ends in it does not), and a refusal that names its reason.
@@ -19,6 +19,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	gg "github.com/birdtable/go-gitrun/gitrun"
 
 	"github.com/birdtable/hatch/internal/gitrun"
 )
@@ -57,8 +59,8 @@ side branch is refused by name. <version> is a release tag: v, a semantic versio
 allowed; it is refused before git is asked when it is not. The version is the caller's, as its changelog
 tool prints it: hatch reads no changelog.
 
-hatch tag asks the remote with git ls-remote and changes no ref, with the caller's own environment (its HOME,
-so its git configuration and sign-in) and no prompt; a remote that is asked and cannot be read is a refusal.
+hatch tag asks the remote with git ls-remote and changes no ref, with the account's own home (its git
+configuration and sign-in) and no prompt; a remote that is asked and cannot be read is a refusal.
 --snapshot on a detached HEAD asks none, as there is no branch to compare, so it passes there whatever the
 remote is. A refusal names its reason on stderr and exits 1; a pass prints one line on stdout.
 
@@ -106,7 +108,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return exitRefuse
 		}
 	}
-	gr, err := gitrun.Open(gitTimeout, 1<<20)
+	gr, err := gitrun.OpenLogin(gitTimeout, 1<<20)
 	if err != nil {
 		fmt.Fprintf(stderr, "hatch tag: %v\n", err)
 		if errors.Is(err, gitrun.ErrNoGit) {
@@ -203,34 +205,22 @@ type guard struct {
 	branch string
 }
 
-// run runs git in the repository and answers its standard output and its exit code; err is a git that did
-// not run at all, or was ended.
-func (g *guard) run(args ...string) (string, int, error) {
-	res, err := g.git.Run(g.ctx, g.req.dir, args...)
-	return string(res.Stdout), res.Code, err
-}
-
-// remote is run for the git verbs that read the remote: the caller's environment, with its sign-in.
-func (g *guard) remote(args ...string) (string, int, error) {
-	res, err := g.git.Remote(g.ctx, g.req.dir, args...)
-	return string(res.Stdout), res.Code, err
-}
-
-// line is the first line git printed, when it ran and exited 0.
+// line is the first line git printed for args, when it ran and exited 0. It is the call go-gitrun has no verb
+// for (symbolic-ref), so it runs on the minimal runner of internal/gitrun's legacy.go.
 func (g *guard) line(args ...string) (string, bool) {
-	out, code, err := g.run(args...)
-	if err != nil || code != 0 {
+	res, err := g.git.Run(g.ctx, g.req.dir, args...)
+	if err != nil || res.Code != 0 {
 		return "", false
 	}
-	return strings.TrimSpace(out), true
+	return strings.TrimSpace(string(res.Stdout)), true
 }
 
 func (g *guard) step() (string, error) {
-	status, code, err := g.run("status", "--porcelain", "--untracked-files=normal")
-	if err != nil || code != 0 {
+	status, err := g.git.R.Status(g.ctx, g.req.dir)
+	if err != nil {
 		return "", refuse("git status failed")
 	}
-	if n := countLines(status); n > 0 {
+	if n := status.Staged + status.Changed + status.Untracked + status.Unmerged; n > 0 {
 		return "", refuse("the tree is not clean, %d paths: commit or remove what git status lists, so the release is the commit", n)
 	}
 	head, err := g.git.Commit(g.ctx, g.req.dir, "HEAD")
@@ -287,14 +277,13 @@ func (g *guard) before() (string, error) {
 	if g.git.Names(g.ctx, g.req.dir, "refs/tags/"+v) {
 		return "", refuse("the tag %s exists here: it was released, so batch the next version", v)
 	}
-	// ls-remote --exit-code exits 2 for no matching ref; 0 is the tag found, and anything else a remote it
-	// could not read.
-	_, code, err := g.remote("ls-remote", "--exit-code", "--tags", g.req.remote, "refs/tags/"+v)
+	// RemoteRefs answers no ref for a tag the remote lacks, and an error for a remote it could not read.
+	refs, err := g.git.R.RemoteRefs(g.ctx, g.req.dir, g.req.remote, gg.TagRef(v))
 	switch {
-	case err == nil && code == 0:
-		return "", refuse("the tag %s exists on %s: it was released, so batch the next version", v, g.req.remote)
-	case err != nil || code != 2:
+	case err != nil:
 		return "", refuse("%s's tags could not be read", g.req.remote)
+	case len(refs) > 0:
+		return "", refuse("the tag %s exists on %s: it was released, so batch the next version", v, g.req.remote)
 	}
 	return fmt.Sprintf("%s at %s, clean, and %s's %s; %s is not a tag yet", main, g.head, g.req.remote, main, v), nil
 }
@@ -352,38 +341,38 @@ func (g *guard) defaultBranch() (string, bool) {
 			return name, true
 		}
 	}
-	out, code, err := g.remote("ls-remote", "--symref", g.req.remote, "HEAD")
-	if err != nil || code != 0 {
+	refs, err := g.git.R.RemoteRefs(g.ctx, g.req.dir, g.req.remote, gg.HeadSymref())
+	if err != nil {
 		return "", false
 	}
-	for l := range strings.SplitSeq(out, "\n") {
-		if rest, ok := strings.CutPrefix(strings.TrimRight(l, "\r"), "ref: refs/heads/"); ok {
-			if name, _, ok := strings.Cut(rest, "\t"); ok && name != "" {
-				return name, true
-			}
+	for _, r := range refs {
+		if r.Name != "HEAD" {
+			continue
+		}
+		if name, ok := strings.CutPrefix(r.Symref, "refs/heads/"); ok && name != "" {
+			return name, true
 		}
 	}
 	return "", false
 }
 
-// onRemote answers the commit the remote's ref names, and false when it has none. ls-remote --exit-code exits
-// 2 for no matching ref: any other failure is an error, a remote that could not be read.
-// ls-remote matches a pattern by its tail, so refs/tags/v1^{} also lists a decoy x/refs/tags/v1^{}; only the
-// line whose ref is ref itself, and exactly one, answers.
+// onRemote answers the commit the remote's ref names, and false when it has none. A remote that could not be
+// read is an error. Only the ref whose name is ref itself, and exactly one, answers: a branch is asked for by
+// its name alone (Ref), and a tag's peeled commit, refs/tags/<name>^{}, is read among every ref the remote
+// advertises, as Ref takes no peeled name.
 func (g *guard) onRemote(ref string) (string, bool, error) {
-	out, code, err := g.remote("ls-remote", "--exit-code", g.req.remote, ref)
-	switch {
-	case err != nil:
+	q := gg.AllRefs()
+	if !strings.HasSuffix(ref, "^{}") {
+		q = gg.Ref(ref)
+	}
+	refs, err := g.git.R.RemoteRefs(g.ctx, g.req.dir, g.req.remote, q)
+	if err != nil {
 		return "", false, err
-	case code == 2:
-		return "", false, nil
-	case code != 0:
-		return "", false, fmt.Errorf("git ls-remote exited %d", code)
 	}
 	var found []string
-	for l := range strings.SplitSeq(out, "\n") {
-		if sha, name, ok := strings.Cut(strings.TrimRight(l, "\r"), "\t"); ok && name == ref {
-			found = append(found, sha)
+	for _, r := range refs {
+		if r.Name == ref {
+			found = append(found, r.OID)
 		}
 	}
 	if len(found) != 1 || found[0] == "" {
@@ -406,15 +395,4 @@ func (g *guard) sameAsRemote(tip string) error {
 		return refuse("%s is ahead of %s's %s: HEAD is %s and %s has %s; land it first", b, r, b, g.head, r, tip)
 	}
 	return refuse("%s is not %s's %s: HEAD is %s and %s has %s; fetch and pull", b, r, b, g.head, r, tip)
-}
-
-// countLines is how many lines of out are not empty.
-func countLines(out string) int {
-	n := 0
-	for l := range strings.SplitSeq(out, "\n") {
-		if strings.TrimSpace(l) != "" {
-			n++
-		}
-	}
-	return n
 }

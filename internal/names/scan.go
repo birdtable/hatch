@@ -39,12 +39,12 @@ type commit struct {
 	id, author, committer string
 	// message is its whole message.
 	message string
-	// patch is what it changes, as git log -p prints it with patchArgs: a
+	// patch is what it changes, as go-gitrun's CommitPatch answers it: a
 	// name it adds and a later commit removes is published all the same, and
 	// is read here.
 	patch string
-	// written is every path it adds or changes, as git prints them with
-	// writtenArgs: the patch holds none for a file with no line.
+	// written is every path it adds or changes, as go-gitrun's Changes
+	// answers them: the patch holds none for a file with no line.
 	written []string
 }
 

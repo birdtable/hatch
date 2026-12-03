@@ -9,9 +9,9 @@
 // then runs its own push check, so a library changes it by moving its pin.
 //
 // Built on: the standard library, go-proc's proc.Run (the task and go env,
-// each killed tree and all at its bounds), internal/gitrun (every git read,
-// with gitenv.Env over proc.Bare and gitenv.ReadArgs, and the throwaway
-// tree's git worktree add and remove and merge-tree), and go-files'
+// each killed tree and all at its bounds), internal/gitrun (every git call, through
+// go-gitrun's typed verbs, the throwaway tree's worktree removal and
+// merge-tree among them), and go-files'
 // appdirs.Temp, confine.MkdirFresh and confine.LinkFolder (the throwaway
 // tree's fresh folder and its link to --tools).
 // Adds: git's pre-push ref lines read, a push that only deletes passed, the
@@ -43,6 +43,7 @@ import (
 	"strings"
 	"time"
 
+	gg "github.com/birdtable/go-gitrun/gitrun"
 	"github.com/birdtable/go-proc/proc"
 
 	"github.com/birdtable/hatch/internal/gitrun"
@@ -400,17 +401,14 @@ func newHook(ctx context.Context, c call, dir string, environ []string, stdout, 
 // value is from the top of the tree; one that leads out of it, or names the
 // home with ~, holds no file the tree can carry.
 func (h *hook) ownFile(ctx context.Context) (string, error) {
-	res, err := h.git.Run(ctx, h.top, "config", "--show-scope", "--get-all", "core.hooksPath")
+	paths, err := h.git.R.HooksPaths(ctx, h.top)
 	if err != nil {
 		return "", fmt.Errorf("git cannot name its hooks folder: %w", err)
 	}
-	if res.Code != 0 && res.Code != 1 {
-		return "", fmt.Errorf("git config of core.hooksPath exited %d: %s", res.Code, strings.TrimSpace(string(res.Stderr)))
-	}
 	dir := ""
-	for _, line := range strings.Split(strings.TrimRight(string(res.Stdout), "\r\n"), "\n") {
-		if scope, v, ok := strings.Cut(strings.TrimRight(line, "\r"), "\t"); ok && scope != "command" {
-			dir = v
+	for _, p := range paths {
+		if p.Scope != gg.ScopeCommand {
+			dir = p.Value
 		}
 	}
 	if dir == "" || strings.HasPrefix(dir, "~") {
@@ -580,11 +578,11 @@ func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 		head = ""
 	}
 	head = strings.TrimSpace(head)
-	status, err := h.out(ctx, "status", "--porcelain", "--untracked-files=all")
+	status, err := h.git.R.Status(ctx, h.top)
 	if err != nil {
 		return p, err
 	}
-	clean := strings.TrimSpace(status) == ""
+	clean := status.Staged+status.Changed+status.Untracked+status.Unmerged == 0
 	hidden, err := h.hidden(ctx)
 	if err != nil {
 		return p, err
@@ -730,18 +728,16 @@ func fullSha(s string) bool {
 }
 
 // sameSources is nil when sha carries the hook sources as the work tree holds
-// them, which is what runs: git diff --quiet exits 1 on a difference, and any
-// other code but 0 is refused too.
+// them, which is what runs: go-gitrun's WorkDiffers answers whether they
+// differ, and any error is refused too.
 func (h *hook) sameSources(ctx context.Context, sha string) error {
-	res, err := h.git.Run(ctx, h.top, append([]string{"diff", "--quiet", "--no-ext-diff", "--no-textconv", sha, "--"}, h.c.sources...)...)
+	differs, err := h.git.R.WorkDiffers(ctx, h.top, sha, h.c.sources)
 	switch {
 	case err != nil:
 		return fmt.Errorf("git diff of the hook sources: %w", err)
-	case res.Code == 1:
+	case differs:
 		return fmt.Errorf("%s carries hook sources (%s) that differ from the ones that run here, so push from a checkout of it (its hook differs)",
 			h.short(ctx, sha), strings.Join(h.c.sources, ", "))
-	case res.Code != 0:
-		return fmt.Errorf("git diff of the hook sources exited %d, so whether %s carries them is unknown", res.Code, h.short(ctx, sha))
 	}
 	return nil
 }
@@ -753,12 +749,6 @@ func (h *hook) short(ctx context.Context, sha string) string {
 		return sha
 	}
 	return strings.TrimSpace(out)
-}
-
-// out is gitrun's Out at the top of the tree: for the calls go-gitrun has no
-// verb for (status, config, diff, merge-tree), until go-gitrun has them.
-func (h *hook) out(ctx context.Context, args ...string) (string, error) {
-	return h.git.Out(ctx, h.top, args...)
 }
 
 // runTask runs the task, its program found as program, in dir with env, by

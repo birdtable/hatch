@@ -7,10 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/birdtable/hatch/internal/gitrun"
 	"github.com/birdtable/hatch/internal/gittest"
+	"github.com/birdtable/hatch/internal/testgit"
 )
 
 // The tests build their own lists from made-up words: no test reads a real
@@ -186,16 +185,8 @@ func TestTheProofRuns(t *testing.T) {
 // non-zero exit.
 func gitT(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	p, err := gitrun.Find()
-	if err != nil {
-		t.Skip("git is not on PATH")
-	}
-	g := gitrun.Git{Path: p, Timeout: time.Minute, MaxOutput: 1 << 20}
 	full := append([]string{"-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"}, args...)
-	res, err := g.Run(context.Background(), dir, full...)
-	if err != nil || res.Code != 0 {
-		t.Fatalf("git %s failed: %v\n%s", args[0], err, res.Stderr)
-	}
+	testgit.Out(t, dir, full...)
 }
 
 // repo is a git repository of the test, with a commit on main.
@@ -430,15 +421,7 @@ func TestAHistoryGitShowsOtherwiseIsRefused(t *testing.T) {
 // gitOut is what git prints in dir.
 func gitOut(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	p, err := gitrun.Find()
-	if err != nil {
-		t.Skip("git is not on PATH")
-	}
-	out, err := gitrun.Git{Path: p, Timeout: time.Minute, MaxOutput: 1 << 20}.Out(context.Background(), dir, args...)
-	if err != nil {
-		t.Fatalf("git %s: %v", args[0], err)
-	}
-	return out
+	return testgit.Out(t, dir, args...)
 }
 
 // An empty file whose path holds a name, added by a commit past the base and removed by a later one, is read:

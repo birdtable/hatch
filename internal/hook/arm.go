@@ -115,7 +115,7 @@ func redirected(environ []string) string {
 // checkGlobal is an error when a globalVar of the environment, matched in any
 // case, names anything but the null device or an absolute path to a readable
 // file outside every git work tree, where no checkout writes it, or a file
-// there that sets a key of hookKeys.
+// there that sets a hook or an include key (go-gitrun's HookKeys).
 func (a *arming) checkGlobal(ctx context.Context) error {
 	for _, kv := range a.environ {
 		name, path, _ := strings.Cut(kv, "=")
@@ -216,27 +216,17 @@ func dotGitAbove(dir string) (string, error) {
 	}
 }
 
-// hookKeys matches the keys of a global config that change which hooks git runs
-// in the armed clone: an include, which can bring any key in, and a hook set in
-// config, which git 2.54 and later run beside the hooks folder.
-const hookKeys = includeKeys + `|^hook\..*\.(command|event)$`
-
 // globalKeys is why the settings of the file at path, read by itself with no
 // include followed, are not ones arm and armed run beside, or nil.
 func (a *arming) globalKeys(ctx context.Context, path string) error {
-	res, err := a.git.Run(ctx, a.top, "config", "--file", path, "--name-only", "--get-regexp", hookKeys)
+	keys, err := a.git.R.HookKeys(ctx, path)
 	if err != nil {
 		return fmt.Errorf("git cannot read as a config: %w", err)
 	}
-	switch res.Code {
-	case 0:
-		first, _, _ := strings.Cut(string(res.Stdout), "\n")
-		return fmt.Errorf("sets %s", strings.TrimSuffix(first, "\r"))
-	case 1:
-		return nil
-	default:
-		return fmt.Errorf("git cannot read as a config (git config exited %d: %s)", res.Code, strings.TrimSpace(string(res.Stderr)))
+	if len(keys) > 0 {
+		return fmt.Errorf("sets %s", keys[0])
 	}
+	return nil
 }
 
 // within is whether a folder above path is top, by the file system's own
@@ -437,22 +427,22 @@ func (a *arming) read(ctx context.Context) ([]hookFile, error) {
 // hatch's git reads set core.hooksPath on the command line, and neither scope
 // reads it, nor any config of the host's.
 func (a *arming) hooksPath(ctx context.Context) ([]string, error) {
-	if err := a.noHookKeys(ctx, "--local", "the clone's own config"); err != nil {
+	if err := a.noHookKeys(ctx, gg.ScopeLocal, "the clone's own config"); err != nil {
 		return nil, err
 	}
-	all, err := a.values(ctx, "--local", "core.hooksPath")
+	all, err := a.values(ctx, gg.ScopeLocal, gg.HooksPathKey)
 	if err != nil {
 		return nil, err
 	}
-	on, err := a.values(ctx, "--local", "--type=bool", "extensions.worktreeConfig")
+	on, err := a.values(ctx, gg.ScopeLocal, gg.WorktreeConfigKey)
 	if err != nil {
 		return nil, err
 	}
 	if len(on) > 0 && on[len(on)-1] == "true" {
-		if err := a.noHookKeys(ctx, "--worktree", "this worktree's own config"); err != nil {
+		if err := a.noHookKeys(ctx, gg.ScopeWorktree, "this worktree's own config"); err != nil {
 			return nil, err
 		}
-		wt, err := a.values(ctx, "--worktree", "core.hooksPath")
+		wt, err := a.values(ctx, gg.ScopeWorktree, gg.HooksPathKey)
 		if err != nil {
 			return nil, err
 		}
@@ -466,67 +456,43 @@ func (a *arming) hooksPath(ctx context.Context) ([]string, error) {
 	return all, nil
 }
 
-// includeKeys matches an include.path or includeIf.<condition>.path, as git
-// config --get-regexp names them, its section in lower case.
-const includeKeys = `^(include|includeif\..*)\.path$`
-
 // noHookKeys is an error when the config of scope includes another file or
-// sets a hook, the keys of hookKeys. git reads an included file where the
+// sets a hook, the keys go-gitrun's ScopeHookKeys answers. git reads an included file where the
 // include stands, and git config with a scope leaves it out, so a
 // core.hooksPath set there, by a file a branch commits or for one branch
 // alone (onbranch:), would run in place of the install with armed none the
 // wiser; and git 2.54 and later run a hook.<name>.command of any config
 // beside the hooks folder: a person looks at it first.
-func (a *arming) noHookKeys(ctx context.Context, scope, what string) error {
-	res, err := a.git.Run(ctx, a.top, "config", scope, "--name-only", "--get-regexp", hookKeys)
+func (a *arming) noHookKeys(ctx context.Context, scope gg.Scope, what string) error {
+	names, err := a.git.R.ScopeHookKeys(ctx, a.top, scope)
 	if err != nil {
 		return err
 	}
-	switch res.Code {
-	case 0:
-		var includes, hooks []string
-		for _, name := range strings.Fields(string(res.Stdout)) {
-			if strings.HasPrefix(name, "hook.") {
-				hooks = append(hooks, name)
-			} else {
-				includes = append(includes, name)
-			}
-		}
-		var why []string
-		if len(includes) > 0 {
-			why = append(why, fmt.Sprintf("includes another file (%s), which can set core.hooksPath where arm and armed cannot see it", strings.Join(includes, ", ")))
-		}
-		if len(hooks) > 0 {
-			why = append(why, fmt.Sprintf("sets %s, which git 2.54 and later run beside the hooks folder", strings.Join(hooks, ", ")))
-		}
-		return fmt.Errorf("%s %s: a person looks at it first", what, strings.Join(why, ", and "))
-	case 1:
+	if len(names) == 0 {
 		return nil
-	default:
-		return fmt.Errorf("git config --get-regexp exited %d: %s", res.Code, strings.TrimSpace(string(res.Stderr)))
 	}
+	var includes, hooks []string
+	for _, name := range names {
+		if strings.HasPrefix(name, "hook.") {
+			hooks = append(hooks, name)
+		} else {
+			includes = append(includes, name)
+		}
+	}
+	var why []string
+	if len(includes) > 0 {
+		why = append(why, fmt.Sprintf("includes another file (%s), which can set core.hooksPath where arm and armed cannot see it", strings.Join(includes, ", ")))
+	}
+	if len(hooks) > 0 {
+		why = append(why, fmt.Sprintf("sets %s, which git 2.54 and later run beside the hooks folder", strings.Join(hooks, ", ")))
+	}
+	return fmt.Errorf("%s %s: a person looks at it first", what, strings.Join(why, ", and "))
 }
 
-// values is each value of the config key, the last of args, in the scope
-// and the type the args before it give: none when the key is unset.
-func (a *arming) values(ctx context.Context, args ...string) ([]string, error) {
-	key := args[len(args)-1]
-	res, err := a.git.Run(ctx, a.top, append(append([]string{"config"}, args[:len(args)-1]...), "--get-all", key)...)
-	if err != nil {
-		return nil, err
-	}
-	switch res.Code {
-	case 0:
-		var vals []string
-		for _, v := range strings.Split(strings.TrimRight(string(res.Stdout), "\n"), "\n") {
-			vals = append(vals, strings.TrimSuffix(v, "\r"))
-		}
-		return vals, nil
-	case 1:
-		return nil, nil
-	default:
-		return nil, fmt.Errorf("git config %s exited %d: %s", key, res.Code, strings.TrimSpace(string(res.Stderr)))
-	}
+// values is each value of the config key in the scope's file alone: none
+// when the key is unset.
+func (a *arming) values(ctx context.Context, scope gg.Scope, key gg.ScopeKey) ([]string, error) {
+	return a.git.R.ScopeValues(ctx, a.top, scope, key)
 }
 
 // isInstalled is whether the core.hooksPath value v names the install folder.
@@ -551,12 +517,8 @@ func (a *arming) arm(ctx context.Context, values []string, files []hookFile) int
 		return a.refuse("%v", err)
 	}
 	if len(values) != 1 || !a.isInstalled(values[0]) {
-		res, err := a.git.Run(ctx, a.top, "config", "--local", "--replace-all", "core.hooksPath", filepath.ToSlash(a.installed))
-		if err != nil {
+		if err := a.git.R.SetHooksPath(ctx, a.top, a.installed); err != nil {
 			return a.refuse("%v", err)
-		}
-		if res.Code != 0 {
-			return a.refuse("git config exited %d: %s", res.Code, strings.TrimSpace(string(res.Stderr)))
 		}
 	}
 	fmt.Fprintf(a.stdout, "hatch hook arm: armed: %s/ of %s installed in %s, which this clone and its worktrees run; no branch's own hooks run (hatch hook armed proves it)\n", a.folder, a.from, filepath.ToSlash(a.installed))

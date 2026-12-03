@@ -169,10 +169,8 @@ func (t *throwaway) remove(ctx context.Context, git gitrun.Git, top string) erro
 	}
 	var errs []error
 	if _, err := os.Lstat(t.tree); err == nil {
-		if res, err := git.Run(ctx, top, "worktree", "remove", "--force", t.tree); err != nil {
+		if err := git.R.RemoveWorktree(ctx, top, t.tree); err != nil {
 			errs = append(errs, err)
-		} else if res.Code != 0 {
-			errs = append(errs, fmt.Errorf("git worktree remove exited %d: %s", res.Code, strings.TrimSpace(string(res.Stderr))))
 		}
 	}
 	if err := t.base.RemoveAll(t.name); err != nil {

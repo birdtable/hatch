@@ -46,6 +46,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	gg "github.com/birdtable/go-gitrun/gitrun"
 	"github.com/birdtable/go-proc/proc"
 
 	"github.com/birdtable/hatch/internal/ending"
@@ -142,7 +143,7 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 		fmt.Fprintf(stderr, "hatch leak: "+format+"\n", a...)
 		return exitError
 	}
-	g, err := gitrun.Open(timeout, 1<<28)
+	g, err := gitrun.OpenLogin(timeout, 1<<28)
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -311,12 +312,12 @@ func (r *runner) hooks(spans []span, _, _ string) (int, string) {
 	var listed, differing []string
 	baseChecked := false
 	for _, s := range spans {
-		out, err := r.git.Out(r.ctx, r.top, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", s.base, s.head, "--", "hooks/")
+		names, err := r.git.R.Names(r.ctx, r.top, s.base, s.head, gg.NoRenames)
 		if err != nil {
 			return exitError, fmt.Sprintf("the range's hooks/ cannot be read: %v", gitrun.Bare(err))
 		}
-		for _, f := range strings.Split(out, "\x00") {
-			if f == "" {
+		for _, f := range names {
+			if !strings.HasPrefix(f, "hooks/") {
 				continue
 			}
 			if !slices.Contains(listed, f) {
@@ -498,34 +499,29 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 				}
 			}
 		}
-		commits := s.base + ".." + s.head
+		base := s.base
 		if r.first {
-			commits = s.head
+			base = ""
 		}
-		log, err := r.git.Out(r.ctx, r.top, "log", "-z", "--no-show-signature", "--format=%H%n%an <%ae>%n%cn <%ce>%n%B", commits)
+		entries, err := r.git.R.Log(r.ctx, r.top, base, s.head)
 		if err != nil {
 			return exitError, fmt.Sprintf("the range's commits cannot be read: %v", gitrun.Bare(err))
 		}
-		for _, rec := range strings.Split(log, "\x00") {
-			if rec == "" {
-				continue
-			}
-			parts := strings.SplitN(rec, "\n", 4)
-			if len(parts) < 3 || !full(parts[0]) {
+		// Log answers each commit after its parents; the hits are listed newest first, as git log did.
+		for _, e := range slices.Backward(entries) {
+			if !full(e.ID) {
 				return exitError, "git log wrote a record the check cannot read"
 			}
 			ncommits++
-			msg := ""
-			if len(parts) == 4 {
-				msg = parts[3]
-			}
-			for _, t := range []struct{ place, text string }{{"author", parts[1]}, {"committer", parts[2]}, {"message", msg}} {
+			author := e.Author.Name + " <" + e.Author.Email + ">"
+			committer := e.Committer.Name + " <" + e.Committer.Email + ">"
+			for _, t := range []struct{ place, text string }{{"author", author}, {"committer", committer}, {"message", e.Message}} {
 				hs, err := scan(classes, t.text)
 				if err != nil {
 					return exitError, err.Error()
 				}
 				for _, h := range hs {
-					found = append(found, fmt.Sprintf("commit %s, %s line %d: %s", parts[0], t.place, h.line, h.cls.what))
+					found = append(found, fmt.Sprintf("commit %s, %s line %d: %s", e.ID, t.place, h.line, h.cls.what))
 				}
 			}
 		}
@@ -539,21 +535,21 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 // scanChange reads the paths and lines one diff adds against classes, and returns how many files it read and its
 // hits, each by its place and what it is.
 func (r *runner) scanChange(classes []class, c change) (int, []string, error) {
-	diff, err := r.git.Out(r.ctx, r.top, "-c", "core.quotePath=false", "diff", "--text", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=0", "-M", c.base, c.head)
+	diff, err := r.git.R.Patch(r.ctx, r.top, c.base, c.head)
 	if err != nil {
 		return 0, nil, fmt.Errorf("the range's diff cannot be read: %v", gitrun.Bare(err))
 	}
-	files, hits, err := scanDiff(classes, diff)
+	files, hits, err := scanDiff(classes, string(diff))
 	if err != nil {
 		return 0, nil, err
 	}
 	// git prints no ---, +++ or rename line for an empty file, so scanDiff never sees its path: read the
 	// paths the range changes by name too, and scan each the diff did not show.
-	paths, err := r.git.Out(r.ctx, r.top, "-c", "core.quotePath=false", "diff", "--name-only", "-z", "--no-ext-diff", "--diff-filter=d", "-M", c.base, c.head)
+	paths, err := r.git.R.Names(r.ctx, r.top, c.base, c.head, gg.NewPaths)
 	if err != nil {
 		return 0, nil, fmt.Errorf("the range's paths cannot be read: %v", gitrun.Bare(err))
 	}
-	for _, p := range strings.Split(paths, "\x00") {
+	for _, p := range paths {
 		if p == "" || slices.Contains(files, p) {
 			continue
 		}
