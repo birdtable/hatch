@@ -535,7 +535,14 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 // scanChange reads the paths and lines one diff adds against classes, and returns how many files it read and its
 // hits, each by its place and what it is.
 func (r *runner) scanChange(classes []class, c change) (int, []string, error) {
-	diff, err := r.git.R.Patch(r.ctx, r.top, c.base, c.head)
+	// Patch takes two commits; a root commit's patch is against the empty tree, which CommitPatch reads.
+	var diff []byte
+	var err error
+	if c.root {
+		diff, err = r.git.R.CommitPatch(r.ctx, r.top, c.head)
+	} else {
+		diff, err = r.git.R.Patch(r.ctx, r.top, c.base, c.head)
+	}
 	if err != nil {
 		return 0, nil, fmt.Errorf("the range's diff cannot be read: %v", gitrun.Bare(err))
 	}

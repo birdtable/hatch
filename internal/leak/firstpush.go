@@ -68,7 +68,10 @@ func (r *runner) emptyOrigin() (bool, error) {
 
 // change is one diff the public-text and names steps read: head over base, and where is how a hit names it, empty
 // for a pushed range.
-type change struct{ base, head, where string }
+type change struct {
+	base, head, where string
+	root              bool // head is a root commit, and base is the empty tree
+}
 
 // changes is what to diff for a span: its net diff, or on a first push each commit of its history over its first
 // parent, a root over the empty tree, so that a line added by one commit and removed by a later one is still read.
@@ -90,6 +93,8 @@ func (r *runner) changes(s span) ([]change, error) {
 		c := change{base: s.base, head: e.ID, where: "commit " + e.ID + ", "}
 		if len(e.Parents) > 0 {
 			c.base = e.Parents[0]
+		} else {
+			c.root = true
 		}
 		all = append(all, c)
 	}

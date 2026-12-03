@@ -2,23 +2,23 @@
 // for tests only: no file but a _test.go file, or internal/gittest (itself
 // imported by tests alone), imports it.
 //
-// Built on: the standard library and go-gitrun's gitenv and gitenv/gittest.
-// Adds: Run and Out, which run git in a folder the test names under the
-// environment gittest.Git makes (no configuration of the host's, an identity
-// of the test's own) and with gitenv.ReadArgs' pins, so no hook and no file
-// system monitor of the repository runs, and replace refs are off.
+// Built on: the standard library, go-proc's proc.Run and go-gitrun's gitenv.
+// Adds: Run and Out, which run git in a folder the test names under
+// gitenv.Env over proc.Bare (no variable of the caller's and no configuration
+// of the host's, so a test names its own identity with -c) and with
+// gitenv.ReadArgs' pins, so no hook and no file system monitor of the
+// repository runs, and replace refs are off.
 // Configured by: the test, which names the folder and git's arguments.
 package testgit
 
 import (
-	"bytes"
 	"context"
-	"os/exec" //nolint:depguard // test setup only: a test's git runs under t, and hatch's own runner is go-gitrun
+	"os/exec"
 	"testing"
 	"time"
 
 	"github.com/birdtable/go-gitrun/gitenv"
-	"github.com/birdtable/go-gitrun/gitenv/gittest"
+	"github.com/birdtable/go-proc/proc"
 )
 
 // timeout is how long one setup run of git may take.
@@ -34,25 +34,22 @@ type Result struct {
 // fails t where git cannot be started, and skips it where PATH holds no git.
 func Run(t testing.TB, dir string, args ...string) Result {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
+	path, err := exec.LookPath("git")
+	if err != nil {
 		t.Skip("git is not on PATH")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, gittest.GitPath(t), gitenv.ReadArgs(dir, args...)...) //nolint:gosec // the host's git, run on a test's own arguments
-	cmd.Env = append(gittest.Git(t.TempDir()), "GIT_NO_REPLACE_OBJECTS=1")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	res := Result{}
-	if err := cmd.Run(); err != nil {
-		ee, ok := err.(*exec.ExitError)
-		if !ok {
-			t.Fatalf("git %s in a test repository: %v", verb(args), err)
-		}
-		res.Code = ee.ExitCode()
+	res, err := proc.Run(context.Background(), proc.Cmd{
+		Path:      path,
+		Args:      gitenv.ReadArgs(dir, args...),
+		Env:       gitenv.Env(proc.Bare(), "GIT_NO_REPLACE_OBJECTS=1"),
+		Timeout:   timeout,
+		MaxOutput: 1 << 24,
+		Drain:     2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("git %s in a test repository: %v", verb(args), err)
 	}
-	res.Stdout, res.Stderr = stdout.String(), stderr.String()
-	return res
+	return Result{Stdout: string(res.Stdout), Stderr: string(res.Stderr), Code: res.Code}
 }
 
 // Out is Run for a git that must exit 0, and is its stdout.

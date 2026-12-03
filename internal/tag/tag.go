@@ -203,6 +203,17 @@ type guard struct {
 	req    request
 	head   string
 	branch string
+	// ask answers a read of the remote's refs in place of go-gitrun's, which a test sets to make the remote fail
+	// a read: go-gitrun never runs the repository's own uploadpack, so a stand-in remote cannot.
+	ask func(ctx context.Context, dir, remote string, q gg.RefQuery) ([]gg.RemoteRef, error)
+}
+
+// remoteRefs asks the remote for the refs q names.
+func (g *guard) remoteRefs(q gg.RefQuery) ([]gg.RemoteRef, error) {
+	if g.ask != nil {
+		return g.ask(g.ctx, g.req.dir, g.req.remote, q)
+	}
+	return g.git.R.RemoteRefs(g.ctx, g.req.dir, g.req.remote, q)
 }
 
 // line is the first line git printed for args, when it ran and exited 0. It is the call go-gitrun has no verb
@@ -278,7 +289,7 @@ func (g *guard) before() (string, error) {
 		return "", refuse("the tag %s exists here: it was released, so batch the next version", v)
 	}
 	// RemoteRefs answers no ref for a tag the remote lacks, and an error for a remote it could not read.
-	refs, err := g.git.R.RemoteRefs(g.ctx, g.req.dir, g.req.remote, gg.TagRef(v))
+	refs, err := g.remoteRefs(gg.TagRef(v))
 	switch {
 	case err != nil:
 		return "", refuse("%s's tags could not be read", g.req.remote)
@@ -341,7 +352,7 @@ func (g *guard) defaultBranch() (string, bool) {
 			return name, true
 		}
 	}
-	refs, err := g.git.R.RemoteRefs(g.ctx, g.req.dir, g.req.remote, gg.HeadSymref())
+	refs, err := g.remoteRefs(gg.HeadSymref())
 	if err != nil {
 		return "", false
 	}
@@ -365,7 +376,7 @@ func (g *guard) onRemote(ref string) (string, bool, error) {
 	if !strings.HasSuffix(ref, "^{}") {
 		q = gg.Ref(ref)
 	}
-	refs, err := g.git.R.RemoteRefs(g.ctx, g.req.dir, g.req.remote, q)
+	refs, err := g.remoteRefs(q)
 	if err != nil {
 		return "", false, err
 	}

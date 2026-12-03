@@ -82,7 +82,10 @@ func hooksPathOf(t *testing.T, top string) string {
 	var vals []string
 	for _, l := range strings.Split(string(p), "\n") {
 		if k, v, ok := strings.Cut(strings.TrimSpace(l), "="); ok && strings.EqualFold(strings.TrimSpace(k), "hookspath") {
-			vals = append(vals, strings.TrimSpace(v))
+			// go-gitrun writes the folder as the OS names it, so on Windows the file holds backslashes, each
+			// written doubled as git's config escapes one: read back as the folder's slash form, the form this
+			// test names it in.
+			vals = append(vals, filepath.ToSlash(strings.ReplaceAll(strings.TrimSpace(v), `\\`, `/`)))
 		}
 	}
 	return strings.Join(vals, "\n")
