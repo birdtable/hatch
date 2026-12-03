@@ -510,6 +510,9 @@ func leftRegular(ctx context.Context, g gitrun.Git, top, attrs string, scope []s
 		regular := meta[1] == "100644" || meta[1] == "100755"
 		deleted := meta[1] == "000000"
 		if p != name || (!regular && (!deleted || !mayDelete)) {
+			if mayDelete {
+				return fmt.Sprintf("%q is left as no regular file in what is scanned: only a regular file of that name, or its deletion, passes", name)
+			}
 			return fmt.Sprintf("%q is deleted, or left as no regular file, in what is scanned: only an added or changed regular file of that name passes", name)
 		}
 	}

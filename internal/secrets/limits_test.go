@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/birdtable/hatch/internal/gitrun"
+	"github.com/birdtable/hatch/internal/testgit"
 )
 
 // A patch past the count's bound is red, naming the bound and what was read,
@@ -56,6 +57,11 @@ func TestOnlyTheRootFileAConfigNamesPassesThePathRefusal(t *testing.T) {
 		}
 	}
 	refused("a root file no --config names", config(t, "under"), ".gitleaks.toml")
+	outside := filepath.Join(t.TempDir(), ".gitleaks.toml")
+	if err := os.WriteFile(outside, []byte("under\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused("a --config outside the root with the root file's name", outside, ".gitleaks.toml")
 	commit(t, dir, "another", map[string]string{"sub/.gitleaks.toml": "under\n"})
 	refused("a file in a folder beside the named root file", named, "sub/.gitleaks.toml")
 	refused("a file in a folder that --config names", filepath.Join(dir, "sub", ".gitleaks.toml"), "sub/.gitleaks.toml")
@@ -87,5 +93,45 @@ func TestANamedRulesFileThatIsOrWasALinkIsRed(t *testing.T) {
 	code, out, errb = runSecrets(t, "--gitleaks", self(t), "--dir", dir, "--config", link, "--ref", "HEAD")
 	if code != 1 || !strings.Contains(errb, "left as no regular file") {
 		t.Errorf("a named file that history holds as a link: exit %d, want red:\n%s%s", code, out, errb)
+	}
+}
+
+// A commit that deletes the named root file passes: nothing is left under the
+// name for gitleaks to skip.
+//
+// What it costs when this fails: a repository that once removed its rules file
+// is red in every range that holds the removal.
+func TestACommitThatDeletesTheNamedRulesFilePasses(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, map[string]string{".gitleaks.toml": "under\n"})
+	gitT(t, dir, "rm", "-q", ".gitleaks.toml")
+	commit(t, dir, "gone", map[string]string{"b.txt": "text\n"})
+	// The file --config names is on disk again, and no commit of the range adds it.
+	named := filepath.Join(dir, ".gitleaks.toml")
+	if err := os.WriteFile(named, []byte("under\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errb := runSecrets(t, "--gitleaks", self(t), "--dir", dir, "--config", named, "--range", "HEAD~1..HEAD")
+	if code != 0 {
+		t.Errorf("a deletion of the named file: exit %d, want 0:\n%s%s", code, out, errb)
+	}
+}
+
+// A named regular file that a commit of what is scanned leaves as a submodule
+// is red. The entry is written to the index, so every system makes it.
+//
+// What it costs when this fails: a submodule under the rules file's name passes
+// the scan because the file on disk looks right.
+func TestANamedRulesFileThatWasASubmoduleIsRed(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, map[string]string{"a.txt": "one\n"})
+	head := strings.TrimSpace(testgit.Out(t, dir, "rev-parse", "HEAD"))
+	gitT(t, dir, "update-index", "--add", "--cacheinfo", "160000,"+head+",.gitleaks.toml")
+	gitT(t, dir, "commit", "-q", "-m", "submodule")
+	commit(t, dir, "a file", map[string]string{".gitleaks.toml": "two\n"})
+	named := filepath.Join(dir, ".gitleaks.toml")
+	code, out, errb := runSecrets(t, "--gitleaks", self(t), "--dir", dir, "--config", named, "--ref", "HEAD")
+	if code != 1 || !strings.Contains(errb, "left as no regular file") {
+		t.Errorf("a named file that history holds as a submodule: exit %d, want red:\n%s%s", code, out, errb)
 	}
 }
