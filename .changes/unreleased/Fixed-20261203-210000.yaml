@@ -1,4 +1,0 @@
-kind: Fixed
-body: >-
-  hatch tag no longer refuses with "git status failed" when --dir is left at its default "." or is relative. go-gitrun takes only an absolute, clean folder, so --dir is now made absolute and clean against the working folder before git is asked. A git status that fails names go-gitrun's reason after "git status failed:".
-time: 2026-12-03T21:00:00Z

@@ -1,4 +1,0 @@
-kind: Fixed
-body: >-
-  hatch hook pre-push no longer refuses a push whose task passed when git worktree remove of its throwaway tree fails, such as at go-gitrun's 10 s deadline under load, but the folder removal after it deletes the tree. git's error is a note, and git worktree prune forgets the tree; a prune that fails is a note too. A folder left after its removal, or whose removal fails, is still a refusal.
-time: 2026-12-03T19:30:00Z
