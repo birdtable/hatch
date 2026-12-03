@@ -3,9 +3,9 @@ module github.com/birdtable/hatch
 go 1.27.4
 
 require (
-	github.com/birdtable/go-files v0.21.1-0.20261202201125-9055c2b7aa85
+	github.com/birdtable/go-files v0.22.0
 	github.com/birdtable/go-gitrun v0.3.0
-	github.com/birdtable/go-proc v0.26.0
+	github.com/birdtable/go-proc v0.26.1
 	github.com/birdtable/go-testkit/taskfile v0.1.1
 	github.com/dlclark/regexp2 v1.12.0
 	go.yaml.in/yaml/v3 v3.0.6
