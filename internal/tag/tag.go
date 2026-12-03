@@ -16,6 +16,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -41,7 +42,7 @@ Any of the three takes --prefix <folder> before the version, for a module in a f
 
 --remote    the remote the release is held to; required, and a name, not an option of git's
 --branch    the branch a release is tagged on; required before the tag, and not given with the others
---dir       a folder of the repository (default .)
+--dir       a folder of the repository (default .), made absolute and clean before git is asked
 --snapshot  the recipe's dry release: a clean tree at any sha, and a branch the remote holds the same
 --tagged    the publish: HEAD is the annotated tag <version>, and the remote's tag is the same commit,
             which is on the remote's default branch, or on the branch --on names
@@ -108,6 +109,14 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return exitRefuse
 		}
 	}
+	// go-gitrun takes only an absolute, clean root, so --dir, "." by default, is resolved against the
+	// working folder before git is asked.
+	abs, err := filepath.Abs(req.dir)
+	if err != nil {
+		fmt.Fprintf(stderr, "hatch tag: %v\n", refuse("--dir cannot be made absolute: %v", gitrun.Bare(err)))
+		return exitRefuse
+	}
+	req.dir = filepath.Clean(abs)
 	gr, err := gitrun.OpenLogin(gitTimeout, 1<<20)
 	if err != nil {
 		fmt.Fprintf(stderr, "hatch tag: %v\n", err)
@@ -229,7 +238,7 @@ func (g *guard) line(args ...string) (string, bool) {
 func (g *guard) step() (string, error) {
 	status, err := g.git.R.Status(g.ctx, g.req.dir)
 	if err != nil {
-		return "", refuse("git status failed")
+		return "", fmt.Errorf("%w: git status failed: %w", errRefused, err)
 	}
 	if n := status.Staged + status.Changed + status.Untracked + status.Unmerged; n > 0 {
 		return "", refuse("the tree is not clean, %d paths: commit or remove what git status lists, so the release is the commit", n)
