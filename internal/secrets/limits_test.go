@@ -1,0 +1,91 @@
+package secrets
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/birdtable/hatch/internal/gitrun"
+)
+
+// A patch past the count's bound is red, naming the bound and what was read,
+// and one inside it is counted.
+//
+// What it costs when this fails: a count of part of a patch is taken for the
+// whole, or a refusal does not say which limit a repository met.
+func TestAPatchPastTheCountsBoundIsRedByName(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, map[string]string{"a.txt": strings.Repeat("a line of text\n", 100)})
+	g, err := gitrun.Open(gitTimeout, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := rangeCount(context.Background(), g, dir, emptyTreeSHA1, "HEAD", maxPatch)
+	if err != nil || n != 1 {
+		t.Fatalf("inside the bound: %d commits, %v, want 1", n, err)
+	}
+	n, err = rangeCount(context.Background(), g, dir, emptyTreeSHA1, "HEAD", 200)
+	if err == nil || n != 0 || !strings.Contains(err.Error(), "read 200 bytes of git's patch, of at most 200") {
+		t.Fatalf("past the bound: %d commits, %v, want an error naming the bound", n, err)
+	}
+}
+
+// A regular file in the root that a --config names passes the path refusal, in
+// each mode here that reads it; a root file no --config names and a file in a
+// folder stay red.
+//
+// What it costs when this fails: a repository with its own rules file is red
+// for ever, or a file gitleaks skips unread passes because some config was named.
+func TestOnlyTheRootFileAConfigNamesPassesThePathRefusal(t *testing.T) {
+	t.Parallel()
+	// The fake gitleaks reads its mode from the config's text: "under" counts 1.
+	dir := repo(t, map[string]string{".gitleaks.toml": "under\n"})
+	named := filepath.Join(dir, ".gitleaks.toml")
+	for _, mode := range [][]string{{"--all"}, {"--ref", "HEAD"}, {"--tree"}} {
+		code, out, errb := runSecrets(t, append([]string{"--gitleaks", self(t), "--dir", dir, "--config", named}, mode...)...)
+		if code != 0 {
+			t.Errorf("the named root file, %v: exit %d, want 0:\n%s%s", mode, code, out, errb)
+		}
+	}
+	refused := func(name, conf, path string) {
+		code, out, errb := runSecrets(t, "--gitleaks", self(t), "--dir", dir, "--config", conf, "--ref", "HEAD")
+		if code != 1 || !strings.Contains(errb, `"`+path+`" holds gitleaks.toml`) {
+			t.Errorf("%s: exit %d, want red for %s:\n%s%s", name, code, path, out, errb)
+		}
+	}
+	refused("a root file no --config names", config(t, "under"), ".gitleaks.toml")
+	commit(t, dir, "another", map[string]string{"sub/.gitleaks.toml": "under\n"})
+	refused("a file in a folder beside the named root file", named, "sub/.gitleaks.toml")
+	refused("a file in a folder that --config names", filepath.Join(dir, "sub", ".gitleaks.toml"), "sub/.gitleaks.toml")
+}
+
+// A named root link is red, and so is a named regular file that a commit of
+// what is scanned leaves as a link.
+//
+// What it costs when this fails: a link under the rules file's name passes the
+// scan because the file on disk, or the --config, looks right.
+func TestANamedRulesFileThatIsOrWasALinkIsRed(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, map[string]string{"rules": "one\n"})
+	link := filepath.Join(dir, ".gitleaks.toml")
+	if err := os.Symlink("rules", link); err != nil {
+		t.Skipf("this system makes no link here: %v", err)
+	}
+	gitT(t, dir, "add", "-A")
+	gitT(t, dir, "commit", "-q", "-m", "link")
+	code, out, errb := runSecrets(t, "--gitleaks", self(t), "--dir", dir, "--config", link, "--ref", "HEAD")
+	if code != 1 || !strings.Contains(errb, "holds gitleaks.toml") {
+		t.Errorf("a named link: exit %d, want red by name:\n%s%s", code, out, errb)
+	}
+	// A regular file in its place on disk leaves the link in history.
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	commit(t, dir, "a file", map[string]string{".gitleaks.toml": "two\n"})
+	code, out, errb = runSecrets(t, "--gitleaks", self(t), "--dir", dir, "--config", link, "--ref", "HEAD")
+	if code != 1 || !strings.Contains(errb, "left as no regular file") {
+		t.Errorf("a named file that history holds as a link: exit %d, want red:\n%s%s", code, out, errb)
+	}
+}

@@ -24,7 +24,8 @@
 // Nothing in the repository silences a finding: gitleaks runs with
 // --ignore-gitleaks-allow, and a .gitleaksignore in the work tree's root, which
 // gitleaks reads tracked or not, or at any path of what is scanned, and a path
-// holding gitleaks.toml, which its default allow-list skips, are refused, as
+// holding gitleaks.toml, which its default allow-list skips, are refused (but
+// for a regular file in the root that a --config names), as
 // is a .gitleaks.toml in the root when no --config is named, which gitleaks
 // then takes as its config, tracked or not. So are a shallow clone and a grafts file, which cut the history both counts read.
 // Two things hid a secret from every mode, and are shut. The branch's own
@@ -76,6 +77,11 @@ const (
 	exitNoGit  = 3
 	maxOutput  = 64 << 20
 	gitTimeout = 2 * time.Minute
+	// maxPatch is how many bytes of git's patch the count of a range reads. The
+	// patch holds every line the scope adds or removes, so a tree or a history is
+	// at least its own text's size here. The output is held in memory while it is
+	// counted, so it has a bound, and a patch past it is red.
+	maxPatch = 1 << 30
 )
 
 const usage = `usage: hatch secrets (--all | --range <base>..<head> | --ref <ref> | --staged | --tree) [--gitleaks <path>] [--config <file>]... [--dir <folder>] [--timeout <duration>]
@@ -113,7 +119,11 @@ is read as any line, and the scan is red on a .gitleaksignore in the work tree's
 it, tracked or not) or at any path of what is scanned, and on any path of what is scanned that holds
 gitleaks.toml (gitleaks's default allow-list skips it unread). With no --config it is red on a
 .gitleaks.toml in the work tree's root, which gitleaks then takes as its config, tracked or not, and
-whose allow-list could drop any finding: delete it, or name a config. A shallow clone and a grafts file are
+whose allow-list could drop any finding: delete it, or name a config. One path holding gitleaks.toml passes:
+a regular file in the work tree's root that a --config names, where every commit of what is scanned that adds
+or changes it leaves a regular file. gitleaks's default allow-list still skips that file's own text, so a
+secret written in it is not found. Any mode but --all reads at most 1 GiB of git's patch to count commits,
+and is red past that, naming the bound and what it read. A shallow clone and a grafts file are
 red, since git then shows a history other than the one it holds.
 
 It runs gitleaks, with --redact, over what the mode names, and is green only when gitleaks ran,
@@ -307,11 +317,11 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 	}
 	want := 0
 	if !all {
-		if want, err = rangeCount(ctx, g, top, attrs, rng); err != nil {
+		if want, err = rangeCount(ctx, g, top, attrs, rng, maxPatch); err != nil {
 			return red("%v", err)
 		}
 	}
-	if reason := ignoredPath(ctx, g, top, attrs, scope, rules); reason != "" {
+	if reason := ignoredPath(ctx, g, top, attrs, scope, rules, rootConfigs(top, cfgs)); reason != "" {
 		return red("%s", reason)
 	}
 	bin, err := find(gitleaks)
@@ -411,8 +421,9 @@ func scan(ctx context.Context, bin, config, top, attrs string, scope []string, t
 // a .gitleaksignore at any path, and a path holding gitleaks.toml, which
 // gitleaks's default allow-list skips unread. Every path a commit of scope
 // adds, changes or deletes is read, a merge's against its first parent. With
-// rules, the root .gitleaks.toml passes where rulesKept does.
-func ignoredPath(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, rules bool) string {
+// rules, the root .gitleaks.toml passes where leftRegular allows it with no
+// deletion; a root file in named passes where leftRegular allows it.
+func ignoredPath(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, rules bool, named map[string]bool) string {
 	g.MaxOutput = maxOutput
 	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", mergeDiffs, "--no-renames", "--name-only", "-z", "--format="}, scope...)
 	res, err := g.Run(ctx, top, args...)
@@ -427,11 +438,15 @@ func ignoredPath(ctx context.Context, g gitrun.Git, top, attrs string, scope []s
 		switch {
 		case p == "":
 		case rules && p == rulesFile:
-			if reason := rulesKept(ctx, g, top, attrs, scope); reason != "" {
+			if reason := leftRegular(ctx, g, top, attrs, scope, rulesFile, false); reason != "" {
 				return reason
 			}
 		case path.Base(p) == ".gitleaksignore":
 			return fmt.Sprintf("%q is a .gitleaksignore in what is scanned, which gitleaks reads to drop findings, and the scan refuses one at any path: delete it", p)
+		case named[p]:
+			if reason := leftRegular(ctx, g, top, attrs, scope, p, true); reason != "" {
+				return reason
+			}
 		case strings.Contains(p, "gitleaks.toml"):
 			return fmt.Sprintf("%q holds gitleaks.toml, which gitleaks's default allow-list skips unread, and the scan refuses it: rename it", p)
 		}
@@ -439,18 +454,46 @@ func ignoredPath(ctx context.Context, g gitrun.Git, top, attrs string, scope []s
 	return ""
 }
 
-// rulesKept is why a change of the root .gitleaks.toml in scope is refused
-// though the rules may change, or "": every commit that lists it leaves it a
-// regular file under exactly that name. A deletion, a link, a submodule, and a
-// name that differs by a line break are refused.
-func rulesKept(ctx context.Context, g gitrun.Git, top, attrs string, scope []string) string {
+// rootConfigs is the name of each file of configs that is a regular file
+// directly in top, the work tree's root: a link is none, and neither is a path
+// that cannot be looked at. The folder is compared as a file, so a --config
+// written through another spelling of the root still names it, and the file's
+// name is compared as it is written.
+func rootConfigs(top string, configs []string) map[string]bool {
+	root, err := os.Stat(top)
+	if err != nil {
+		return nil
+	}
+	named := map[string]bool{}
+	for _, c := range configs {
+		abs, err := filepath.Abs(c)
+		if err != nil {
+			continue
+		}
+		file, err := os.Lstat(abs)
+		if err != nil || !file.Mode().IsRegular() {
+			continue
+		}
+		if folder, err := os.Stat(filepath.Dir(abs)); err == nil && os.SameFile(root, folder) {
+			named[filepath.Base(abs)] = true
+		}
+	}
+	return named
+}
+
+// leftRegular is why a change of the root file name in scope is refused, or "":
+// every commit that lists it leaves a regular file under exactly that name or,
+// with mayDelete, nothing. A link, a submodule, and a name that differs by a
+// line break are refused.
+func leftRegular(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, name string, mayDelete bool) string {
+	g.MaxOutput = maxOutput
 	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", mergeDiffs, "--no-renames", "--raw", "-z", "--format="}, scope...)
 	res, err := g.Run(ctx, top, args...)
 	if err != nil {
-		return "git could not read what a commit leaves at " + rulesFile + ": " + gitrun.Bare(err).Error()
+		return fmt.Sprintf("git could not read what a commit leaves at %q: %v", name, gitrun.Bare(err))
 	}
 	if res.Code != 0 {
-		return "git could not read what a commit leaves at " + rulesFile
+		return fmt.Sprintf("git could not read what a commit leaves at %q", name)
 	}
 	// Each change is two fields: ":<old mode> <new mode> <old> <new> <status>", then the path.
 	fields := strings.Split(string(res.Stdout), "\x00")
@@ -461,11 +504,13 @@ func rulesKept(ctx context.Context, g gitrun.Git, top, attrs string, scope []str
 		}
 		p := fields[i+1]
 		i++
-		if strings.Trim(p, "\n") != rulesFile {
+		if strings.Trim(p, "\n") != name {
 			continue
 		}
-		if p != rulesFile || (meta[1] != "100644" && meta[1] != "100755") {
-			return fmt.Sprintf("%q is deleted, or left as no regular file, in what is scanned: only an added or changed regular file of that name passes", rulesFile)
+		regular := meta[1] == "100644" || meta[1] == "100755"
+		deleted := meta[1] == "000000"
+		if p != name || (!regular && (!deleted || !mayDelete)) {
+			return fmt.Sprintf("%q is deleted, or left as no regular file, in what is scanned: only an added or changed regular file of that name passes", name)
 		}
 	}
 	return ""
@@ -593,11 +638,11 @@ func callerIndex(ctx context.Context, g gitrun.Git, top string) string {
 // a binary file even under --text, so it cannot say), and the attributes are the
 // empty tree's, so none turns a file's diff off. A gitleaks bump
 // can move this set, and the real-gitleaks test shows it.
-func rangeCount(ctx context.Context, g gitrun.Git, top, tree, rng string) (int, error) {
-	g.MaxOutput = maxOutput
+func rangeCount(ctx context.Context, g gitrun.Git, top, tree, rng string, bound int) (int, error) {
+	g.MaxOutput = bound
 	res, err := g.Run(ctx, top, "--attr-source="+tree, "log", binaryAsText, mergeDiffs, "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--format=commit %H", rng)
 	if err != nil {
-		return 0, fmt.Errorf("git could not count the commits of the range: %w", gitrun.Bare(err))
+		return 0, fmt.Errorf("git could not count the commits of the range (read %d bytes of git's patch, of at most %d): %w", len(res.Stdout), bound, gitrun.Bare(err))
 	}
 	if res.Code != 0 {
 		return 0, errors.New("git could not read the range: name <base>..<head> as git knows them")
@@ -607,15 +652,17 @@ func rangeCount(ctx context.Context, g gitrun.Git, top, tree, rng string) (int, 
 	// A commit counts at its first hunk of a file that is not deleted: gitleaks reads a commit that only
 	// removes lines from a file, and one that deletes a whole file it does not.
 	n, counted, deleted := 0, false, false
-	for _, line := range strings.Split(string(res.Stdout), "\n") {
+	// The lines are read where they are: a copy of the patch would double what
+	// the bound lets it hold.
+	for line := range bytes.SplitSeq(res.Stdout, []byte("\n")) {
 		switch {
-		case strings.HasPrefix(line, "commit "):
+		case bytes.HasPrefix(line, []byte("commit ")):
 			counted, deleted = false, false
-		case strings.HasPrefix(line, "diff --git "):
+		case bytes.HasPrefix(line, []byte("diff --git ")):
 			deleted = false
-		case strings.HasPrefix(line, "deleted file mode "):
+		case bytes.HasPrefix(line, []byte("deleted file mode ")):
 			deleted = true
-		case strings.HasPrefix(line, "@@") && !deleted && !counted:
+		case bytes.HasPrefix(line, []byte("@@")) && !deleted && !counted:
 			counted = true
 			n++
 		}
