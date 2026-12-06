@@ -59,24 +59,26 @@ func TestADeletionPastTheCapPasses(t *testing.T) {
 	}
 }
 
-// A line added next to a deletion past the cap is still read: its hit is refused by its place and never printed.
+// A line added next to a deletion past the cap is still read: its hit is refused by its place and never printed, at
+// public-text, and at names for a push public-text passes. The first step that refuses ends the run, so each has a
+// push of its own.
 //
 // What it costs when this fails: a large deletion hides what the same push adds.
 func TestAHitNextToADeletionPastTheCapIsRefused(t *testing.T) {
 	list, name := namesList(t)
 	word := "PD" + "-225"
-	dir, refs := deletionPush(t, map[string]string{"notes.txt": "fine\nsee " + word + "\nsay " + name + "\n"})
-	code, out, errb := leak(t, dir, RefsVar+"="+refs, list)
-	if code == 0 || !strings.Contains(out, "public-text refused") || !strings.Contains(out, "names refused") {
-		t.Fatalf("exit %d\nout %s\nerr %s", code, out, errb)
-	}
-	for _, want := range []string{"notes.txt, line 2: a decision id", "notes.txt, line 3: a name on the private list"} {
-		if !strings.Contains(errb, want) {
-			t.Errorf("the refusal lacks %q:\n%s", want, errb)
+	for _, c := range []struct{ text, refused, want string }{
+		{word, "public-text refused", "notes.txt, line 2: a decision id"},
+		{name, "names refused", "notes.txt, line 2: a name on the private list"},
+	} {
+		dir, refs := deletionPush(t, map[string]string{"notes.txt": "fine\nsay " + c.text + "\n"})
+		code, out, errb := leak(t, dir, RefsVar+"="+refs, list)
+		if code != 1 || !strings.Contains(out, c.refused) || !strings.Contains(errb, c.want) {
+			t.Errorf("%s: exit %d\nout %s\nerr %s", c.refused, code, out, errb)
 		}
-	}
-	if all := out + errb; strings.Contains(all, word) || strings.Contains(all, name) {
-		t.Errorf("the refusal printed the text it found:\n%s", all)
+		if all := out + errb; strings.Contains(all, c.text) {
+			t.Errorf("%s: the refusal printed the text it found:\n%s", c.refused, all)
+		}
 	}
 }
 
