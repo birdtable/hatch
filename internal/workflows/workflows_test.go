@@ -1,0 +1,145 @@
+package workflows
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const sha = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+
+// clean is a workflow every rule passes; a planted one replaces one line of it.
+const clean = `name: test
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@` + sha + ` # v7
+      - uses: ./.github/actions/local
+      - run: cat secrets.json # secrets.NOT_AN_EXPRESSION, pull_request_target
+`
+
+// planted runs hatch workflows, with the flags, on a tree holding the files, named under
+// .github/workflows.
+func planted(t *testing.T, files map[string]string, flags ...string) (int, string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	folder := filepath.Join(dir, ".github", "workflows")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range files {
+		if err := os.WriteFile(filepath.Join(folder, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out, errs bytes.Buffer
+	code := Run(t.Context(), append([]string{"-C", dir}, flags...), &out, &errs)
+	return code, out.String(), errs.String()
+}
+
+// changed is clean with from, which it holds once, replaced by to.
+func changed(t *testing.T, from, to string) string {
+	t.Helper()
+	if strings.Count(clean, from) != 1 {
+		t.Fatalf("clean does not hold %q once", from)
+	}
+	return strings.Replace(clean, from, to, 1)
+}
+
+func TestACleanWorkflowIsGreen(t *testing.T) {
+	code, out, errs := planted(t, map[string]string{"a.yml": clean, "b.yaml": clean, "notes.txt": "pull_request_target"})
+	if code != 0 || !strings.Contains(out, "2 workflow files") || errs != "" {
+		t.Fatalf("exit %d\n%s%s", code, out, errs)
+	}
+}
+
+func TestNoWorkflowIsGreenAndSaysSo(t *testing.T) {
+	if code, out, errs := planted(t, nil); code != 0 || !strings.Contains(out, "no workflow file") {
+		t.Fatalf("empty folder: exit %d\n%s%s", code, out, errs)
+	}
+	var out, errs bytes.Buffer
+	if code := Run(t.Context(), []string{"-C", t.TempDir()}, &out, &errs); code != 0 || !strings.Contains(out.String(), "no workflow file") {
+		t.Fatalf("no folder: exit %d\n%s%s", code, &out, &errs)
+	}
+}
+
+// Each planted workflow breaks one rule once, and the one failure names the file, line and rule.
+func TestEachRuleIsRedAndNamesItsLine(t *testing.T) {
+	const uses = "actions/checkout@" + sha
+	const perms = "permissions:\n  contents: read\n"
+	const run = "      - run: cat secrets.json # secrets.NOT_AN_EXPRESSION, pull_request_target\n"
+	for name, c := range map[string]struct{ from, to, want string }{
+		"a tag":                {uses, "actions/checkout@v7", ":10: pinned: "},
+		"a short sha":          {uses, "actions/checkout@3d3c42e", ":10: pinned: "},
+		"a reusable workflow":  {"    runs-on: ubuntu-latest\n    steps:\n      - uses: " + uses + " # v7\n      - uses: ./.github/actions/local\n" + run, "    uses: o/r/.github/workflows/w.yml@main\n", ":8: pinned: "},
+		"no permissions":       {perms, "", ":1: permissions: "},
+		"write at the top":     {"  contents: read\n", "  contents: write\n", ":5: permissions: "},
+		"write-all":            {perms, "permissions: write-all\n", ":4: permissions: "},
+		"a job that widens":    {"    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    permissions:\n      id-token: write\n", ":10: permissions: job test "},
+		"a secret":             {run, "      - run: echo\n        env:\n          T: ${{ secrets.TOKEN }}\n", ":14: secrets: TOKEN "},
+		"a secret by index":    {run, "      - run: echo ${{ format('{{0}}', secrets['TOKEN']) }}\n", ":12: secrets: TOKEN "},
+		"a secret in a block":  {run, "      - run: |\n          echo\n          echo ${{ SECRETS.TOKEN }}\n", ":14: secrets: TOKEN "},
+		"a secret in an if":    {run, "      - run: echo\n        if: secrets.TOKEN != ''\n", ":13: secrets: TOKEN "},
+		"every secret":         {run, "      - run: echo '${{ toJSON(secrets) }}'\n", ":12: secrets: "},
+		"secrets: inherit":     {"    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    secrets: inherit\n", ":9: secrets: "},
+		"the trigger":          {"  pull_request:\n", "  pull_request_target:\n", ":3: pull_request_target: "},
+		"the trigger, listed":  {"on:\n  pull_request:\n", "on: [push, pull_request_target]\n", ":2: pull_request_target: "},
+		"the trigger, alone":   {"on:\n  pull_request:\n", "on: pull_request_target\n", ":2: pull_request_target: "},
+		"a step by its anchor": {"      - uses: ./.github/actions/local\n", "      - &s\n        uses: o/a@main\n      - *s\n", ":12: pinned: "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, out, errs := planted(t, map[string]string{"x.yml": changed(t, c.from, c.to)})
+			if code != 1 || !strings.Contains(errs, ".github/workflows/x.yml"+c.want) {
+				t.Fatalf("exit %d, want 1 and %q:\n%s%s", code, c.want, out, errs)
+			}
+		})
+	}
+}
+
+// A secret --allow-secret names is allowed, in any case, and no other is; the flag repeats, and
+// allows neither the whole context nor secrets: inherit.
+func TestAnAllowedSecretPasses(t *testing.T) {
+	text := clean + "      - run: echo ${{ secrets.One }} ${{ secrets.TWO }} ${{ secrets.THREE }}\n"
+	code, out, errs := planted(t, map[string]string{"x.yml": text}, "--allow-secret", "ONE", "--allow-secret", "three")
+	if code != 1 || strings.Contains(errs, "One") || strings.Contains(errs, "THREE") || !strings.Contains(errs, "secrets: TWO ") {
+		t.Fatalf("exit %d\n%s%s", code, out, errs)
+	}
+	all := clean + "      - run: echo '${{ toJSON(secrets) }}'\n"
+	if code, out, errs := planted(t, map[string]string{"x.yml": all}, "--allow-secret", "ONE"); code != 1 {
+		t.Fatalf("the whole context: exit %d\n%s%s", code, out, errs)
+	}
+}
+
+// What cannot be read is not judged: exit 2.
+func TestWhatCannotBeReadIsNotJudged(t *testing.T) {
+	for name, text := range map[string]string{
+		"not YAML":      "on: [\n",
+		"no jobs":       "on: push\n",
+		"two documents": clean + "---\non: push\n",
+	} {
+		if code, out, errs := planted(t, map[string]string{"x.yml": text}); code != 2 {
+			t.Errorf("%s: exit %d, want 2:\n%s%s", name, code, out, errs)
+		}
+	}
+	var out, errs bytes.Buffer
+	for _, args := range [][]string{{"x"}, {"--allow-secret", ""}, {"--allow-secret", "A,B"}, {"-C", filepath.Join(t.TempDir(), "none")}} {
+		if code := Run(t.Context(), args, &out, &errs); code != 2 {
+			t.Errorf("Run(%q) = %d, want 2", args, code)
+		}
+	}
+}
+
+// hatch's own workflows pass its gate.
+func TestHatchsOwnWorkflowsPass(t *testing.T) {
+	var out, errs bytes.Buffer
+	if code := Run(t.Context(), []string{"-C", filepath.Join("..", "..")}, &out, &errs); code != 0 || !strings.Contains(out.String(), "3 workflow files") {
+		t.Fatalf("exit %d\n%s%s", code, &out, &errs)
+	}
+}
