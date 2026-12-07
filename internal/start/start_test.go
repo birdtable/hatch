@@ -13,7 +13,7 @@ import (
 )
 
 // helperVar makes the test binary act as the program a run starts: "quick" exits at once, "slow"
-// after 500ms, "fail" exits 3, "hang" starts a "beat" child and never ends, and "beat" appends to
+// after 500ms, "fail" exits 3, "loud" writes more than a run may and stays, "hang" starts a "beat" child and never ends, and "beat" appends to
 // the file in beatVar until it is ended.
 const (
 	helperVar = "START_HELPER"
@@ -35,6 +35,12 @@ func helper(mode string) {
 	case "fail":
 		os.Stderr.WriteString("the helper's own reason\n")
 		os.Exit(3)
+	case "loud":
+		block := make([]byte, 1<<20)
+		for range maxOutput/len(block) + 1 {
+			_, _ = os.Stdout.Write(block)
+		}
+		time.Sleep(time.Minute)
 	case "hang":
 		env := append(os.Environ(), helperVar+"=beat")
 		_, _ = proc.Run(context.Background(), proc.Cmd{Path: os.Args[0], Env: env, Timeout: time.Minute, MaxOutput: 1 << 20})
@@ -102,6 +108,24 @@ func TestAFailedRunIsRed(t *testing.T) {
 	code, out, errs := started(t, "fail", "--runs", "2", "--best-max", "30s")
 	if code != 1 || !strings.Contains(out, "exited 3") || !strings.Contains(errs, "the helper's own reason") {
 		t.Fatalf("exit %d, want 1, the code and the program's stderr:\n%s%s", code, out, errs)
+	}
+}
+
+func TestARunThatWritesTooMuchIsEndedAndRed(t *testing.T) {
+	code, out, errs := started(t, "loud", "--runs", "1", "--best-max", "30s", "--timeout", "30s")
+	if code != 1 || !strings.Contains(out, ": red") || !strings.Contains(out, "no best") || strings.Contains(out, "--timeout") {
+		t.Fatalf("exit %d, want 1 and a run ended for its output, not its time:\n%s%s", code, out, errs)
+	}
+}
+
+func TestAnInterruptJudgesNothing(t *testing.T) {
+	t.Setenv(helperVar, "quick")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var out, errs bytes.Buffer
+	code := Run(ctx, []string{"--runs", "2", "--best-max", "30s", "--", os.Args[0]}, &out, &errs)
+	if code != 2 || !strings.Contains(errs.String(), "interrupted in run 1 of 2: nothing is judged") || out.Len() != 0 {
+		t.Fatalf("exit %d, want 2 and the interrupt:\n%s%s", code, out.String(), errs.String())
 	}
 }
 

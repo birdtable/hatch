@@ -107,8 +107,13 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err == nil {
 		path, err = filepath.Abs(path)
 	}
-	if err != nil {
+	switch {
+	case errors.Is(err, exec.ErrNotFound):
 		fmt.Fprintf(stderr, "hatch start: %s not found on PATH\n", c.program)
+		return exitUsage
+	case err != nil:
+		// A path that is there and cannot be run says why.
+		fmt.Fprintf(stderr, "hatch start: %v\n", err)
 		return exitUsage
 	}
 	var best time.Duration

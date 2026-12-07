@@ -36,10 +36,11 @@ func (g Git) AddWorktree(ctx context.Context, root, tree, sha, hooks string, lim
 		return err
 	}
 	v := gg.Verb{
-		Name:     "worktree-add",
-		Args:     Args(Word("worktree", "add", "--quiet", "--detach", "--"), []gg.Arg{gg.Slot(gg.Path()), gg.Slot(gg.OID())}),
-		Max:      4096,
-		Writes:   true,
+		Name:   "worktree-add",
+		Args:   Args(Word("worktree", "add", "--quiet", "--detach", "--"), []gg.Arg{gg.Slot(gg.Path()), gg.Slot(gg.OID())}),
+		Max:    4096,
+		Writes: true,
+		// The floor is the longest a read may take here: a checkout gets no less than that.
 		Deadline: min(max(limit, maxDeadline), gg.MaxDeadline),
 	}
 	_, err = g.R.Run(ctx, root, v, gg.Input{Hooks: none}, at, rev)
