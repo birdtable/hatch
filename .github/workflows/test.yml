@@ -21,7 +21,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A pull request that changes only the changelog (CHANGELOG.md, .changes/) runs no other job, and verdict passes it:
+  # text can't break a build, and the release tier proves the tagged tree on every system. Anything else runs every job.
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ github.event_name == 'pull_request' }}
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: diff
+        timeout-minutes: 2
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          code=true
+          if [ "$EVENT" = pull_request ]; then
+            # The pull request's merge commit against its first parent, main: exactly what the pull request changes.
+            files=$(git diff --name-only HEAD^1 HEAD) || files=
+            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^(CHANGELOG\.md|\.changes/.+)$'; then
+              code=false
+            fi
+          fi
+          echo "changed files: ${files:-(not a pull request)}; code=$code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: scope
+    if: ${{ needs.scope.outputs.code == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -129,6 +161,8 @@ jobs:
   # set. Every tool is built from its pin in tools/*.mod, for the runner: with GOOS set, go tool would build it for the
   # system being read, so the lint step first asks go tool -n for the built program and sets GOOS on that alone.
   lint:
+    needs: scope
+    if: ${{ needs.scope.outputs.code == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
@@ -166,6 +200,8 @@ jobs:
           exit $status
 
   checks:
+    needs: scope
+    if: ${{ needs.scope.outputs.code == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
@@ -228,14 +264,19 @@ jobs:
   # A job added above is added to needs.
   verdict:
     if: always()
-    needs: [test, lint, checks]
+    needs: [scope, test, lint, checks]
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
       - name: every job is green
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          SCOPE: ${{ needs.scope.result }}
+          CODE: ${{ needs.scope.outputs.code }}
         run: |
+          if [ "$CODE" = false ] && [ "$SCOPE" = success ]; then
+            echo "only the changelog changed: no other job ran"; exit 0
+          fi
           echo "results: $RESULTS"
           for result in $RESULTS; do
             [ "$result" = success ] || exit 1
