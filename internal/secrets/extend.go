@@ -46,3 +46,45 @@ func NoExtendPath(body []byte) error {
 	}
 	return nil
 }
+
+var (
+	// extendKey is the start of a line that sets [extend]'s path from the top
+	// table, dotted or inline, and tableKey one that sets it inside [extend].
+	extendKey = regexp.MustCompile(`(?i)^["']?extend["']?[ \t]*(\.[ \t]*|=[ \t]*\{(?:.*,)?[ \t]*)["']?path["']?[ \t]*=[ \t]*`)
+	tableKey  = regexp.MustCompile(`(?i)^["']?path["']?[ \t]*=[ \t]*`)
+	// extendHeader is the [extend] table's own line.
+	extendHeader = regexp.MustCompile(`(?i)^\[[ \t]*["']?extend["']?[ \t]*\][ \t]*(#.*)?$`)
+	// oneString is a TOML string closed on its line: literal, or basic with no
+	// escape but a doubled backslash.
+	oneString = regexp.MustCompile(`^(?:'''(.*?)'''|"""((?:[^"\\]|\\\\)*?)"""|'([^']*)'|"((?:[^"\\]|\\\\)*)")`)
+)
+
+// extendPath is the path body's [extend] names, or "". It reads the text, as
+// there is no TOML parser here, and is for a file the caller wrote, not one a
+// change under scan can touch. A path written some other way is an error.
+func extendPath(body []byte) (string, error) {
+	top, inExtend := true, false
+	for _, line := range strings.Split(strings.ReplaceAll(string(body), "\r", "\n"), "\n") {
+		text := strings.TrimSpace(line)
+		if strings.HasPrefix(text, "[") {
+			top, inExtend = false, extendHeader.MatchString(text)
+			continue
+		}
+		var key string
+		switch {
+		case inExtend:
+			key = tableKey.FindString(text)
+		case top:
+			key = extendKey.FindString(text)
+		}
+		if key == "" {
+			continue
+		}
+		m := oneString.FindStringSubmatch(text[len(key):])
+		if m == nil {
+			return "", errors.New("the path its [extend] names cannot be read here: write it as a plain quoted string on one line")
+		}
+		return m[1] + strings.ReplaceAll(m[2], `\\`, `\`) + m[3] + strings.ReplaceAll(m[4], `\\`, `\`), nil
+	}
+	return "", nil
+}

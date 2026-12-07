@@ -29,7 +29,8 @@
 // is a .gitleaks.toml in the root when no --config is named, which gitleaks
 // then takes as its config, tracked or not. A range or a staged change that
 // adds or changes a file a --config names is refused too, and so is one where a
-// --config in the work tree extends another file by path. So are a shallow
+// --config in the work tree extends another file by path. A file of the tree an
+// outside --config extends is held as an in-tree config is. So are a shallow
 // clone and a grafts file, which cut the history both counts read.
 // Two things hid a secret from every mode, and are shut. The branch's own
 // .gitattributes could mark a file -diff or binary, and git then prints it as
@@ -128,8 +129,9 @@ a regular file in the work tree's root that a --config names, where every commit
 or changes it leaves a regular file. With --range or --staged the scan is red when what is scanned adds or
 changes a tracked file --config names, or one it is read through by a link, in any folder and under
 any name, as the scan would be by rules it brings; a deletion passes. It is red too when a --config in
-the work tree holds more than useDefault under [extend], or the word extend elsewhere outside a comment;
-a --config outside the work tree is not read for this, so give it no [extend] path into the tree.
+the work tree holds more than useDefault under [extend], or the word extend elsewhere outside a comment.
+A --config outside the work tree is read for its [extend] path only, relative to the work tree's top as
+gitleaks reads it: a file of the tree it leads to is held as an in-tree config is.
 gitleaks's default allow-list still skips that file's own text, so a secret written in it is not found.
 Any mode but --all reads at most 1 GiB of git's patch to count commits,
 and is red past that, naming the bound and what it read. A shallow clone and a grafts file are
@@ -333,10 +335,14 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 	// A range and a staged change never bring the rules that scan them.
 	var frozen []fs.FileInfo
 	if ranged || staged {
-		frozen = configFiles(cfgs)
-		if reason := extendsAPath(top, cfgs); reason != "" {
+		held, reason := heldConfigs(top, cfgs)
+		if reason == "" {
+			reason = extendsAPath(top, held)
+		}
+		if reason != "" {
 			return red("%s", reason)
 		}
+		frozen = configFiles(held)
 	}
 	if reason := ignoredPath(ctx, g, top, attrs, scope, rules, rootConfigs(top, cfgs), frozen); reason != "" {
 		return red("%s", reason)
@@ -558,8 +564,7 @@ func extendsAPath(top string, configs []string) string {
 		return fmt.Sprintf("the work tree cannot be read: %v", gitrun.Bare(err))
 	}
 	for _, c := range configs {
-		inTree := slices.ContainsFunc(configFiles([]string{c}), func(held fs.FileInfo) bool { return os.SameFile(root, held) })
-		if !inTree {
+		if !inTree(root, c) {
 			continue
 		}
 		body, err := os.ReadFile(c) //nolint:gosec // the rules file the caller named
@@ -574,6 +579,53 @@ func extendsAPath(top string, configs []string) string {
 		}
 	}
 	return ""
+}
+
+// inTree is whether reading config passes through the work tree whose folder
+// is root.
+func inTree(root fs.FileInfo, config string) bool {
+	return slices.ContainsFunc(configFiles([]string{config}), func(held fs.FileInfo) bool { return os.SameFile(root, held) })
+}
+
+// extendDepth is how many [extend] paths gitleaks follows from a --config.
+const extendDepth = 2
+
+// heldConfigs is the configs a range or a staged change may not bring: each
+// --config, and for one outside the work tree at top the file of the tree its
+// [extend] path leads to, itself or through another outside file. A relative
+// path is read from top, where gitleaks runs. An outside file is read for that
+// path only; one that cannot be read is left to gitleaks. The reason is why a
+// path cannot be told, or "".
+func heldConfigs(top string, configs []string) (held []string, reason string) {
+	root, err := os.Stat(top)
+	if err != nil {
+		return nil, fmt.Sprintf("the work tree cannot be read: %v", gitrun.Bare(err))
+	}
+	held = slices.Clone(configs)
+	for _, c := range configs {
+		at := c
+		for hop := 0; hop < extendDepth && !inTree(root, at); hop++ {
+			body, err := os.ReadFile(at) //nolint:gosec // a rules file the caller named, or one it extends
+			if err != nil {
+				break
+			}
+			next, err := extendPath(body)
+			if err != nil {
+				return nil, fmt.Sprintf("--config %s: %v", c, err)
+			}
+			if next == "" {
+				break
+			}
+			if !filepath.IsAbs(next) {
+				next = filepath.Join(top, next)
+			}
+			at = next
+			if inTree(root, at) {
+				held = append(held, at)
+			}
+		}
+	}
+	return held, ""
 }
 
 // sameAsAny is whether the file or link at p is one of held.
