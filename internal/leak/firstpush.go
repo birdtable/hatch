@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 
-	gg "github.com/birdtable/go-gitrun/gitrun"
-
 	"github.com/birdtable/hatch/internal/gitrun"
 	"github.com/birdtable/hatch/internal/secrets"
 )
@@ -56,14 +54,7 @@ func (r *runner) emptyOrigin() (bool, error) {
 	if r.baseRef != defaultBase {
 		return false, nil
 	}
-	if _, err := r.git.Commit(r.ctx, r.top, r.baseRef); err == nil {
-		return false, nil
-	}
-	refs, err := r.git.R.RemoteRefs(r.ctx, r.top, "origin", gg.AllRefs())
-	if err != nil {
-		return false, fmt.Errorf("%s is no commit, and origin could not be asked whether it is empty: %v", r.baseRef, gitrun.Bare(err))
-	}
-	return len(refs) == 0, nil
+	return gitrun.EmptyOrigin(r.ctx, r.git, r.top, r.baseRef)
 }
 
 // change is one diff the public-text and names steps read: head over base, and where is how a hit names it, empty

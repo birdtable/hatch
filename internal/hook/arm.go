@@ -29,6 +29,43 @@ const installName = "hatch-hooks"
 // program, for arm to install it and armed to prove it.
 const armedHook = "pre-push"
 
+// defaultFrom is the ref arm and armed read when --from names none, and
+// fromName the install's record of the commit arm installed from.
+const (
+	defaultFrom = "refs/remotes/origin/main"
+	fromName    = "hatch.from"
+)
+
+// armedForFirstPush is the commit the install at installed was armed from,
+// while origin/main names no commit and origin holds no ref, or "" otherwise:
+// no record, a fetched origin/main, or an origin that holds a ref.
+func armedForFirstPush(ctx context.Context, git gitrun.Git, top, installed string) (string, error) {
+	record, err := os.ReadFile(filepath.Join(installed, fromName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	commit := strings.TrimSpace(string(record))
+	if !fullSha(commit) {
+		return "", fmt.Errorf("%s/%s holds no commit: run hatch hook arm", filepath.ToSlash(installed), fromName)
+	}
+	if _, err := git.Commit(ctx, top, defaultFrom); err == nil {
+		return "", nil
+	}
+	login, err := gitrun.OpenLogin(readTimeout, readMaxBytes)
+	if err != nil {
+		return "", err
+	}
+	empty, err := gitrun.EmptyOrigin(ctx, login, top, defaultFrom)
+	_ = empty
+	if err != nil {
+		return "", err
+	}
+	return commit, nil
+}
+
 // armUsage is arm's and armed's part of the usage, after the hooks'.
 const armUsage = `arm installs the hooks folder of a ref, origin/main's by default, into
 hatch-hooks in the clone's git dir, with a hatch built from that ref's
@@ -36,7 +73,9 @@ commit beside them (hatch, and hatch.sha, the commit it was built from; a librar
 which the hooks run, so no branch's own code is the check on the branch, and sets core.hooksPath there in the
 clone's own config, so the clone and its worktrees run those hooks. It
 never reads the work tree, so checking out, merging or rebasing a branch
-runs none of that branch's hooks. Run it again after main moves. armed
+runs none of that branch's hooks. Run it again after main moves. Before a
+first push, to an origin that holds no ref, arm --from the commit to push:
+armed then judges the clone against it, and pre-push pushes it alone. armed
 proves it: core.hooksPath is that folder alone, and the folder holds the
 ref's hooks, byte for byte and mode for mode, pre-push among them,
 committed as a program (mode 100755). Both run from the top of the work
@@ -276,7 +315,7 @@ func runArm(ctx context.Context, name, dir string, environ, args []string, stdou
 	fl := flag.NewFlagSet("hook "+name, flag.ContinueOnError)
 	fl.SetOutput(io.Discard)
 	folder := fl.String("hooks", "hooks", "")
-	from := fl.String("from", "refs/remotes/origin/main", "")
+	from := fl.String("from", defaultFrom, "")
 	tool := fl.String("tool", "", "")
 	usageErr := func(err error) int {
 		fmt.Fprintf(stderr, "hatch hook %s: %v\n", name, err)
@@ -327,6 +366,19 @@ func runArm(ctx context.Context, name, dir string, environ, args []string, stdou
 		return a.refuse("git cannot name the clone's git dir: %v", err)
 	}
 	a.installed = filepath.Join(filepath.FromSlash(strings.TrimSpace(common)), installName)
+	if name == "armed" && a.from == defaultFrom {
+		// Before a first push there is no origin/main: the clone is judged
+		// against the commit it was armed from.
+		first, err := armedForFirstPush(ctx, a.git, a.top, a.installed)
+		if err != nil {
+			return a.refuse("%v", err)
+		}
+		if first != "" {
+			a.from = first
+		} else if _, err := os.Stat(filepath.Join(a.installed, fromName)); err != nil {
+			a.from = "HEAD"
+		}
+	}
 	files, err := a.read(ctx)
 	if err != nil {
 		return a.refuse("%v", err)
@@ -513,6 +565,7 @@ func (a *arming) arm(ctx context.Context, values []string, files []hookFile) int
 	if err != nil {
 		return a.refuse("the hatch of %s cannot be built, so nothing is installed: %v", a.from, err)
 	}
+	built = append(built, hookFile{name: fromName, body: []byte(a.commit + "\n")})
 	if err := a.install(append(files, built...)); err != nil {
 		return a.refuse("%v", err)
 	}

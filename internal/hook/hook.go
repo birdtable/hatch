@@ -566,6 +566,16 @@ func (p *pushed) addRef(key, local, remote, name string) {
 	p.refs[key] = pair
 }
 
+// firstPushOf is the one commit a first push may carry from an armed clone,
+// the commit it was armed from, or "" when this is no such push.
+func (h *hook) firstPushOf(ctx context.Context) (string, error) {
+	common, err := h.git.Read(ctx, h.top, []string{"rev-parse", "--path-format=absolute", "--git-common-dir"}, gitrun.Expr)
+	if err != nil {
+		return "", fmt.Errorf("git cannot name the clone's git dir: %w", err)
+	}
+	return armedForFirstPush(ctx, h.git, h.top, filepath.Join(filepath.FromSlash(strings.TrimSpace(common)), installName))
+}
+
 // read reads git's ref lines, one a ref: <local ref> <local sha> <remote
 // ref> <remote sha>. A line that is not four fields with a full sha is passed
 // over. A commit whose hook sources differ from the work tree's is refused,
@@ -584,6 +594,10 @@ func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 	}
 	clean := status.Staged+status.Changed+status.Untracked+status.Unmerged == 0
 	hidden, err := h.hidden(ctx)
+	if err != nil {
+		return p, err
+	}
+	first, err := h.firstPushOf(ctx)
 	if err != nil {
 		return p, err
 	}
@@ -607,6 +621,9 @@ func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 			return p, fmt.Errorf("the pushed object %s of %s is no commit and names none: %w", sha, ref, err)
 		}
 		sha = peeled
+		if first != "" && sha == first {
+			return p, fmt.Errorf("origin holds no ref, and this clone was armed from %s, not from %s, which %s pushes: a first push is of the armed commit alone: run hatch hook arm --from %s, then push again", first, sha, ref, sha)
+		}
 		// The task and leak are given the object pushed (an annotated tag's own text is read by leak), and this
 		// hook reads the commit it names for its own checks.
 		if hidden != "" {
