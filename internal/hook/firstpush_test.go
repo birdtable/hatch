@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/birdtable/go-gitrun/gitenv"
-	proc "github.com/birdtable/go-proc/process"
+	"github.com/birdtable/go-proc/proc"
 
 	"github.com/birdtable/hatch/internal/gittest"
 )
