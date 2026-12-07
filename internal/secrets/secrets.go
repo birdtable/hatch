@@ -25,7 +25,8 @@
 // --ignore-gitleaks-allow, and a .gitleaksignore in the work tree's root, which
 // gitleaks reads tracked or not, or at any path of what is scanned, and a path
 // holding gitleaks.toml, which its default allow-list skips, are refused (but
-// for a regular file in the root that a --config names), as
+// for a regular file in the root that a --config names, which a range or a
+// staged change may delete and not add or change), as
 // is a .gitleaks.toml in the root when no --config is named, which gitleaks
 // then takes as its config, tracked or not. So are a shallow clone and a grafts file, which cut the history both counts read.
 // Two things hid a secret from every mode, and are shut. The branch's own
@@ -121,8 +122,10 @@ gitleaks.toml (gitleaks's default allow-list skips it unread). With no --config 
 .gitleaks.toml in the work tree's root, which gitleaks then takes as its config, tracked or not, and
 whose allow-list could drop any finding: delete it, or name a config. One path holding gitleaks.toml passes:
 a regular file in the work tree's root that a --config names, where every commit of what is scanned that adds
-or changes it leaves a regular file. gitleaks's default allow-list still skips that file's own text, so a
-secret written in it is not found. Any mode but --all reads at most 1 GiB of git's patch to count commits,
+or changes it leaves a regular file. With --range or --staged it is red when what is scanned adds or
+changes that file, whatever its name, as the scan would be by rules it brings; a deletion passes.
+gitleaks's default allow-list still skips that file's own text, so a secret written in it is not found.
+Any mode but --all reads at most 1 GiB of git's patch to count commits,
 and is red past that, naming the bound and what it read. A shallow clone and a grafts file are
 red, since git then shows a history other than the one it holds.
 
@@ -321,7 +324,7 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 			return red("%v", err)
 		}
 	}
-	if reason := ignoredPath(ctx, g, top, attrs, scope, rules, rootConfigs(top, cfgs)); reason != "" {
+	if reason := ignoredPath(ctx, g, top, attrs, scope, rules, rootConfigs(top, cfgs), ranged || staged); reason != "" {
 		return red("%s", reason)
 	}
 	bin, err := find(gitleaks)
@@ -422,8 +425,10 @@ func scan(ctx context.Context, bin, config, top, attrs string, scope []string, t
 // gitleaks's default allow-list skips unread. Every path a commit of scope
 // adds, changes or deletes is read, a merge's against its first parent. With
 // rules, the root .gitleaks.toml passes where leftRegular allows it with no
-// deletion; a root file in named passes where leftRegular allows it.
-func ignoredPath(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, rules bool, named map[string]bool) string {
+// deletion; a root file in named passes where leftRegular allows it. With
+// frozen, a range or a staged change, a root file in named passes only as a
+// deletion: what is scanned never brings the rules that scan it.
+func ignoredPath(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, rules bool, named map[string]bool, frozen bool) string {
 	g.MaxOutput = maxOutput
 	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", mergeDiffs, "--no-renames", "--name-only", "-z", "--format="}, scope...)
 	res, err := g.Run(ctx, top, args...)
@@ -438,13 +443,13 @@ func ignoredPath(ctx context.Context, g gitrun.Git, top, attrs string, scope []s
 		switch {
 		case p == "":
 		case rules && p == rulesFile:
-			if reason := leftRegular(ctx, g, top, attrs, scope, rulesFile, false); reason != "" {
+			if reason := leftRegular(ctx, g, top, attrs, scope, rulesFile, false, false); reason != "" {
 				return reason
 			}
 		case path.Base(p) == ".gitleaksignore":
 			return fmt.Sprintf("%q is a .gitleaksignore in what is scanned, which gitleaks reads to drop findings, and the scan refuses one at any path: delete it", p)
 		case named[p]:
-			if reason := leftRegular(ctx, g, top, attrs, scope, p, true); reason != "" {
+			if reason := leftRegular(ctx, g, top, attrs, scope, p, true, frozen); reason != "" {
 				return reason
 			}
 		case strings.Contains(p, "gitleaks.toml"):
@@ -484,8 +489,8 @@ func rootConfigs(top string, configs []string) map[string]bool {
 // leftRegular is why a change of the root file name in scope is refused, or "":
 // every commit that lists it leaves a regular file under exactly that name or,
 // with mayDelete, nothing. A link, a submodule, and a name that differs by a
-// line break are refused.
-func leftRegular(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, name string, mayDelete bool) string {
+// line break are refused, and with frozen so is a commit that leaves the file.
+func leftRegular(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, name string, mayDelete, frozen bool) string {
 	g.MaxOutput = maxOutput
 	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", mergeDiffs, "--no-renames", "--raw", "-z", "--format="}, scope...)
 	res, err := g.Run(ctx, top, args...)
@@ -514,6 +519,9 @@ func leftRegular(ctx context.Context, g gitrun.Git, top, attrs string, scope []s
 				return fmt.Sprintf("%q is left as no regular file in what is scanned: only a regular file of that name, or its deletion, passes", name)
 			}
 			return fmt.Sprintf("%q is deleted, or left as no regular file, in what is scanned: only an added or changed regular file of that name passes", name)
+		}
+		if frozen && !deleted {
+			return fmt.Sprintf("%q is named by --config, and what is scanned adds or changes it: a range or a staged change cannot bring the rules that scan it", name)
 		}
 	}
 	return ""
