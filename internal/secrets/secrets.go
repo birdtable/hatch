@@ -25,10 +25,11 @@
 // --ignore-gitleaks-allow, and a .gitleaksignore in the work tree's root, which
 // gitleaks reads tracked or not, or at any path of what is scanned, and a path
 // holding gitleaks.toml, which its default allow-list skips, are refused (but
-// for a regular file in the root that a --config names, which a range or a
-// staged change may delete and not add or change), as
+// for a regular file in the root that a --config names), as
 // is a .gitleaks.toml in the root when no --config is named, which gitleaks
-// then takes as its config, tracked or not. So are a shallow clone and a grafts file, which cut the history both counts read.
+// then takes as its config, tracked or not. A range or a staged change that
+// adds or changes a file a --config names is refused too. So are a shallow
+// clone and a grafts file, which cut the history both counts read.
 // Two things hid a secret from every mode, and are shut. The branch's own
 // .gitattributes could mark a file -diff or binary, and git then prints it as
 // binary and gitleaks reads nothing of it: every git call, gitleaks's own
@@ -60,6 +61,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -122,8 +124,9 @@ gitleaks.toml (gitleaks's default allow-list skips it unread). With no --config 
 .gitleaks.toml in the work tree's root, which gitleaks then takes as its config, tracked or not, and
 whose allow-list could drop any finding: delete it, or name a config. One path holding gitleaks.toml passes:
 a regular file in the work tree's root that a --config names, where every commit of what is scanned that adds
-or changes it leaves a regular file. With --range or --staged it is red when what is scanned adds or
-changes that file, whatever its name, as the scan would be by rules it brings; a deletion passes.
+or changes it leaves a regular file. With --range or --staged the scan is red when what is scanned adds or
+changes a tracked file --config names, or one it is read through by a link, in any folder and under
+any name, as the scan would be by rules it brings; a deletion passes.
 gitleaks's default allow-list still skips that file's own text, so a secret written in it is not found.
 Any mode but --all reads at most 1 GiB of git's patch to count commits,
 and is red past that, naming the bound and what it read. A shallow clone and a grafts file are
@@ -324,7 +327,12 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 			return red("%v", err)
 		}
 	}
-	if reason := ignoredPath(ctx, g, top, attrs, scope, rules, rootConfigs(top, cfgs), ranged || staged); reason != "" {
+	// A range and a staged change never bring the rules that scan them.
+	var frozen []fs.FileInfo
+	if ranged || staged {
+		frozen = configFiles(cfgs)
+	}
+	if reason := ignoredPath(ctx, g, top, attrs, scope, rules, rootConfigs(top, cfgs), frozen); reason != "" {
 		return red("%s", reason)
 	}
 	bin, err := find(gitleaks)
@@ -425,10 +433,9 @@ func scan(ctx context.Context, bin, config, top, attrs string, scope []string, t
 // gitleaks's default allow-list skips unread. Every path a commit of scope
 // adds, changes or deletes is read, a merge's against its first parent. With
 // rules, the root .gitleaks.toml passes where leftRegular allows it with no
-// deletion; a root file in named passes where leftRegular allows it. With
-// frozen, a range or a staged change, a root file in named passes only as a
-// deletion: what is scanned never brings the rules that scan it.
-func ignoredPath(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, rules bool, named map[string]bool, frozen bool) string {
+// deletion; a root file in named passes where leftRegular allows it. A path
+// that is one of the frozen files on disk is refused unless it is only deleted.
+func ignoredPath(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, rules bool, named map[string]bool, frozen []fs.FileInfo) string {
 	g.MaxOutput = maxOutput
 	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", mergeDiffs, "--no-renames", "--name-only", "-z", "--format="}, scope...)
 	res, err := g.Run(ctx, top, args...)
@@ -440,6 +447,11 @@ func ignoredPath(ctx context.Context, g gitrun.Git, top, attrs string, scope []s
 	}
 	for _, p := range strings.Split(string(res.Stdout), "\x00") {
 		p = strings.Trim(p, "\n")
+		if p != "" && sameAsAny(filepath.Join(top, filepath.FromSlash(p)), frozen) {
+			if reason := leftRegular(ctx, g, top, attrs, scope, p, true, true); reason != "" {
+				return reason
+			}
+		}
 		switch {
 		case p == "":
 		case rules && p == rulesFile:
@@ -449,7 +461,7 @@ func ignoredPath(ctx context.Context, g gitrun.Git, top, attrs string, scope []s
 		case path.Base(p) == ".gitleaksignore":
 			return fmt.Sprintf("%q is a .gitleaksignore in what is scanned, which gitleaks reads to drop findings, and the scan refuses one at any path: delete it", p)
 		case named[p]:
-			if reason := leftRegular(ctx, g, top, attrs, scope, p, true, frozen); reason != "" {
+			if reason := leftRegular(ctx, g, top, attrs, scope, p, true, false); reason != "" {
 				return reason
 			}
 		case strings.Contains(p, "gitleaks.toml"):
@@ -486,10 +498,63 @@ func rootConfigs(top string, configs []string) map[string]bool {
 	return named
 }
 
+// configFiles is every file, link and folder on disk that reading a --config
+// passes through: the path as written, each link its name leads to and the
+// file at the end, each with the folders above it. Those outside the work tree
+// match no path of it. A path is held as the file it is, so another case or
+// spelling of its name on a system that reads both as one is the same file.
+func configFiles(configs []string) []fs.FileInfo {
+	var held []fs.FileInfo
+	hold := func(p string) {
+		for {
+			if fi, err := os.Lstat(p); err == nil {
+				held = append(held, fi)
+			}
+			up := filepath.Dir(p)
+			if up == p {
+				return
+			}
+			p = up
+		}
+	}
+	for _, c := range configs {
+		p, err := filepath.Abs(c)
+		if err != nil {
+			continue
+		}
+		if end, err := filepath.EvalSymlinks(p); err == nil {
+			hold(end)
+		}
+		// 40 is past the links any system follows.
+		for range 40 {
+			hold(p)
+			to, err := os.Readlink(p)
+			if err != nil {
+				break
+			}
+			if !filepath.IsAbs(to) {
+				to = filepath.Join(filepath.Dir(p), to)
+			}
+			p = to
+		}
+	}
+	return held
+}
+
+// sameAsAny is whether the file or link at p is one of held.
+func sameAsAny(p string, held []fs.FileInfo) bool {
+	if len(held) == 0 {
+		return false
+	}
+	at, err := os.Lstat(p)
+	return err == nil && slices.ContainsFunc(held, func(h fs.FileInfo) bool { return os.SameFile(at, h) })
+}
+
 // leftRegular is why a change of the root file name in scope is refused, or "":
 // every commit that lists it leaves a regular file under exactly that name or,
 // with mayDelete, nothing. A link, a submodule, and a name that differs by a
-// line break are refused, and with frozen so is a commit that leaves the file.
+// line break are refused. With frozen, any commit that leaves something at
+// name is.
 func leftRegular(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, name string, mayDelete, frozen bool) string {
 	g.MaxOutput = maxOutput
 	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", mergeDiffs, "--no-renames", "--raw", "-z", "--format="}, scope...)
@@ -514,14 +579,14 @@ func leftRegular(ctx context.Context, g gitrun.Git, top, attrs string, scope []s
 		}
 		regular := meta[1] == "100644" || meta[1] == "100755"
 		deleted := meta[1] == "000000"
+		if frozen && !deleted {
+			return fmt.Sprintf("%q is named by --config, and what is scanned adds or changes it: a range or a staged change cannot bring the rules that scan it", name)
+		}
 		if p != name || (!regular && (!deleted || !mayDelete)) {
 			if mayDelete {
 				return fmt.Sprintf("%q is left as no regular file in what is scanned: only a regular file of that name, or its deletion, passes", name)
 			}
 			return fmt.Sprintf("%q is deleted, or left as no regular file, in what is scanned: only an added or changed regular file of that name passes", name)
-		}
-		if frozen && !deleted {
-			return fmt.Sprintf("%q is named by --config, and what is scanned adds or changes it: a range or a staged change cannot bring the rules that scan it", name)
 		}
 	}
 	return ""
