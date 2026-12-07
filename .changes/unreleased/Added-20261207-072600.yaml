@@ -1,0 +1,3 @@
+kind: Added
+body: 'hatch start runs a built program a number of times and holds the best of the runs to a limit: `hatch start --runs <n> --best-max <duration> [--timeout <duration>] -- <program> [args...]`. A run past its timeout is killed with every process it started. It exits 1 when the best is over the limit or a run did not exit 0 in its time.'
+time: 2026-12-07T07:26:00Z

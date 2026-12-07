@@ -2,7 +2,7 @@
 //
 // Built on: internal/budget and internal/tests, and through them the standard
 // library and go-proc.
-// Adds: the commands, budget, tests, names, runs, census, apigate, secrets, age, tag, writes, tools, release, hook, fuzz, lap, charter, leak, size, fmt, each, peak and layers plants, and their exit codes.
+// Adds: the commands, budget, tests, names, runs, census, apigate, secrets, age, tag, writes, tools, release, hook, fuzz, lap, charter, leak, size, fmt, each, peak, start and layers plants, and their exit codes.
 // Configured by: the calling project, through the flags of each command, and
 // for hatch names the trusted mounts in HATCH_MOUNTS.
 package main
@@ -32,6 +32,7 @@ import (
 	"github.com/birdtable/hatch/internal/runs"
 	"github.com/birdtable/hatch/internal/secrets"
 	"github.com/birdtable/hatch/internal/size"
+	"github.com/birdtable/hatch/internal/start"
 	"github.com/birdtable/hatch/internal/tag"
 	"github.com/birdtable/hatch/internal/tests"
 	"github.com/birdtable/hatch/internal/tools"
@@ -39,7 +40,7 @@ import (
 )
 
 // usage names the exit codes: the budget command's own are in its usage.
-const usage = `usage: hatch <budget|tests|names|runs|census|apigate|secrets|age|tag|writes|tools|release|hook|fuzz|lap|charter|leak|size|fmt|each|peak|layers> [args]
+const usage = `usage: hatch <budget|tests|names|runs|census|apigate|secrets|age|tag|writes|tools|release|hook|fuzz|lap|charter|leak|size|fmt|each|peak|start|layers> [args]
 
 hatch names checks a hashed list of forbidden names against a project: run it with no flag for its usage.
 hatch runs checks which package starts which external program against a rules file: run it with no flag for its usage.
@@ -64,6 +65,7 @@ hatch fmt holds a module's Go files to gofmt: run it with -h for its usage.
 hatch layers plants proves a module's layer rows are red, by planted packages and the issues the linter gives them: run it with no flag for its usage.
 hatch each runs one command once for each system you name, all together, with GOOS and GOARCH set: run it with no flag for its usage.
 hatch peak runs a program, or samples a running process by --pid, and reports the memory peak of the set against a limit: run it with no flag for its usage.
+hatch start runs a built program a number of times and holds its best start to a limit: run it with no flag for its usage.
 
 hatch tests packages [exclude...] prints go list ./... without the paths named; exit 1 when none is left.
 
@@ -138,6 +140,8 @@ func run(ctx context.Context, args []string) int {
 		return each.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	case "peak":
 		return peak.Run(ctx, args[1:], os.Stdout, os.Stderr)
+	case "start":
+		return start.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	case "charter":
 		return charter.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	case "fuzz":
