@@ -259,9 +259,21 @@ func TestARangeThatChangesWhatAnOutsideConfigExtendsIsRed(t *testing.T) {
 		"a dotted key":     "under\nextend.path = \"ci/base.toml\"\n",
 		"an inline table":  "under\nextend = { path = \"ci/base.toml\" }\n",
 		"through a second": "under\n[extend]\npath = '" + filepath.ToSlash(through) + "'\n",
+		"quoted keys":      "under\n[\"extend\"]\n'path' = \"ci/base.toml\"\n",
 	} {
 		if code, out := scan(write("red.toml", body)); code != 1 || !strings.Contains(out, `"ci/base.toml" is named by --config`) {
 			t.Errorf("%s: exit %d, want red for the extended file:\n%s", row, code, out)
+		}
+	}
+	// A key spelled with an escape is not read, so the config is refused.
+	for row, body := range map[string]string{
+		"an escaped table":      "under\n[\"ext\\u0065nd\"]\npath = \"ci/base.toml\"\n",
+		"an escaped dotted key": "under\n\"ext\\x65nd\".path = \"ci/base.toml\"\n",
+		"an escaped path key":   "under\n[extend]\n\"p\\u0061th\" = \"ci/base.toml\"\n",
+		"an escape inline":      "under\nextend = { \"p\\U00000061th\" = \"ci/base.toml\" }\n",
+	} {
+		if code, out := scan(write("escaped.toml", body)); code != 1 || !strings.Contains(out, "cannot be read here") {
+			t.Errorf("%s: exit %d, want red for a key that cannot be read:\n%s", row, code, out)
 		}
 	}
 	other := write("other.toml", "# other\n")
@@ -269,6 +281,7 @@ func TestARangeThatChangesWhatAnOutsideConfigExtendsIsRed(t *testing.T) {
 		"a path outside the tree": "under\n[extend]\npath = '" + filepath.ToSlash(other) + "'\n",
 		"useDefault and disabled": "under\n[extend]\nuseDefault = true\ndisabledRules = [\"x\"]\n",
 		"a rule's own path":       "under\n[[rules]]\nid = \"a\"\npath = \"ci/base.toml\"\n",
+		"an escape in a value":    "under\n[[rules]]\nid = \"a\"\nregex = \"\\\\x41\"\nkeywords = [\"\\u0041\"]\n",
 	} {
 		if code, out := scan(write("green.toml", body)); code != 0 {
 			t.Errorf("%s, the control: exit %d, want 0:\n%s", row, code, out)
