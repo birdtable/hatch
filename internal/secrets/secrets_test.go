@@ -45,7 +45,8 @@ func fakeGitleaks(args []string) int {
 			if err != nil {
 				return 96
 			}
-			mode = strings.TrimSpace(string(b))
+			// The first line is the mode, so a config may hold TOML under it.
+			mode, _, _ = strings.Cut(strings.TrimSpace(string(b)), "\n")
 		}
 	}
 	say := func(s string) { fmt.Fprintln(os.Stderr, s) }

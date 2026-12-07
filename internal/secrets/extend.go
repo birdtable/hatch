@@ -1,4 +1,4 @@
-package leak
+package secrets
 
 import (
 	"errors"
@@ -6,18 +6,18 @@ import (
 	"strings"
 )
 
-// useDefaultLine is the one setting the [extend] table of a base ref's rules file may hold.
+// useDefaultLine is the one setting the [extend] table of a held rules file may hold.
 var useDefaultLine = regexp.MustCompile(`^useDefault[ \t]*=[ \t]*(true|false)$`)
 
 // escapes begin a TOML escape that spells a letter by its number, so a key written with one need not hold its word.
 var escapes = []string{`\u`, `\U`, `\x`}
 
-// noExtendPath is why a rules file is refused as the scan's config, or nil. gitleaks reads another file where
-// [extend] names a path, one nobody holds to the base ref. There is no TOML parser here, so it refuses by the
+// NoExtendPath is why a rules file is refused as the scan's config, or nil. gitleaks reads another file where
+// [extend] names a path, one nobody holds to the rules scanned with. There is no TOML parser here, so it refuses by the
 // text, and more than it must: outside comment lines, the word extend in any letter case, but for a line that is
 // exactly [extend] over nothing but blank lines, comments and useDefault up to the next line that begins a
 // table, and any \u, \U or \x. A file that trips this in a description or a pattern is reworded.
-func noExtendPath(body []byte) error {
+func NoExtendPath(body []byte) error {
 	inExtend := false
 	// A lone carriage return ends a line here, so no key hides behind one in a comment.
 	for _, line := range strings.Split(strings.ReplaceAll(string(body), "\r", "\n"), "\n") {
