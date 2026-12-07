@@ -1,5 +1,6 @@
 # Runs go test on GitHub's hosted Linux, macOS and Windows runners, and go vet, the lint and the release checks on Linux for
-# each of those systems, for every pull request, every push to main, every tag push, and by hand. By hand only, it also runs
+# each of those systems, for every pull request, every tag push, and by hand. A push to main runs nothing: a pull request lands
+# up to date with main, so main's tree is the one its run proved. By hand only, it also runs
 # the release tier ten times on Windows (release-windows, at the end).
 # It holds no secret, and its token reads the repository's contents alone. Every module is fetched through the public Go module proxy, as a program that
 # imports hatch fetches them, and nothing is kept in the Actions cache.
@@ -8,7 +9,6 @@ name: test
 on:
   pull_request:
   push:
-    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
