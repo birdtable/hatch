@@ -183,3 +183,21 @@ func TestOnlyAnEmptyOriginMakesAFirstPush(t *testing.T) {
 	git(t, dir, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
 	refused("origin cannot be asked", dir)
 }
+
+// A first push goes through every step when the git configuration names a hook, as an account that runs checks of
+// its own before a push has it. The hook is named in this repository's configuration alone. A git older than 2.54
+// reads no configured hook, so the row proves nothing there.
+//
+// What it costs when this fails: no repository can be seeded from a machine whose configuration names a hook.
+func TestAFirstPushWithAConfiguredHookRunsEveryStep(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the real gitleaks")
+	}
+	dir, refs := unpushed(t, map[string]*string{"a.txt": holds("fine\n")})
+	git(t, dir, "config", "hook.seed.command", "true")
+	git(t, dir, "config", "hook.seed.event", "pre-push")
+	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+namesFile(t))
+	if code != 0 || !strings.Contains(out, "first push: origin holds no ref") || !strings.Contains(out, "secrets ok, first-push rules") {
+		t.Errorf("a first push with a configured hook: exit %d, want 0 with every step run\nout %s\nerr %s", code, out, errb)
+	}
+}
