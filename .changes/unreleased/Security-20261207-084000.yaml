@@ -1,0 +1,3 @@
+kind: Security
+body: hatch secrets with --range or --staged is now red when what it scans adds or changes a file in the work tree's root that --config names, so a range cannot bring the rules that scan it. A pull request that edits its own tracked rules is refused by a range scan. --all, --ref and --tree pass the file as before, and so does its deletion.
+time: 2026-12-07T08:40:00Z
