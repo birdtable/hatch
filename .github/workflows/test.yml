@@ -25,8 +25,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every run is on all three, a pull request's too, so a gap on one system shows on the pull request.
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # Every run is on all three, a pull request's too, so a gap on one system shows on the pull request. Windows,
+        # the slowest, runs as two jobs side by side: shard 0 and 1 take every other package of go list's, so the two
+        # together take each package once.
+        include:
+          - os: ubuntu-latest
+          - os: macos-latest
+          - os: windows-latest
+            shard: 0
+          - os: windows-latest
+            shard: 1
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     env:
@@ -62,7 +70,17 @@ jobs:
       - name: go test
         id: test
         timeout-minutes: 45
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
+          packages=./...
+          if [ -n "$SHARD" ]; then
+            packages=$(go list ./... | tr -d '\r' | awk -v shard="$SHARD" 'NR % 2 == shard')
+            if [ -z "$packages" ]; then
+              echo "::error::shard $SHARD has no package"
+              exit 1
+            fi
+          fi
           race=
           if [ "$RUNNER_OS" = Linux ]; then
             race=-race
@@ -78,7 +96,7 @@ jobs:
               status=1
             fi
           done
-          go test -json $race -shuffle=on -count=1 -skip '^(TestAListAnotherAccountOwnsIsRefused|TestThePatternsAreTheSharedFilesAtThePinnedCommit|TestTheGoScannerFindsWhatTheSharedCheckFinds)$' ./... > "$events" || status=1
+          go test -json $race -shuffle=on -count=1 -skip '^(TestAListAnotherAccountOwnsIsRefused|TestThePatternsAreTheSharedFilesAtThePinnedCommit|TestTheGoScannerFindsWhatTheSharedCheckFinds)$' $packages > "$events" || status=1
           if [ "$RUNNER_OS" = Linux ]; then
             go test -c $race -o "$RUNNER_TEMP/names.test" ./internal/names || status=1
             (
@@ -108,6 +126,8 @@ jobs:
             | ($e | map(select(.Action == "fail" or .Action == "skip") | .Package + " " + .Test)) as $bad
             | $e[] | select(.Action == "output") | select((.Package + " " + .Test) as $k | any($bad[]; . == $k)) | .Output' "$events" | tr -d '\r'
           jq -R -n -r '[inputs | fromjson? | select(.Test == null and .Action == "fail")] | .[] | "FAIL " + .Package' "$events" | tr -d '\r'
+          # The slowest packages, so a job that grows long says where.
+          jq -R -n -r '[inputs | fromjson? | select(.Test == null and .Action == "pass")] | sort_by(-.Elapsed) | .[:8][] | "\(.Elapsed) s \(.Package)"' "$events" | tr -d '\r'
           line="tests: $passed passed, $failed failed, $skipped skipped (race $GO_TEST_RACE)"
           echo "$line"
           echo "$line" >> "$GITHUB_STEP_SUMMARY"
