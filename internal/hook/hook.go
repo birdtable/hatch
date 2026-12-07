@@ -621,7 +621,7 @@ func (h *hook) read(ctx context.Context, stdin io.Reader) (pushed, error) {
 			return p, fmt.Errorf("the pushed object %s of %s is no commit and names none: %w", sha, ref, err)
 		}
 		sha = peeled
-		if first != "" && sha == first {
+		if first != "" && sha != first {
 			return p, fmt.Errorf("origin holds no ref, and this clone was armed from %s, not from %s, which %s pushes: a first push is of the armed commit alone: run hatch hook arm --from %s, then push again", first, sha, ref, sha)
 		}
 		// The task and leak are given the object pushed (an annotated tag's own text is read by leak), and this

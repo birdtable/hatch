@@ -59,8 +59,7 @@ func armedForFirstPush(ctx context.Context, git gitrun.Git, top, installed strin
 		return "", err
 	}
 	empty, err := gitrun.EmptyOrigin(ctx, login, top, defaultFrom)
-	_ = empty
-	if err != nil {
+	if err != nil || !empty {
 		return "", err
 	}
 	return commit, nil
@@ -375,8 +374,6 @@ func runArm(ctx context.Context, name, dir string, environ, args []string, stdou
 		}
 		if first != "" {
 			a.from = first
-		} else if _, err := os.Stat(filepath.Join(a.installed, fromName)); err != nil {
-			a.from = "HEAD"
 		}
 	}
 	files, err := a.read(ctx)
