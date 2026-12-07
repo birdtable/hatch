@@ -136,8 +136,8 @@ func TestANamedRulesFileThatWasASubmoduleIsRed(t *testing.T) {
 	}
 }
 
-// A range or a staged change that adds or changes the root file --config names
-// is red, whatever the file's name. The modes that read it as part of a whole
+// A range or a staged change that adds or changes the file --config names is
+// red, in any folder and whatever the file's name. The modes that read it as part of a whole
 // history or tree pass it (TestOnlyTheRootFileAConfigNamesPassesThePathRefusal),
 // and so does its deletion (TestACommitThatDeletesTheNamedRulesFilePasses).
 //
@@ -145,7 +145,7 @@ func TestANamedRulesFileThatWasASubmoduleIsRed(t *testing.T) {
 // own secret through the scan of its range.
 func TestARangeOrStagedChangeOfTheNamedRulesFileIsRed(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{".gitleaks.toml", "rules.toml"} {
+	for _, name := range []string{".gitleaks.toml", "rules.toml", "ci/rules.toml"} {
 		dir := repo(t, map[string]string{"a.txt": "one\n"})
 		named := filepath.Join(dir, name)
 		red := func(row string, mode ...string) {
@@ -164,5 +164,25 @@ func TestARangeOrStagedChangeOfTheNamedRulesFileIsRed(t *testing.T) {
 		}
 		gitT(t, dir, "add", name)
 		red("a staged change of it", "--staged")
+	}
+}
+
+// A --config that is a link to a tracked file is that file: a range that
+// changes it is red.
+//
+// What it costs when this fails: a link beside the rules lets a range change
+// them under a name --config never gave.
+func TestARangeThatChangesWhatTheConfigLinksToIsRed(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, map[string]string{"a.txt": "one\n"})
+	commit(t, dir, "rules", map[string]string{"ci/real": "under\n"})
+	link := filepath.Join(t.TempDir(), "config")
+	if err := os.Symlink(filepath.Join(dir, "ci", "real"), link); err != nil {
+		t.Skipf("this system makes no link here: %v", err)
+	}
+	commit(t, dir, "changed", map[string]string{"ci/real": "under\n\n"})
+	code, out, errb := runSecrets(t, "--gitleaks", self(t), "--dir", dir, "--config", link, "--range", "HEAD~1..HEAD")
+	if code != 1 || !strings.Contains(errb, `"ci/real" is named by --config`) {
+		t.Errorf("a change of the link's file: exit %d, want red for it:\n%s%s", code, out, errb)
 	}
 }
