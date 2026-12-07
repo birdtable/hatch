@@ -5,9 +5,9 @@
 // gitrun package).
 // Adds: Open, which makes the Git every command reads a repository with, whose
 // R is go-gitrun's, and Do, Read, Top, Cut, Paths and Expr, which run hatch's
-// reads through R, so each git process these start is a go-gitrun verb. The
-// one exception is legacy.go, the minimal runner for the calls go-gitrun has no
-// verb for.
+// reads through R, so each git process these start is a go-gitrun verb, and
+// AddWorktree, which adds a work tree through R. The one exception is
+// legacy.go, the minimal runner for the calls go-gitrun has no verb for.
 // Configured by: the command, which gives the deadline and the output cap.
 package gitrun
 

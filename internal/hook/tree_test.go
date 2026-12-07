@@ -3,6 +3,7 @@ package hook
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -99,4 +100,54 @@ func leftover(t *testing.T, tr tree) {
 		}
 		gitT(t, tr.top, "worktree", "prune")
 	})
+}
+
+// TestAFilterOnlyTheThrowawayTreeReadsIsRefused: an includeIf gitdir: that
+// holds only for a linked work tree's git dir, so for no read made at the
+// clone's top, brings a smudge filter to the throwaway tree's checkout alone.
+// The push is refused before that checkout: the filter does not run, the task
+// does not run and no tree is left. The same clone without the include pushes,
+// its attribute naming a filter nothing defines.
+//
+// What it costs when this fails: a push runs a program of the configuration's.
+func TestAFilterOnlyTheThrowawayTreeReadsIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name    string
+		include bool
+	}{{"with the include", true}, {"without it", false}} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			tr := newTree(t, standinCfg{wd: true})
+			side := t.TempDir()
+			ran := filepath.Join(side, "ran")
+			inc := filepath.Join(side, "included")
+			gitT(t, tr.top, "config", "-f", inc, "filter.x.smudge", "echo ran >>'"+filepath.ToSlash(ran)+"' && cat")
+			put(t, tr.top, ".git/info/attributes", "a.txt filter=x\n")
+			if c.include {
+				gitT(t, tr.top, "config", "includeIf.gitdir:**/worktrees/**.path", filepath.ToSlash(inc))
+			}
+			code, out := tr.pushShas(t, []string{tr.first})
+			if _, err := os.Lstat(ran); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the smudge filter ran (%v):\n%s", err, out)
+			}
+			if !c.include {
+				if code != exitDone {
+					t.Errorf("exit %d, want %d:\n%s", code, exitDone, out)
+				}
+				tr.gone(t)
+				return
+			}
+			if code != exitRefused || !strings.Contains(out, "includeif.gitdir:") {
+				t.Errorf("exit %d, want %d and the include named:\n%s", code, exitRefused, out)
+			}
+			if got := tr.calls(t); got != nil {
+				t.Errorf("the task ran: %q", got)
+			}
+			if strings.Contains(out, "is left") {
+				t.Errorf("the throwaway tree's folder is left:\n%s", out)
+			}
+			tr.oneWorktree(t)
+		})
+	}
 }
