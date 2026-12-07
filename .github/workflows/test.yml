@@ -222,3 +222,21 @@ jobs:
             echo "::error::a parity test skipped or did not run"
             exit 1
           fi
+
+  # The one check of this workflow that main's rules require, beside public-text, so a job here can be renamed or split
+  # without a change to them. It runs whatever the others did, and is red unless each is green: none is skipped by design.
+  # A job added above is added to needs.
+  verdict:
+    if: always()
+    needs: [test, lint, checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: every job is green
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done
