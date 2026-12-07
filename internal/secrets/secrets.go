@@ -131,7 +131,8 @@ changes a tracked file --config names, or one it is read through by a link, in a
 any name, as the scan would be by rules it brings; a deletion passes. It is red too when a --config in
 the work tree holds more than useDefault under [extend], or the word extend elsewhere outside a comment.
 A --config outside the work tree is read for its [extend] path only, relative to the work tree's top as
-gitleaks reads it: a file of the tree it leads to is held as an in-tree config is.
+gitleaks reads it: a file of the tree it leads to is held as an in-tree config is. One whose [extend]
+path is not a plain quoted string on one line, or that spells a key with an escape, is red.
 gitleaks's default allow-list still skips that file's own text, so a secret written in it is not found.
 Any mode but --all reads at most 1 GiB of git's patch to count commits,
 and is red past that, naming the bound and what it read. A shallow clone and a grafts file are

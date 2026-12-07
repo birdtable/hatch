@@ -59,13 +59,26 @@ var (
 	oneString = regexp.MustCompile(`^(?:'''(.*?)'''|"""((?:[^"\\]|\\\\)*?)"""|'([^']*)'|"((?:[^"\\]|\\\\)*)")`)
 )
 
+// escaped is a double-quoted TOML string that holds an escape which spells a
+// letter by its number. It is a key where = or . follows it, or ] on a table's line.
+const escaped = `"(?:[^"\\]|\\.)*?\\[uUx](?:[^"\\]|\\.)*"[ \t]*`
+
+var (
+	escapedKey   = regexp.MustCompile(escaped + `[=.]`)
+	escapedTable = regexp.MustCompile(`^\[.*` + escaped + `[\].]`)
+)
+
 // extendPath is the path body's [extend] names, or "". It reads the text, as
 // there is no TOML parser here, and is for a file the caller wrote, not one a
-// change under scan can touch. A path written some other way is an error.
+// change under scan can touch. A path written some other way, or any key spelled
+// with an escape, is an error.
 func extendPath(body []byte) (string, error) {
 	top, inExtend := true, false
 	for _, line := range strings.Split(strings.ReplaceAll(string(body), "\r", "\n"), "\n") {
 		text := strings.TrimSpace(line)
+		if !strings.HasPrefix(text, "#") && (escapedKey.MatchString(text) || escapedTable.MatchString(text)) {
+			return "", errors.New(`a key in it is spelled with \u, \U or \x, so what its [extend] names cannot be read here: write the character itself`)
+		}
 		if strings.HasPrefix(text, "[") {
 			top, inExtend = false, extendHeader.MatchString(text)
 			continue
