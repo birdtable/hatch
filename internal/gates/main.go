@@ -192,7 +192,7 @@ func eachSystem(ctx context.Context, verb string, stdout, stderr io.Writer) int 
 
 // races runs the tests with the race detector, shuffled, judged by hatch tests itself: a run that skipped
 // every test or ran none is red. cgo is on, which -race needs, whatever the caller's environment holds. Every row
-// runs, those on the real gitleaks too: the release tier's test member, and public CI's on every pull request.
+// runs, those on the real gitleaks too: the test member of task release, which the daily stress run runs.
 //
 // Its deadlines guard against a hang and judge no speed. On a hosted windows-latest runner, with the release
 // tier's members beside it, the member took 9m02s in a green run and passed 10m in two others, so hatch tests

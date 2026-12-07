@@ -139,7 +139,7 @@ func TestWhatCannotBeReadIsNotJudged(t *testing.T) {
 // hatch's own workflows pass its gate.
 func TestHatchsOwnWorkflowsPass(t *testing.T) {
 	var out, errs bytes.Buffer
-	if code := Run(t.Context(), []string{"-C", filepath.Join("..", "..")}, &out, &errs); code != 0 || !strings.Contains(out.String(), "3 workflow files") {
+	if code := Run(t.Context(), []string{"-C", filepath.Join("..", "..")}, &out, &errs); code != 0 || !strings.Contains(out.String(), "4 workflow files") {
 		t.Fatalf("exit %d\n%s%s", code, &out, &errs)
 	}
 }

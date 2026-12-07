@@ -1,15 +1,15 @@
-# Runs go test on GitHub's hosted Linux, macOS and Windows runners, and go vet, the lint and the release checks on Linux for
-# each of those systems, for every pull request, every tag push, and by hand. A push to main runs nothing: a pull request lands
-# up to date with main, so main's tree is the one its run proved. By hand only, it also runs
-# the release tier ten times on Windows (release-windows, at the end).
-# It holds no secret, and its token reads the repository's contents alone. Every module is fetched through the public Go module proxy, as a program that
-# imports hatch fetches them, and nothing is kept in the Actions cache.
+# The pull request's run, and the same by hand: go test on GitHub's hosted Linux, macOS and Windows runners, with the race
+# detector on Linux alone, and one checks job on Linux that reads the code built for each of those systems. With
+# public-text.yml that is five jobs. govulncheck, the arm64 runners and the long runs are the daily run's (daily.yml).
+# A push runs nothing, a tag's too: a pull request lands up to date with main, so main's tree is the one its run proved,
+# and the release tier (release-tier.yml) checks that verdict.
+# It holds no secret, and its token reads the repository's contents alone. Every module is fetched through the public Go
+# module proxy, as a program that imports hatch fetches them, and nothing is kept in the Actions cache.
+# A job's timeout-minutes is wide, as a job may wait long for a runner; each step that runs tests or a tool has its own.
 name: test
 
 on:
   pull_request:
-  push:
-    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -28,7 +28,7 @@ jobs:
         # Every run is on all three, a pull request's too, so a gap on one system shows on the pull request.
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 180
     env:
       GOFLAGS: -mod=mod
       GOPROXY: https://proxy.golang.org
@@ -48,22 +48,24 @@ jobs:
       # GOFLAGS=-mod=mod would let go test pass on a go.mod or go.sum that is not tidy, so
       # this step fails first on any change go mod tidy would make, and prints it.
       - name: go mod tidy
+        timeout-minutes: 45
         run: go mod tidy -diff
-      # go test runs as the release tier runs it, with the race detector, in shuffled order and never
-      # from the test cache, and without -short, so the rows on the real gitleaks run: the tests build
-      # the gitleaks that tools/gitleaks.mod pins, with the checksums of tools/gitleaks.sum, on each
-      # system. No gitleaks binary is downloaded: the one built from that pinned, checksummed module
-      # (v8.30.1) is the one the rows use. It writes its events as JSON for the step after it to count.
+      # go test runs in shuffled order and never from the test cache, with the race detector on Linux
+      # alone, and without -short, so the rows on the real gitleaks run: the tests build the gitleaks
+      # that tools/gitleaks.mod pins, with the checksums of tools/gitleaks.sum, on each system. No
+      # gitleaks binary is downloaded: the one built from that pinned, checksummed module (v8.30.1) is
+      # the one the rows use. It writes its events as JSON for the step after it to count.
       #
       # TestAListAnotherAccountOwnsIsRefused needs a file that another account owns, which only root
       # can plant, and a test that skips fails this job. So the run leaves it out with -skip on every
       # system, and on Linux the same row then runs alone as root, from a test binary built first.
       - name: go test
         id: test
+        timeout-minutes: 45
         run: |
-          race=-race
-          if [ "$(go env CGO_ENABLED)" != 1 ]; then
-            race=
+          race=
+          if [ "$RUNNER_OS" = Linux ]; then
+            race=-race
           fi
           echo "GO_TEST_RACE=${race:-off}" >> "$GITHUB_ENV"
           events="$RUNNER_TEMP/go-test.json"
@@ -93,6 +95,7 @@ jobs:
       # so they never count as skipped.
       - name: test counts
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        timeout-minutes: 10
         env:
           TEST_OUTCOME: ${{ steps.test.outcome }}
         run: |
@@ -121,28 +124,13 @@ jobs:
             exit 1
           fi
 
-  # What a push no longer runs: the push tier guards what leaves and tests nothing (hatch leak), so the static
-  # checks, the build for each system, the Taskfile's own tests, and the module, licence, changelog and API checks
-  # run here, on every pull request. Each leg runs on Linux and reads the code built for one system, with GOOS
-  # set, so a run takes one macOS job, test's. A step that reads the code of one system runs on every leg; one
-  # whose answer no system changes, or that covers every system itself, runs on the linux leg alone. The
-  # Taskfile's and the second consumer's rows are Go tests, which test also runs on each system itself. Every
-  # tool is built from its pin in tools/*.mod, for the runner: with GOOS set, go tool would build it for the
-  # system being read, so each step first asks go tool -n for the built program and sets GOOS on that alone.
+  # What a push does not run: the push tier guards what leaves and tests nothing (hatch leak). The job runs on Linux
+  # alone: vet and the lint read the code built for each system, with GOOS set. Every tool is built from its pin in
+  # tools/*.mod, for the runner: with GOOS set, go tool would build it for the system being read, so the lint step
+  # first asks go tool -n for the built program and sets GOOS on that alone.
   checks:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - goos: linux
-            goarch: amd64
-          - goos: darwin
-            goarch: arm64
-          - goos: windows
-            goarch: amd64
-    name: checks (${{ matrix.goos }})
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 180
     env:
       GOFLAGS: -mod=mod
       GOPROXY: https://proxy.golang.org
@@ -159,50 +147,41 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: gofmt
+        timeout-minutes: 10
+        run: go tool gates fmt
       - name: go vet
-        run: GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} CGO_ENABLED=0 go vet ./...
+        timeout-minutes: 45
+        run: |
+          status=0
+          for system in linux/amd64 darwin/arm64 windows/amd64; do
+            echo "go vet for $system"
+            GOOS=${system%/*} GOARCH=${system#*/} CGO_ENABLED=0 go vet ./... || status=1
+          done
+          exit $status
       - name: lint
+        timeout-minutes: 45
         run: |
           lint=$(go tool -modfile=tools/golangci-lint.mod -n golangci-lint)
-          GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} CGO_ENABLED=0 "$lint" run ./...
-      # govulncheck reads the module against the Go vulnerability database as built for each system, the
-      # standard library of go.mod's go version among it; a vulnerability hatch's code reaches fails the job.
-      - name: govulncheck
-        run: |
-          vuln=$(go tool -modfile=tools/govulncheck.mod -n govulncheck)
-          GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} CGO_ENABLED=0 "$vuln" ./...
-      - name: licenses
-        run: |
-          licenses=$(go tool -modfile=tools/go-licenses.mod -n go-licenses)
-          GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} CGO_ENABLED=0 "$licenses" check ./... --allowed_licenses=BSD-2-Clause,BSD-3-Clause,MIT,Apache-2.0,ISC
-      - name: build, taskfile, second-consumer, verify, changelog
-        if: matrix.goos == 'linux'
-        run: go tool -modfile=tools/task.mod task build taskfile second-consumer verify changelog
+          status=0
+          for system in linux/amd64 darwin/arm64 windows/amd64; do
+            echo "lint for $system"
+            GOOS=${system%/*} GOARCH=${system#*/} CGO_ENABLED=0 "$lint" run ./... || status=1
+          done
+          exit $status
+      - name: build, taskfile, second-consumer, verify, licenses, changelog
+        timeout-minutes: 45
+        run: go tool -modfile=tools/task.mod task build taskfile second-consumer verify licenses changelog
       # The api gate, at the apidiff tools/apidiff.mod pins: the public packages' surface alike on darwin,
       # linux and windows but as api/systems.txt says, every break since the last tag in api/breaks, and
       # every line of api/marks.txt a name go doc finds. It reads all three systems itself.
       - name: api
-        if: matrix.goos == 'linux'
+        timeout-minutes: 45
         run: go tool gates api
-
-  # The patterns hatch leak reads are the shared public-text check's, and its Go reading of them (regexp2, in
-  # ECMAScript mode) finds what the shared check.mjs finds. Both tests skip without the folder, so this job
-  # holds the folder set and fails on a skip. The shared repository is read at the commit internal/leak/publictext.go's
-  # PatternsSHA names, so moving the copy is one reviewed change.
-  leak-parity:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      GOFLAGS: -mod=mod
-      GOPROXY: https://proxy.golang.org
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
+      # The patterns hatch leak reads are the shared public-text check's, and its Go reading of them (regexp2, in
+      # ECMAScript mode) finds what the shared check.mjs finds. Both tests skip without the folder, so these steps
+      # hold the folder set and fail on a skip. The shared repository is read at the commit internal/leak/publictext.go's
+      # PatternsSHA names, so moving the copy is one reviewed change. They are last, as the checkout adds a folder.
       - name: the pinned commit
         id: pin
         run: echo "sha=$(grep -o 'PatternsSHA = "[0-9a-f]*"' internal/leak/publictext.go | grep -o '[0-9a-f]\{40\}')" >> "$GITHUB_OUTPUT"
@@ -213,6 +192,7 @@ jobs:
           path: shared
           persist-credentials: false
       - name: parity
+        timeout-minutes: 15
         env:
           HATCH_PUBLIC_TEXT_DIR: ${{ github.workspace }}/shared/public-text
         run: |
@@ -221,58 +201,3 @@ jobs:
             echo "::error::a parity test skipped or did not run"
             exit 1
           fi
-
-  # By hand only (workflow_dispatch; a pull request's and a push's CI never run it): hatch's full release
-  # tier, task release, ten times at once on hosted Windows runners, the proof of a Windows-only
-  # intermittent red in that tier. Ten tiers in parallel take the wall time of one, and a red is kept as
-  # found, never rerun away. A red "tree not read: a descendant outlived the tier" names each process the
-  # tier's job still held (go-proc's Result.Held), so the red says what it was. Every tool is built from its
-  # pin in tools/*.mod through the public proxy, and no budget row applies on a hosted runner
-  # (budgets.yaml), so a slow runner is no red. A dispatch runs the test job beside it, as it always has.
-  release-windows:
-    if: github.event_name == 'workflow_dispatch'
-    strategy:
-      fail-fast: false
-      matrix:
-        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-    name: release tier, Windows, run ${{ matrix.run }}
-    runs-on: windows-latest
-    timeout-minutes: 45
-    env:
-      GOFLAGS: -mod=mod
-      GOPROXY: https://proxy.golang.org
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # The whole history and its tags: the api gate holds the breaks since the last v* tag, and is red on a shallow clone.
-          fetch-depth: 0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      # The tier's test member is hatch tests, red on any failed test, so a green tier is a pass of every
-      # row it holds, TestASleepingChildStaysUnderItsCPULimit among them (it never skips); a red tier
-      # prints the test stream, and the step names the row's result from it.
-      - name: task release
-        run: |
-          log="$RUNNER_TEMP/release.log"
-          set +e
-          go tool -modfile=tools/task.mod task release 2>&1 | tee "$log"
-          status=${PIPESTATUS[0]}
-          set -e
-          if [ "$status" -eq 0 ]; then
-            row=pass
-          elif grep -q -- '--- FAIL: TestASleepingChildStaysUnderItsCPULimit' "$log"; then
-            row=fail
-          else
-            row="did not fail (the tier is red elsewhere)"
-          fi
-          grep -h 'tree not read' "$log" | tr -d '\r' || true
-          line="release tier, Windows, run ${{ matrix.run }}: exit $status, TestASleepingChildStaysUnderItsCPULimit $row"
-          echo "$line"
-          echo "$line" >> "$GITHUB_STEP_SUMMARY"
-          exit "$status"
