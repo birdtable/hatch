@@ -225,3 +225,53 @@ func TestARangeScanRefusesAConfigThatExtendsAPath(t *testing.T) {
 	gitT(t, dir, "add", "ci/base.toml")
 	red("a staged change of the extended file", "--staged")
 }
+
+// A --config outside the work tree whose [extend] path leads into it is
+// followed: a range or a staged change of that file is red, however the path is
+// written. An outside config that extends nothing of the tree passes as before,
+// whatever else it holds.
+//
+// What it costs when this fails: a caller's own rules extend a file of the
+// repository, and a pull request loosens it past its own scan.
+func TestARangeThatChangesWhatAnOutsideConfigExtendsIsRed(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, map[string]string{"ci/base.toml": "# base\n"})
+	commit(t, dir, "loosened", map[string]string{"ci/base.toml": "# base, loosened\n"})
+	beside := t.TempDir()
+	write := func(name, body string) string {
+		t.Helper()
+		p := filepath.Join(beside, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	scan := func(conf string) (int, string) {
+		t.Helper()
+		code, out, errb := runSecrets(t, "--gitleaks", self(t), "--dir", dir, "--config", conf, "--range", "HEAD~1..HEAD")
+		return code, out + errb
+	}
+	absolute := filepath.ToSlash(filepath.Join(dir, "ci", "base.toml"))
+	through := write("through.toml", "[extend]\npath = 'ci/base.toml'\n")
+	for row, body := range map[string]string{
+		"a relative path":  "under\n[extend]\npath = \"ci/base.toml\"\n",
+		"an absolute path": "under\n[extend]\npath = '" + absolute + "'\n",
+		"a dotted key":     "under\nextend.path = \"ci/base.toml\"\n",
+		"an inline table":  "under\nextend = { path = \"ci/base.toml\" }\n",
+		"through a second": "under\n[extend]\npath = '" + filepath.ToSlash(through) + "'\n",
+	} {
+		if code, out := scan(write("red.toml", body)); code != 1 || !strings.Contains(out, `"ci/base.toml" is named by --config`) {
+			t.Errorf("%s: exit %d, want red for the extended file:\n%s", row, code, out)
+		}
+	}
+	other := write("other.toml", "# other\n")
+	for row, body := range map[string]string{
+		"a path outside the tree": "under\n[extend]\npath = '" + filepath.ToSlash(other) + "'\n",
+		"useDefault and disabled": "under\n[extend]\nuseDefault = true\ndisabledRules = [\"x\"]\n",
+		"a rule's own path":       "under\n[[rules]]\nid = \"a\"\npath = \"ci/base.toml\"\n",
+	} {
+		if code, out := scan(write("green.toml", body)); code != 0 {
+			t.Errorf("%s, the control: exit %d, want 0:\n%s", row, code, out)
+		}
+	}
+}
