@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'hatch workflows follows YAML aliases and merge keys before a rule reads, so a rule broken only through one is red.'
-time: 2026-12-07T15:25:00Z
