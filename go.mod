@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/birdtable/go-files v0.22.0
-	github.com/birdtable/go-gitrun v0.3.3
+	github.com/birdtable/go-gitrun v0.3.5
 	github.com/birdtable/go-proc v0.26.1
 	github.com/birdtable/go-testkit/taskfile v0.1.1
 	github.com/dlclark/regexp2 v1.12.0
