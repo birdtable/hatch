@@ -143,3 +143,62 @@ func TestHatchsOwnWorkflowsPass(t *testing.T) {
 		t.Fatalf("exit %d\n%s%s", code, &out, &errs)
 	}
 }
+
+// edited is clean with each pair's first, which it holds once, replaced by its second.
+func edited(t *testing.T, pairs ...string) string {
+	t.Helper()
+	text := clean
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if strings.Count(text, pairs[i]) != 1 {
+			t.Fatalf("the workflow does not hold %q once", pairs[i])
+		}
+		text = strings.Replace(text, pairs[i], pairs[i+1], 1)
+	}
+	return text
+}
+
+// A rule broken only through an alias or a merge key is broken all the same: each is resolved before
+// a rule reads. What cannot be resolved is red.
+func TestAnAliasOrMergeKeyHidesNothing(t *testing.T) {
+	const (
+		name  = "name: test\n"
+		job   = "    runs-on: ubuntu-latest\n"
+		local = "      - uses: ./.github/actions/local\n"
+		perms = "permissions:\n  contents: read\n"
+		on    = "on:\n  pull_request:\n"
+		run   = "      - run: cat secrets.json # secrets.NOT_AN_EXPRESSION, pull_request_target\n"
+	)
+	for row, c := range map[string]struct {
+		pairs []string
+		want  string
+	}{
+		"pinned, by a key":                 {[]string{name, "name: &u uses\n", local, "      - *u : o/a@main\n"}, ":11: pinned: "},
+		"pinned, by a value":               {[]string{name, "name: &r o/a@main\n", local, "      - uses: *r\n"}, ":11: pinned: "},
+		"pinned, by a merge":               {[]string{name, "name: &m {uses: o/a@main}\n", local, "      - <<: *m\n"}, ":1: pinned: "},
+		"permissions, at the top":          {[]string{name, "name: &p permissions\n", perms, "*p : write-all\n"}, ":4: permissions: "},
+		"permissions, of a job":            {[]string{name, "name: &p permissions\n", job, job + "    *p : write-all\n"}, ":9: permissions: job test "},
+		"permissions, by a merge":          {[]string{name, "name: &m {permissions: write-all}\n", job, job + "    <<: *m\n"}, ":1: permissions: job test "},
+		"secrets, by the key of an if":     {[]string{name, "name: &i if\n", run, "      - run: echo\n        *i : secrets.TOKEN != ''\n"}, ":13: secrets: TOKEN "},
+		"secrets, by the value of an if":   {[]string{name, "name: &c secrets.TOKEN != ''\n", run, "      - run: echo\n        if: *c\n"}, ":13: secrets: TOKEN "},
+		"secrets, inherit":                 {[]string{name, "name: &s secrets\n", job, job + "    *s : inherit\n"}, ":9: secrets: "},
+		"pull_request_target, by a key":    {[]string{name, "name: &o on\n", on, "*o : pull_request_target\n"}, ":2: pull_request_target: "},
+		"a cycle":                          {[]string{name, "name: &a [*a]\n"}, ":1: alias: "},
+		"an anchor never defined":          {[]string{name, "name: test # *nowhere\n", local, "      - uses: *nowhere\n"}, ":11: alias: "},
+		"a merge of what is not a mapping": {[]string{name, "name: &n test\n", job, job + "    <<: *n\n"}, ":9: alias: "},
+	} {
+		t.Run(row, func(t *testing.T) {
+			code, out, errs := planted(t, map[string]string{"x.yml": edited(t, c.pairs...)})
+			if code != 1 || !strings.Contains(errs, ".github/workflows/x.yml"+c.want) {
+				t.Fatalf("exit %d, want 1 and %q:\n%s%s", code, c.want, out, errs)
+			}
+		})
+	}
+}
+
+// A key written beside a merge key stands over the merged one.
+func TestAMergedKeyWrittenAgainIsTheOneRead(t *testing.T) {
+	text := edited(t, "name: test\n", "name: &w {contents: write}\n", "  contents: read\n", "  <<: *w\n  contents: read\n")
+	if code, out, errs := planted(t, map[string]string{"x.yml": text}); code != 0 {
+		t.Fatalf("exit %d\n%s%s", code, out, errs)
+	}
+}
