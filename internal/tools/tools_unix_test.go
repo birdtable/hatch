@@ -57,3 +57,19 @@ func TestALinkAtTheProgramsNameIsRed(t *testing.T) {
 		t.Fatalf("check: code %d, stderr %q", code, errOut)
 	}
 }
+
+// A raw program is placed for its owner alone: exactly 0700.
+func TestARawProgramIsPlacedWithMode0700(t *testing.T) {
+	s := serve(t, map[string][]byte{"/zizmor": []byte(program)})
+	j := setup(t, s, false, rawPins(s.URL+"/zizmor", sum([]byte(program)), ""), "zizmor")
+	if code, _, errOut := runJob(t, j); code != exitGreen {
+		t.Fatalf("fetch: code %d, stderr %q", code, errOut)
+	}
+	info, err := os.Stat(filepath.Join(j.bin, programName()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o700 {
+		t.Fatalf("fetch placed mode %#o, want 0700", got)
+	}
+}
