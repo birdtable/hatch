@@ -1,5 +1,0 @@
-kind: Fixed
-body: >-
-  A first push to an empty repository passes `hook armed` from a clone armed with `hook arm --from` the pushed
-  commit. `hook pre-push` refuses any other commit while origin holds no ref.
-time: 2026-12-07T12:15:00Z
