@@ -28,7 +28,8 @@
 // for a regular file in the root that a --config names), as
 // is a .gitleaks.toml in the root when no --config is named, which gitleaks
 // then takes as its config, tracked or not. A range or a staged change that
-// adds or changes a file a --config names is refused too. So are a shallow
+// adds or changes a file a --config names is refused too, and so is one where a
+// --config in the work tree extends another file by path. So are a shallow
 // clone and a grafts file, which cut the history both counts read.
 // Two things hid a secret from every mode, and are shut. The branch's own
 // .gitattributes could mark a file -diff or binary, and git then prints it as
@@ -126,7 +127,9 @@ whose allow-list could drop any finding: delete it, or name a config. One path h
 a regular file in the work tree's root that a --config names, where every commit of what is scanned that adds
 or changes it leaves a regular file. With --range or --staged the scan is red when what is scanned adds or
 changes a tracked file --config names, or one it is read through by a link, in any folder and under
-any name, as the scan would be by rules it brings; a deletion passes.
+any name, as the scan would be by rules it brings; a deletion passes. It is red too when a --config in
+the work tree holds more than useDefault under [extend], or the word extend elsewhere outside a comment;
+a --config outside the work tree is not read for this, so give it no [extend] path into the tree.
 gitleaks's default allow-list still skips that file's own text, so a secret written in it is not found.
 Any mode but --all reads at most 1 GiB of git's patch to count commits,
 and is red past that, naming the bound and what it read. A shallow clone and a grafts file are
@@ -331,6 +334,9 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 	var frozen []fs.FileInfo
 	if ranged || staged {
 		frozen = configFiles(cfgs)
+		if reason := extendsAPath(top, cfgs); reason != "" {
+			return red("%s", reason)
+		}
 	}
 	if reason := ignoredPath(ctx, g, top, attrs, scope, rules, rootConfigs(top, cfgs), frozen); reason != "" {
 		return red("%s", reason)
@@ -539,6 +545,35 @@ func configFiles(configs []string) []fs.FileInfo {
 		}
 	}
 	return held
+}
+
+// extendsAPath is why a --config read from the work tree at top is refused for
+// what it extends, or "": gitleaks reads that file from the tree too, and
+// nothing holds it to the rules. A config that is read through no file or link
+// of the tree is the caller's own and is not read here, and one that is gone is
+// left to gitleaks.
+func extendsAPath(top string, configs []string) string {
+	root, err := os.Stat(top)
+	if err != nil {
+		return fmt.Sprintf("the work tree cannot be read: %v", gitrun.Bare(err))
+	}
+	for _, c := range configs {
+		inTree := slices.ContainsFunc(configFiles([]string{c}), func(held fs.FileInfo) bool { return os.SameFile(root, held) })
+		if !inTree {
+			continue
+		}
+		body, err := os.ReadFile(c) //nolint:gosec // the rules file the caller named
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Sprintf("--config %s cannot be read: %v", c, gitrun.Bare(err))
+		}
+		if err := NoExtendPath(body); err != nil {
+			return fmt.Sprintf("--config %s is in the work tree, and a range or a staged change could loosen what it extends: %v", c, err)
+		}
+	}
+	return ""
 }
 
 // sameAsAny is whether the file or link at p is one of held.
