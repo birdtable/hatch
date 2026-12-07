@@ -1,6 +1,6 @@
 # The pull request's run, and the same by hand: go test on GitHub's hosted Linux, macOS and Windows runners, with the race
-# detector on Linux alone, and one checks job on Linux that reads the code built for each of those systems. With
-# public-text.yml that is five jobs. govulncheck, the arm64 runners and the long runs are the daily run's (daily.yml).
+# detector on Linux alone, and on Linux a lint job that reads the code built for each of those systems and a checks job.
+# govulncheck, the arm64 runners and the long runs are the daily run's (daily.yml).
 # A push runs nothing, a tag's too: a pull request lands up to date with main, so main's tree is the one its run proved,
 # and the release tier (release-tier.yml) checks that verdict.
 # It holds no secret, and its token reads the repository's contents alone. Every module is fetched through the public Go
@@ -124,10 +124,47 @@ jobs:
             exit 1
           fi
 
-  # What a push does not run: the push tier guards what leaves and tests nothing (hatch leak). The job runs on Linux
-  # alone: vet and the lint read the code built for each system, with GOOS set. Every tool is built from its pin in
-  # tools/*.mod, for the runner: with GOOS set, go tool would build it for the system being read, so the lint step
-  # first asks go tool -n for the built program and sets GOOS on that alone.
+  # What a push does not run: the push tier guards what leaves and tests nothing (hatch leak). These two jobs run on
+  # Linux alone, side by side so that neither is long. vet and the lint read the code built for each system, with GOOS
+  # set. Every tool is built from its pin in tools/*.mod, for the runner: with GOOS set, go tool would build it for the
+  # system being read, so the lint step first asks go tool -n for the built program and sets GOOS on that alone.
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GOFLAGS: -mod=mod
+      GOPROXY: https://proxy.golang.org
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: go vet
+        timeout-minutes: 45
+        run: |
+          status=0
+          for system in linux/amd64 darwin/arm64 windows/amd64; do
+            echo "go vet for $system"
+            GOOS=${system%/*} GOARCH=${system#*/} CGO_ENABLED=0 go vet ./... || status=1
+          done
+          exit $status
+      - name: lint
+        timeout-minutes: 45
+        run: |
+          lint=$(go tool -modfile=tools/golangci-lint.mod -n golangci-lint)
+          status=0
+          for system in linux/amd64 darwin/arm64 windows/amd64; do
+            echo "lint for $system"
+            GOOS=${system%/*} GOARCH=${system#*/} CGO_ENABLED=0 "$lint" run ./... || status=1
+          done
+          exit $status
+
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -150,28 +187,12 @@ jobs:
       - name: gofmt
         timeout-minutes: 10
         run: go tool gates fmt
-      - name: go vet
+      # verify first and alone, as in task release; the rest side by side.
+      - name: verify, then build, taskfile, second-consumer, licenses, changelog
         timeout-minutes: 45
         run: |
-          status=0
-          for system in linux/amd64 darwin/arm64 windows/amd64; do
-            echo "go vet for $system"
-            GOOS=${system%/*} GOARCH=${system#*/} CGO_ENABLED=0 go vet ./... || status=1
-          done
-          exit $status
-      - name: lint
-        timeout-minutes: 45
-        run: |
-          lint=$(go tool -modfile=tools/golangci-lint.mod -n golangci-lint)
-          status=0
-          for system in linux/amd64 darwin/arm64 windows/amd64; do
-            echo "lint for $system"
-            GOOS=${system%/*} GOARCH=${system#*/} CGO_ENABLED=0 "$lint" run ./... || status=1
-          done
-          exit $status
-      - name: build, taskfile, second-consumer, verify, licenses, changelog
-        timeout-minutes: 45
-        run: go tool -modfile=tools/task.mod task build taskfile second-consumer verify licenses changelog
+          go tool -modfile=tools/task.mod task verify
+          go tool -modfile=tools/task.mod task --parallel build taskfile second-consumer licenses changelog
       # The api gate, at the apidiff tools/apidiff.mod pins: the public packages' surface alike on darwin,
       # linux and windows but as api/systems.txt says, every break since the last tag in api/breaks, and
       # every line of api/marks.txt a name go doc finds. It reads all three systems itself.
