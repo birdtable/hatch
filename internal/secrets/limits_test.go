@@ -186,3 +186,42 @@ func TestARangeThatChangesWhatTheConfigLinksToIsRed(t *testing.T) {
 		t.Errorf("a change of the link's file: exit %d, want red for it:\n%s%s", code, out, errb)
 	}
 }
+
+// A range or a staged change is red when a --config in the work tree names
+// another file by [extend] path, which gitleaks reads from the tree and the
+// change could loosen. useDefault alone passes, and so does the whole history.
+//
+// What it costs when this fails: a pull request allow-lists its own secret in
+// the file its rules extend.
+func TestARangeScanRefusesAConfigThatExtendsAPath(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, map[string]string{
+		"ci/rules.toml": "under\n[extend]\npath = \"ci/base.toml\"\n",
+		"ci/base.toml":  "# base\n",
+		"ci/own.toml":   "under\n[extend]\nuseDefault = true\n",
+	})
+	scan := func(conf string, mode ...string) (int, string) {
+		t.Helper()
+		code, out, errb := runSecrets(t, append([]string{"--gitleaks", self(t), "--dir", dir, "--config", filepath.Join(dir, "ci", conf)}, mode...)...)
+		return code, out + errb
+	}
+	commit(t, dir, "loosened", map[string]string{"ci/base.toml": "# base, loosened\n"})
+	red := func(row string, mode ...string) {
+		t.Helper()
+		if code, out := scan("rules.toml", mode...); code != 1 || !strings.Contains(out, "its [extend] table") {
+			t.Errorf("%s: exit %d, want red for the [extend] table:\n%s", row, code, out)
+		}
+	}
+	red("a range that changes the extended file", "--range", "HEAD~1..HEAD")
+	if code, out := scan("rules.toml", "--ref", "HEAD~1"); code != 0 {
+		t.Errorf("the history, the control: exit %d:\n%s", code, out)
+	}
+	if code, out := scan("own.toml", "--range", "HEAD~1..HEAD"); code != 0 {
+		t.Errorf("useDefault alone, the control: exit %d:\n%s", code, out)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ci", "base.toml"), []byte("# again\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, dir, "add", "ci/base.toml")
+	red("a staged change of the extended file", "--staged")
+}

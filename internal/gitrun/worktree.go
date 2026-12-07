@@ -40,7 +40,7 @@ func (g Git) AddWorktree(ctx context.Context, root, tree, sha, hooks string, lim
 		Args:     Args(Word("worktree", "add", "--quiet", "--detach", "--"), []gg.Arg{gg.Slot(gg.Path()), gg.Slot(gg.OID())}),
 		Max:      4096,
 		Writes:   true,
-		Deadline: min(max(limit, maxDeadline), gg.MaxDeadline),
+		Deadline: checkoutDeadline(limit),
 	}
 	_, err = g.R.Run(ctx, root, v, gg.Input{Hooks: none}, at, rev)
 	if nr, ok := errors.AsType[*gg.NotReady](err); ok {
@@ -50,4 +50,10 @@ func (g Git) AddWorktree(ctx context.Context, root, tree, sha, hooks string, lim
 		return fmt.Errorf("git worktree add: %w", err)
 	}
 	return nil
+}
+
+// checkoutDeadline is limit held to what a checkout may take: at least the 10
+// seconds a read has, and at most go-gitrun's 15 minutes.
+func checkoutDeadline(limit time.Duration) time.Duration {
+	return min(max(limit, maxDeadline), gg.MaxDeadline)
 }
