@@ -1,0 +1,3 @@
+kind: Fixed
+body: A first push to an empty repository no longer stops with exit 2 when the git configuration names a hook. hatch requires the go-gitrun release that asks origin for its refs in such a clone.
+time: 2026-12-07T10:00:00Z

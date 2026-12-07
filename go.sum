@@ -1,7 +1,7 @@
 github.com/birdtable/go-files v0.22.0 h1:AinTfNhmf7rMBoKG5xhXOan/O7X2xSAaSouFqIAM1hA=
 github.com/birdtable/go-files v0.22.0/go.mod h1:UU0H9yC0evGxkFSNpaF9HVWx1B9FHyvvkurzBT9iM3A=
-github.com/birdtable/go-gitrun v0.3.3 h1:dSgM4/c6mBZcH7pI9iOEZ8iGsmP1og1Qi1Bfs8EADI0=
-github.com/birdtable/go-gitrun v0.3.3/go.mod h1:InNG9Y2FLGe+nlCMIMJAo1AdaMT4DTDVxI9dL0XARSU=
+github.com/birdtable/go-gitrun v0.3.5 h1:9VPc0eNHognbi3h55eJd8RCde3ngnLYr5bRLFSHhkRg=
+github.com/birdtable/go-gitrun v0.3.5/go.mod h1:InNG9Y2FLGe+nlCMIMJAo1AdaMT4DTDVxI9dL0XARSU=
 github.com/birdtable/go-proc v0.26.1 h1:Xh2S8dzpMkuWrWiIOKjRH5upeWfVdZsWH2QJYTT0z2c=
 github.com/birdtable/go-proc v0.26.1/go.mod h1:KmersJyA2TGw5I1zJLi97iBZGgnBT81IzsnTlj975uQ=
 github.com/birdtable/go-testkit v0.3.1 h1:ochpuiBPj29SIwpVeYqNWOfkxef0nlWREzKcgM3N6DU=
