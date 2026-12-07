@@ -1,3 +1,0 @@
-kind: Added
-body: 'hatch workflows holds .github/workflows to actions pinned by a full commit sha, a read-only token, no secret but those `--allow-secret` names, and no pull_request_target. YAML aliases and merge keys are followed. Each failure names the file, the line and the rule.'
-time: 2026-12-07T07:50:00Z
