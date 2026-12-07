@@ -6,8 +6,8 @@
 // program whole by an atomic replace, and confine, which reads one without following a link and
 // asks whether it runs; and go-proc's proc.FileName, which names a program's file on each system.
 // Adds: the pin read from the caller's file, the archive held to its sha256 before it is opened,
-// the one entry of the pinned name taken from it and held to its own sha256 before it is placed,
-// and a check, with no network, that the placed program is the pinned one and runs.
+// the one entry of the pinned name taken from it and held to its own sha256 before it is placed (or,
+// for a raw pin, the download held to the program's sha256 and placed as it is), and a check, with no network, that the placed program is the pinned one and runs.
 // Configured by: the caller. The pins file, the bin folder, the system and the tools are its
 // flags and arguments; hatch pins no tool of its own.
 package tools
@@ -63,6 +63,10 @@ The pins file is YAML. hatch reads its tools list, and in it only the rows that 
 Every other key of a row is the caller's and is not read. A system's entry has exactly these four keys:
 url is https with no userinfo and ends in .tar.gz or .zip; member is the entry's exact name in the
 archive, a clean relative path with no ..; each sha256 is 64 lowercase hex digits.
+
+A program released as itself, not in an archive, is pinned with exactly raw: true, url and sha256:
+the download is the program, held to sha256 and placed as below. archive and member are refused
+there, and a url is never taken for a raw program by its name.
 
 fetch, for each tool: a program already in --bin with the pinned sha256 that runs is left as it is.
 Otherwise the archive is downloaded over https (every redirect https too, at most 5, at most 256 MiB),
@@ -262,23 +266,12 @@ func placed(bin, name, want string) error {
 	return nil
 }
 
-// fetch downloads p's archive, holds it to its sha256, takes the one entry of p's member name and
-// holds it to its own, then writes it whole to bin under name, executable, by an atomic replace.
-// Nothing is written unless both sha256 hold.
+// fetch downloads p's program, then writes it whole to bin under name, executable, by an atomic
+// replace. Nothing is written unless every sha256 the pin has holds.
 func fetch(ctx context.Context, j job, p pin, name string) error {
-	archive, err := download(ctx, j.client, p.URL)
+	program, err := fetched(ctx, j.client, p)
 	if err != nil {
-		return fmt.Errorf("%s: %w", shown(p.URL), err)
-	}
-	if got := sum(archive); got != p.Archive {
-		return fmt.Errorf("refused %s: the archive has sha256 %s, and the pin is %s", shown(p.URL), got, p.Archive)
-	}
-	program, err := unpack(archiveKind(p.URL), archive, p.Member)
-	if err != nil {
-		return fmt.Errorf("refused %s: %w", shown(p.URL), err)
-	}
-	if got := sum(program); got != p.SHA256 {
-		return fmt.Errorf("refused %s: %s has sha256 %s, and the pin is %s", shown(p.URL), p.Member, got, p.SHA256)
+		return err
 	}
 	if err := os.MkdirAll(j.bin, 0o755); err != nil {
 		return err
@@ -293,6 +286,30 @@ func fetch(ctx context.Context, j job, p pin, name string) error {
 	}
 	// What was placed is read back as check reads it, so fetch is never green on a file check refuses.
 	return placed(j.bin, name, p.SHA256)
+}
+
+// fetched is p's program: the download itself for a raw pin; else the one entry of p's member name
+// in the downloaded archive, which is held to its sha256 before it is opened. Either way the program
+// is held to the pin's sha256.
+func fetched(ctx context.Context, client *http.Client, p pin) ([]byte, error) {
+	body, err := download(ctx, client, p.URL)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", shown(p.URL), err)
+	}
+	program, what := body, "the program"
+	if !p.Raw {
+		if got := sum(body); got != p.Archive {
+			return nil, fmt.Errorf("refused %s: the archive has sha256 %s, and the pin is %s", shown(p.URL), got, p.Archive)
+		}
+		if program, err = unpack(archiveKind(p.URL), body, p.Member); err != nil {
+			return nil, fmt.Errorf("refused %s: %w", shown(p.URL), err)
+		}
+		what = p.Member
+	}
+	if got := sum(program); got != p.SHA256 {
+		return nil, fmt.Errorf("refused %s: %s has sha256 %s, and the pin is %s", shown(p.URL), what, got, p.SHA256)
+	}
+	return program, nil
 }
 
 // sum is the sha256 of b, as 64 lowercase hex digits.

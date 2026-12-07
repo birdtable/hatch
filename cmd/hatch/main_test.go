@@ -50,6 +50,30 @@ func TestHatchPeakIsWired(t *testing.T) {
 	}
 }
 
+// start is a command of hatch, as peak is: named in the usage, and with no program its own usage and
+// exit 2, not an unknown command.
+func TestHatchStartIsWired(t *testing.T) {
+	for _, want := range []string{"|start|", "hatch start "} {
+		if !strings.Contains(usage, want) {
+			t.Errorf("usage lacks %q:\n%s", want, usage)
+		}
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	saved := os.Stderr
+	os.Stderr = w
+	code := run(context.Background(), []string{"start"})
+	os.Stderr = saved
+	w.Close()
+	out, _ := io.ReadAll(r)
+	if code != 2 || !strings.Contains(string(out), "usage: hatch start") {
+		t.Fatalf("exit %d, want 2 with the usage of start:\n%s", code, out)
+	}
+}
+
 // workflows is a command of hatch: the usage names it, and -h is its own usage and exit 2, not an
 // unknown command.
 func TestHatchWorkflowsIsWired(t *testing.T) {

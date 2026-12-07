@@ -1,0 +1,3 @@
+kind: Added
+body: 'hatch tools pins a program that is released as itself, not in an archive: a platform entry of `raw: true`, `url` and `sha256`. The download is held to the sha256 and placed as an unpacked program is. `archive` and `member` are refused on such an entry, and a url that ends in neither .tar.gz nor .zip is still refused without `raw: true`.'
+time: 2026-12-07T07:25:00Z

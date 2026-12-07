@@ -1,12 +1,10 @@
-# The release tier, task release, once on each hosted system, by hand at a sha: the lander dispatches it at a
-# tag's sha and reads it once, and its run id is the Release tier item. It is not run by a pull request, a
-# push or a tag. It holds no secret and no publish step, and its token reads the repository's contents alone.
-# Every tool is built from its pin in tools/*.mod through the public Go module proxy, and no budget row
-# applies on a hosted runner (budgets.yaml), so the job's timeout is what holds a slow run. It is 36 minutes:
-# over three times the slowest system's task release step in a green run (654 s, windows-latest), and above
-# the test task's 29 minute hang guard with the minutes that pass before it starts and a margin for a cold
-# cache, so that the job's limit is never what ends a hung run. A dispatch run's own head is main, not the input, so the run says the commit it ran at: the input must be 40 lowercase hex characters,
-# the checkout must be at it, and the log and the step summary print it.
+# The release tier, by hand at a sha: the lander dispatches it at a tag's sha and reads it once, and its run id is the
+# Release tier item. It re-runs no tests. It checks that a pull request's test run is green at the sha's tree, builds
+# every system, checks the changelog, the notices and the API, and installs hatch and runs it on each hosted system.
+# It aims at 6 minutes. It is not run by a pull request, a push or a tag. It holds no secret and no publish step, and
+# its token reads the repository's contents, and its runs for the verdict. Every tool is built from its pin in
+# tools/*.mod through the public Go module proxy. A dispatch run's own head is its ref, not the input, so each job's
+# checkout is at the input, which must be 40 lowercase hex characters, and the run says it.
 name: release-tier
 
 on:
@@ -20,30 +18,52 @@ on:
 permissions:
   contents: read
 
+env:
+  GOFLAGS: -mod=mod
+  GOPROXY: https://proxy.golang.org
+  SHA: ${{ inputs.sha }}
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  release:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    name: release tier, ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 36
-    env:
-      GOPROXY: https://proxy.golang.org
-    defaults:
-      run:
-        shell: bash
+  verdict:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: check the sha
         env:
-          SHA: ${{ inputs.sha }}
           LC_ALL: C
         run: |
           if [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::the sha input must be exactly 40 lowercase hex characters"
             exit 1
           fi
+      - name: a pull request's test run is green at this tree
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$SHA" --jq .tree.sha)
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs?event=pull_request&status=success&per_page=100" \
+            --jq '.workflow_runs[] | "\(.head_commit.tree_id) \(.id) \(.head_sha)"')
+          found=$(grep "^$tree " <<< "$runs" | head -n 1 || true)
+          if [ -z "$found" ]; then
+            echo "::error::no green pull request test run has the tree $tree of $SHA"
+            exit 1
+          fi
+          read -r _ id head <<< "$found"
+          echo "release tier at $SHA, tree $tree: test run $id at $head is green" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: verdict
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.sha }}
@@ -54,25 +74,35 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: the commit it ran at
-        env:
-          SHA: ${{ inputs.sha }}
+      - name: build every system, verify, changelog, licenses, api
+        timeout-minutes: 36
+        run: go tool -modfile=tools/task.mod task build verify changelog licenses api
+
+  install:
+    needs: verdict
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    name: install and run, ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: install hatch and run it
+        timeout-minutes: 36
         run: |
           head=$(git rev-parse HEAD)
           if [ "$head" != "$SHA" ]; then
             echo "::error::checked out $head, not the sha input $SHA"
             exit 1
           fi
-          echo "release tier at $head"
-          echo "release tier at $head" >> "$GITHUB_STEP_SUMMARY"
-      - name: task release
-        run: |
-          start=$SECONDS
-          set +e
-          go tool -modfile=tools/task.mod task release
-          status=$?
-          set -e
-          line="release tier, ${{ matrix.os }}: exit $status, task release took $((SECONDS - start)) s"
-          echo "$line"
-          echo "$line" >> "$GITHUB_STEP_SUMMARY"
-          exit "$status"
+          go install ./cmd/hatch
+          "$(go env GOPATH)/bin/hatch" workflows

@@ -1,0 +1,3 @@
+kind: Security
+body: 'hatch hook pre-push adds its throwaway tree through go-gitrun''s worktree add, which refuses before the checkout a clone whose own configuration (local or worktree scope) defines a clean, smudge or process filter, or holds an include.path or includeIf: the checkout reads the configuration under the new tree''s git dir, where a conditional include could name a filter no read at the top of the clone saw. On git 2.54 and later a hook.<name>.command or .event there is refused too. A push that needs a throwaway tree from such a clone is now refused. The checkout also fetches nothing, so a partial clone that lacks a file of the pushed commit is refused, and it runs for 15 minutes at most, whatever --timeout says.'
+time: 2026-12-07T07:19:05Z

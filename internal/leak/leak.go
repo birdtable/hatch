@@ -680,7 +680,7 @@ func (r *runner) baseConfig(dir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%s has a .gitleaks.toml that cannot be read", r.baseRef)
 	}
-	if err := noExtendPath([]byte(text)); err != nil {
+	if err := secrets.NoExtendPath([]byte(text)); err != nil {
 		return "", fmt.Errorf("%s has a .gitleaks.toml that is refused: %w", r.baseRef, err)
 	}
 	p := filepath.Join(dir, "gitleaks.toml")
@@ -691,7 +691,7 @@ func (r *runner) baseConfig(dir string) (string, error) {
 }
 
 // pushedRulesRefused is why the root .gitleaks.toml a push leaves at head would lock out the pushes after it, or "":
-// once it lands it is the base ref's file, and baseConfig refuses a base file noExtendPath refuses, so the same
+// once it lands it is the base ref's file, and baseConfig refuses a base file secrets.NoExtendPath refuses, so the same
 // check holds the pushed one, under AllowRulesVar, before it can land. A head with no such file passes here.
 func (r *runner) pushedRulesRefused(head string) string {
 	if !r.git.Has(r.ctx, r.top, head+":.gitleaks.toml") {
@@ -701,7 +701,7 @@ func (r *runner) pushedRulesRefused(head string) string {
 	if err != nil {
 		return "the pushed .gitleaks.toml cannot be read"
 	}
-	if err := noExtendPath([]byte(text)); err != nil {
+	if err := secrets.NoExtendPath([]byte(text)); err != nil {
 		return fmt.Sprintf("the pushed .gitleaks.toml is refused, as it would be as the base ref's file, and every later push with it: %v", err)
 	}
 	return ""

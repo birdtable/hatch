@@ -13,9 +13,11 @@ import (
 
 // pin is what the pins file holds for one release tool on one system: the
 // archive it is fetched as, the sha256 of that archive, the one file in it
-// that is the program, and the sha256 of that file.
+// that is the program, and the sha256 of that file. A raw pin's download is
+// the program itself, so it has no Archive and no Member.
 type pin struct {
 	URL     *url.URL
+	Raw     bool
 	Archive string
 	Member  string
 	SHA256  string
@@ -42,10 +44,11 @@ type pinsFile struct {
 	} `yaml:"tools"`
 }
 
-// platformPin is one system's entry of a release row, exactly these four
-// keys.
+// platformPin is one system's entry of a release row: url, archive, member
+// and sha256, or raw, url and sha256.
 type platformPin struct {
 	URL     string `yaml:"url"`
+	Raw     bool   `yaml:"raw"`
 	Archive string `yaml:"archive"`
 	Member  string `yaml:"member"`
 	SHA256  string `yaml:"sha256"`
@@ -79,7 +82,8 @@ func readPins(data []byte, name string) (*pinSet, error) {
 
 // pinFor is the pin of the release tool id on platform, or why there is
 // none: no row, a row that is not from: release, no entry for platform, or an
-// entry that is not exactly url, archive, member and sha256, each well formed.
+// entry that is not exactly url, archive, member and sha256 (or raw: true, url
+// and sha256), each well formed.
 // A pin is never filled in: what the file does not pin is refused.
 func (s *pinSet) pinFor(id, platform string) (pin, error) {
 	name := s.name
@@ -97,7 +101,17 @@ func (s *pinSet) pinFor(id, platform string) (pin, error) {
 	}
 	var p platformPin
 	if err := decodeKnown(&node, &p); err != nil {
-		return pin{}, fmt.Errorf("%s's pin of %s for %s is not exactly url, archive, member and sha256: %v", name, id, platform, err)
+		return pin{}, fmt.Errorf("%s's pin of %s for %s is not exactly url, archive, member and sha256, or raw, url and sha256: %v", name, id, platform, err)
+	}
+	// A raw pin is refused for the key itself, an empty one too, so the keys are read as written.
+	var keys map[string]yaml.Node
+	if err := node.Decode(&keys); err != nil {
+		return pin{}, fmt.Errorf("%s's pin of %s for %s is not a mapping: %v", name, id, platform, err)
+	}
+	_, archive := keys["archive"]
+	_, member := keys["member"]
+	if p.Raw && (archive || member) {
+		return pin{}, fmt.Errorf("%s's pin of %s for %s says raw: true, so it has url and sha256 alone: archive and member are refused", name, id, platform)
 	}
 	return checkPin(p, name, id, platform)
 }
@@ -117,12 +131,15 @@ func decodeKnown(node *yaml.Node, v any) error {
 // carries no userinfo, which would be a credential in the repository; it is
 // never printed whole. The member is a clean, relative, slash-separated
 // path with no .. in it, so it names one file inside the archive and is
-// matched by exact name.
+// matched by exact name. A raw pin has no member, and its url may end in
+// anything: what the download is comes from raw, never from the name.
 func checkPin(p platformPin, name, id, platform string) (pin, error) {
 	where := fmt.Sprintf("%s's pin of %s for %s", name, id, platform)
 	u, err := url.Parse(p.URL)
 	switch {
-	case p.URL == "" || p.Archive == "" || p.Member == "" || p.SHA256 == "":
+	case p.Raw && (p.URL == "" || p.SHA256 == ""):
+		return pin{}, fmt.Errorf("%s is not complete: a raw pin requires url and sha256", where)
+	case !p.Raw && (p.URL == "" || p.Archive == "" || p.Member == "" || p.SHA256 == ""):
 		return pin{}, fmt.Errorf("%s is not complete: url, archive, member and sha256 are each required", where)
 	case err != nil:
 		return pin{}, fmt.Errorf("%s has a url that does not parse", where)
@@ -130,16 +147,16 @@ func checkPin(p platformPin, name, id, platform string) (pin, error) {
 		return pin{}, fmt.Errorf("%s has a url with userinfo, which is refused: keep credentials out of the pins", where)
 	case u.Scheme != "https" || u.Host == "":
 		return pin{}, fmt.Errorf("%s has a url that is not https: %s", where, shown(u))
-	case !sha256Hex.MatchString(p.Archive):
+	case !p.Raw && !sha256Hex.MatchString(p.Archive):
 		return pin{}, fmt.Errorf("%s has an archive sha256 that is not 64 lowercase hex digits", where)
 	case !sha256Hex.MatchString(p.SHA256):
 		return pin{}, fmt.Errorf("%s has a sha256 that is not 64 lowercase hex digits", where)
-	case !localMember(p.Member):
+	case !p.Raw && !localMember(p.Member):
 		return pin{}, fmt.Errorf("%s has a member that is not a clean relative path inside the archive: %q", where, p.Member)
-	case archiveKind(u) == "":
-		return pin{}, fmt.Errorf("%s has a url that is neither a .tar.gz nor a .zip: %s", where, shown(u))
+	case !p.Raw && archiveKind(u) == "":
+		return pin{}, fmt.Errorf("%s has a url that is neither a .tar.gz nor a .zip, and does not say raw: true: %s", where, shown(u))
 	}
-	return pin{URL: u, Archive: p.Archive, Member: p.Member, SHA256: p.SHA256}, nil
+	return pin{URL: u, Raw: p.Raw, Archive: p.Archive, Member: p.Member, SHA256: p.SHA256}, nil
 }
 
 // localMember is whether m names a file inside an archive and nothing else:

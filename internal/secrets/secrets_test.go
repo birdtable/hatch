@@ -45,7 +45,8 @@ func fakeGitleaks(args []string) int {
 			if err != nil {
 				return 96
 			}
-			mode = strings.TrimSpace(string(b))
+			// The first line is the mode, so a config may hold TOML under it.
+			mode, _, _ = strings.Cut(strings.TrimSpace(string(b)), "\n")
 		}
 	}
 	say := func(s string) { fmt.Fprintln(os.Stderr, s) }
@@ -107,6 +108,9 @@ func repo(t *testing.T, commits ...map[string]string) string {
 	gittest.Init(t, dir, "-b", "main")
 	for i, files := range commits {
 		for name, body := range files {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700); err != nil {
+				t.Fatal(err)
+			}
 			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
 				t.Fatal(err)
 			}

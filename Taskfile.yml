@@ -111,7 +111,7 @@ tasks:
 
   # The pre-push tier guards what leaves and tests nothing: hatch leak reads the pushed refs from
   # HATCH_HOOK_REFS, which hatch hook pre-push gives it, and runs the hooks diff, public-text, names and secrets
-  # steps. The build, vet, tests, race, vulnerability and lint runs are public CI's, on every pull request, on Linux, Windows and macOS.
+  # steps. The build, vet, tests, race and lint runs are public CI's, on every pull request, and the vulnerability run is daily.
   pre-push:
     desc: the tier a push runs, what leaves and not whether it works
     cmds:

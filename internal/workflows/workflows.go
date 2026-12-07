@@ -1,8 +1,8 @@
 // Package workflows holds a repository's CI workflows to four rules.
 //
 // Built on: go.yaml.in/yaml/v3, whose nodes keep each value's line.
-// Adds: the rules (pinned, permissions, secrets, pull_request_target), a failure naming its file,
-// line and rule, and the exit codes: 0 green, 1 red, 2 when something could not be read.
+// Adds: aliases and merge keys followed before any rule reads, the rules (pinned, permissions,
+// secrets, pull_request_target), a failure naming its file, line and rule, and the exit codes: 0 green, 1 red, 2 when something could not be read.
 // Configured by: the caller, with -C and --allow-secret.
 package workflows
 
@@ -44,6 +44,10 @@ Reads every .github/workflows/*.yml and *.yaml under -C (default .) and holds ea
   secrets              no expression reads a secret --allow-secret does not name, none takes the
                        whole secrets context, and no job says secrets: inherit
   pull_request_target  the trigger is not used
+
+Aliases and merge keys are followed before a rule reads, in keys and values alike. One that cannot be
+(a cycle, an anchor never defined, a merge of what is not a mapping) is red as alias, and nothing
+else of that file is judged.
 
 --allow-secret is repeated, one name each; a name is matched in any case, as GitHub matches it.
 
@@ -163,6 +167,9 @@ func judge(file string, allowed []string) ([]failure, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var doc, more yaml.Node
 	if err := dec.Decode(&doc); err != nil {
+		if line := undefined(data, err); line > 0 {
+			return []failure{{line, "alias", strings.TrimPrefix(err.Error(), "yaml: ")}}, nil
+		}
 		return nil, fmt.Errorf("not YAML: %w", err)
 	}
 	if err := dec.Decode(&more); !errors.Is(err, io.EOF) {
@@ -171,7 +178,10 @@ func judge(file string, allowed []string) ([]failure, error) {
 	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 		return nil, errors.New("not a workflow: no mapping at the top")
 	}
-	root := doc.Content[0]
+	root, broken := (&resolver{done: map[*yaml.Node]*yaml.Node{}, open: map[*yaml.Node]bool{}}).node(doc.Content[0])
+	if broken != nil {
+		return []failure{*broken}, nil
+	}
 	r := &read{lines: strings.Split(string(data), "\n"), allowed: allowed, seen: map[visit]bool{}}
 	jobs := values(root, "jobs")
 	if len(jobs) == 0 {
@@ -189,7 +199,7 @@ func judge(file string, allowed []string) ([]failure, error) {
 			return nil, errors.New("not a workflow: jobs is not a mapping")
 		}
 		for i := 0; i+1 < len(j.Content); i += 2 {
-			r.job(j.Content[i].Value, deref(j.Content[i+1]))
+			r.job(j.Content[i].Value, j.Content[i+1])
 		}
 	}
 	for _, on := range values(root, "on") {
@@ -208,7 +218,7 @@ type read struct {
 	seen    map[visit]bool
 }
 
-// visit is a node already read for its expressions, so that an alias is followed once.
+// visit is a node already read for its expressions, so that one many aliases name is read once.
 type visit struct {
 	node      *yaml.Node
 	condition bool
@@ -221,12 +231,108 @@ func (r *read) fail(line int, rule, format string, args ...any) {
 	}
 }
 
-// deref is the node an alias names, or n.
-func deref(n *yaml.Node) *yaml.Node {
-	for n.Kind == yaml.AliasNode && n.Alias != nil {
-		n = n.Alias
+// undefined is the line of the alias that err says names no anchor, or 0 when err says something else.
+// The parser gives no line, so the file is read again, a line longer each time, until it says the same.
+func undefined(data []byte, err error) int {
+	if !strings.HasPrefix(err.Error(), "yaml: unknown anchor ") {
+		return 0
 	}
-	return n
+	end := 0
+	for line := 1; end < len(data); line++ {
+		if i := bytes.IndexByte(data[end:], '\n'); i >= 0 {
+			end += i + 1
+		} else {
+			end = len(data)
+		}
+		var n yaml.Node
+		if again := yaml.Unmarshal(data[:end], &n); again != nil && again.Error() == err.Error() {
+			return line
+		}
+	}
+	return 0
+}
+
+// resolver rewrites a parsed tree with every alias and merge key followed, so that a rule reads what
+// the workflow means. done holds each node already rewritten, so one many aliases name is rewritten
+// once; open holds the nodes being rewritten, which an alias may not name.
+type resolver struct {
+	done map[*yaml.Node]*yaml.Node
+	open map[*yaml.Node]bool
+}
+
+// node is n resolved, or why it cannot be.
+func (s *resolver) node(n *yaml.Node) (*yaml.Node, *failure) {
+	if n.Kind == yaml.AliasNode {
+		if s.open[n.Alias] {
+			return nil, &failure{n.Line, "alias", "*" + n.Value + " is inside what it names: a cycle"}
+		}
+		named, broken := s.node(n.Alias)
+		if broken != nil || named.Kind != yaml.ScalarNode {
+			return named, broken
+		}
+		// A scalar is read where its alias stands.
+		here := *named
+		here.Line = n.Line
+		return &here, nil
+	}
+	if out, ok := s.done[n]; ok {
+		return out, nil
+	}
+	s.open[n] = true
+	defer delete(s.open, n)
+	out := *n
+	out.Content = nil
+	for _, child := range n.Content {
+		resolved, broken := s.node(child)
+		if broken != nil {
+			return nil, broken
+		}
+		out.Content = append(out.Content, resolved)
+	}
+	if out.Kind == yaml.MappingNode {
+		pairs, broken := merge(out.Content)
+		if broken != nil {
+			return nil, broken
+		}
+		out.Content = pairs
+	}
+	s.done[n] = &out
+	return &out, nil
+}
+
+// merge is the pairs of a mapping with each merge key replaced by the pairs it brings in: a key written
+// in the mapping stands over a merged one, and an earlier source over a later.
+func merge(pairs []*yaml.Node) ([]*yaml.Node, *failure) {
+	var out, sources []*yaml.Node
+	have := map[string]bool{}
+	for i := 0; i+1 < len(pairs); i += 2 {
+		key, value := pairs[i], pairs[i+1]
+		switch {
+		case key.Value != "<<" || key.ShortTag() != "!!merge":
+			out = append(out, key, value)
+			have[key.Value] = true
+		case value.Kind == yaml.SequenceNode:
+			sources = append(sources, value.Content...)
+		default:
+			sources = append(sources, value)
+		}
+	}
+	for _, source := range sources {
+		if source.Kind != yaml.MappingNode {
+			return nil, &failure{source.Line, "alias", "a merge key takes a mapping, or a list of mappings"}
+		}
+		var brought []string
+		for i := 0; i+1 < len(source.Content); i += 2 {
+			if key := source.Content[i]; !have[key.Value] {
+				out = append(out, key, source.Content[i+1])
+				brought = append(brought, key.Value)
+			}
+		}
+		for _, key := range brought {
+			have[key] = true
+		}
+	}
+	return out, nil
 }
 
 // values is every value of key in the mapping m: a key written twice is read twice.
@@ -237,7 +343,7 @@ func values(m *yaml.Node, key string) []*yaml.Node {
 	}
 	for i := 0; i+1 < len(m.Content); i += 2 {
 		if m.Content[i].Value == key {
-			out = append(out, deref(m.Content[i+1]))
+			out = append(out, m.Content[i+1])
 		}
 	}
 	return out
@@ -250,7 +356,7 @@ func (r *read) job(id string, j *yaml.Node) {
 	}
 	for _, steps := range values(j, "steps") {
 		for _, step := range steps.Content {
-			for _, u := range values(deref(step), "uses") {
+			for _, u := range values(step, "uses") {
 				r.uses(u)
 			}
 		}
@@ -281,7 +387,7 @@ func (r *read) permissions(p *yaml.Node, whose string) {
 	case p.Kind == yaml.ScalarNode && p.Value == "read-all":
 	case p.Kind == yaml.MappingNode:
 		for i := 0; i+1 < len(p.Content); i += 2 {
-			if v := deref(p.Content[i+1]); v.Value != "read" && v.Value != "none" {
+			if v := p.Content[i+1]; v.Value != "read" && v.Value != "none" {
 				r.fail(v.Line, "permissions", "%s give %s: %q, not read or none", whose, p.Content[i].Value, v.Value)
 			}
 		}
@@ -304,7 +410,7 @@ func (r *read) triggers(on *yaml.Node) {
 		}
 	}
 	for _, n := range names {
-		if deref(n).Value == "pull_request_target" {
+		if n.Value == "pull_request_target" {
 			r.fail(n.Line, "pull_request_target", "the trigger runs a pull request with the base repository's token and secrets")
 		}
 	}
@@ -318,8 +424,6 @@ func (r *read) expressions(n *yaml.Node, condition bool) {
 	}
 	r.seen[visit{n, condition}] = true
 	switch n.Kind {
-	case yaml.AliasNode:
-		r.expressions(deref(n), condition)
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			r.expressions(n.Content[i], false)

@@ -91,9 +91,11 @@ func (h *hook) away(ctx context.Context, sha, full, refs string) (code int) {
 
 // newThrowaway makes a fresh folder, 0700, by confine.MkdirFresh in
 // appdirs.Temp's folder for hatch, kept apart from the clone's top, and
-// sha's worktree in it, detached, by git worktree add. git runs it as every
-// read of the hook's: no hook of the clone's runs, post-checkout among them.
-// Its bound is the task's timeout, as a large tree takes a while to check out.
+// sha's worktree in it, detached, by gitrun's AddWorktree: no hook of the
+// clone's runs, post-checkout among them, as git's hooks folder is an empty one
+// made beside the tree, and a clone whose own configuration defines a filter or
+// includes a file is refused before the checkout. Its bound is the task's
+// timeout, 15 minutes at most, as a large tree takes a while to check out.
 func (h *hook) newThrowaway(ctx context.Context, sha string) (*throwaway, error) {
 	tmp, err := appdirs.Temp("hatch", trust.Who{Apart: []string{h.top}})
 	if err != nil {
@@ -112,12 +114,11 @@ func (h *hook) newThrowaway(ctx context.Context, sha string) (*throwaway, error)
 	}
 	t := &throwaway{base: base, name: name, dir: filepath.Join(tmp, name)}
 	t.tree = filepath.Join(t.dir, "tree")
-	add := h.git
-	add.Timeout = h.c.timeout
-	if res, err := add.Run(ctx, h.top, "worktree", "add", "--quiet", "--detach", t.tree, sha); err != nil || res.Code != 0 {
-		if err == nil {
-			err = fmt.Errorf("git worktree add exited %d: %s", res.Code, strings.TrimSpace(string(res.Stderr)))
-		}
+	err = base.Mkdir(filepath.Join(name, "hooks"), 0o700)
+	if err == nil {
+		err = h.git.AddWorktree(ctx, h.top, t.tree, sha, filepath.Join(t.dir, "hooks"), h.c.timeout)
+	}
+	if err != nil {
 		return nil, errors.Join(err, t.remove(ctx, h.git, h.top, h.stderr))
 	}
 	return t, nil
