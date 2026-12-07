@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/birdtable/go-gitrun/gitenv"
 	proc "github.com/birdtable/go-proc/process"
 
-	"github.com/birdtable/hatch/internal/gitenv"
 	"github.com/birdtable/hatch/internal/gittest"
 )
 
@@ -52,7 +52,7 @@ func seed(t *testing.T) (top, remote, commit string, push func(args ...string) (
 
 	names := filepath.Join(base, "names")
 	must(t, os.WriteFile(names, []byte("zzqx-no-such-name\n"), 0o600))
-	env := gitenv.Repo(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0",
+	env := setEnv(gitenv.Repo(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0"),
 		"PATH="+filepath.Dir(hatch)+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"HATCH_ALLOW_HOOKS=1", "SEED_NAMES="+names)
 	var out, errb bytes.Buffer
