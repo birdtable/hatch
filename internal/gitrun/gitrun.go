@@ -12,7 +12,6 @@
 package gitrun
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -73,21 +72,6 @@ func open(timeout time.Duration, maxOutput int, opts ...gg.Option) (Git, error) 
 		return Git{}, fmt.Errorf("git at %s cannot be run: %w", p, Bare(err))
 	}
 	return Git{Path: p, Timeout: timeout, MaxOutput: maxOutput, R: r}, nil
-}
-
-// EmptyOrigin says whether base names no commit in the clone at top and
-// origin, asked now, holds no ref at all: the state before a first push. g is
-// OpenLogin's, as origin is asked. An origin that cannot be asked is an error,
-// since what it holds is then unknown.
-func EmptyOrigin(ctx context.Context, g Git, top, base string) (bool, error) {
-	if _, err := g.Commit(ctx, top, base); err == nil {
-		return false, nil
-	}
-	refs, err := g.R.RemoteRefs(ctx, top, "origin", gg.AllRefs())
-	if err != nil {
-		return false, fmt.Errorf("%s is no commit, and origin could not be asked whether it is empty: %v", base, Bare(err))
-	}
-	return len(refs) == 0, nil
 }
 
 // Find is the absolute path of the git on PATH, or ErrNoGit.
