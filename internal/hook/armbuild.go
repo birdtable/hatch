@@ -59,7 +59,7 @@ func (a *arming) buildRef(ctx context.Context) ([]hookFile, error) {
 	if err := untar(tarball.Bytes(), src); err != nil {
 		return nil, fmt.Errorf("%s cannot be unpacked: %w", a.commit, err)
 	}
-	env, err := allowed(ctx, a.environ, nil)
+	env, err := allowed(ctx, a.environ, keptCache(a.environ))
 	if err != nil {
 		return nil, err
 	}
@@ -71,6 +71,28 @@ func (a *arming) buildRef(ctx context.Context) ([]hookFile, error) {
 		return nil, fmt.Errorf("go build of cmd/hatch at %s: %w", a.commit, err)
 	}
 	return []hookFile{{name: binaryName(), exec: true, body: body}, {name: shaName, body: []byte(a.commit + "\n")}}, nil
+}
+
+// keptCache is the keep list of arm's builds: GOCACHE when the caller sets it and every spelling of it in environ is
+// an absolute path, so a second arm finds what the first built in go's own build cache, whose entries are keyed by
+// what they were built from. A relative or empty GOCACHE is left out, and go takes its default under the home.
+// GOMODCACHE is never kept: go.sum stays the only trust root of a module's content.
+func keptCache(environ []string) []string {
+	found := false
+	for _, kv := range environ {
+		k, v, _ := strings.Cut(kv, "=")
+		if !strings.EqualFold(k, "GOCACHE") {
+			continue
+		}
+		if !filepath.IsAbs(v) {
+			return nil
+		}
+		found = true
+	}
+	if !found {
+		return nil
+	}
+	return []string{"GOCACHE"}
 }
 
 // goBuild builds the package into out with the go the env's PATH finds, in dir, and returns the program's bytes.

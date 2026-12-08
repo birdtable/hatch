@@ -186,7 +186,7 @@ func (a *arming) buildPinned(ctx context.Context) ([]hookFile, error) {
 	); err != nil {
 		return nil, err
 	}
-	env, err := allowed(ctx, a.environ, nil)
+	env, err := allowed(ctx, a.environ, keptCache(a.environ))
 	if err != nil {
 		return nil, err
 	}

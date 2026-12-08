@@ -415,3 +415,93 @@ func mustRead(t *testing.T, p string) []byte {
 	must(t, err)
 	return b
 }
+
+// cacheEntries is the entries go's build cache at dir holds: the files of its two-hex-digit folders, by name.
+func cacheEntries(t *testing.T, dir string) map[string]bool {
+	t.Helper()
+	got := make(map[string]bool)
+	subs, err := os.ReadDir(dir)
+	must(t, err)
+	for _, s := range subs {
+		if !s.IsDir() || len(s.Name()) != 2 {
+			continue
+		}
+		files, err := os.ReadDir(filepath.Join(dir, s.Name()))
+		must(t, err)
+		for _, f := range files {
+			got[s.Name()+"/"+f.Name()] = true
+		}
+	}
+	return got
+}
+
+// TestASecondArmWithTheSameGOCACHEBuildsNothingNew: arm of a fresh clone builds the pinned hatch in the caller's
+// absolute GOCACHE, and arm of a second fresh clone with that GOCACHE finds every action there, so go's cache gains no
+// entry. It is read from the cache's entries, never from the time.
+func TestASecondArmWithTheSameGOCACHEBuildsNothingNew(t *testing.T) {
+	t.Parallel()
+	fx := hatchProxy(t, "v0.99.20", "the shared cache")
+	cache := t.TempDir()
+	env := setEnv(libEnv(fx), "GOCACHE="+cache)
+	first := libTree(t, "v0.99.20", fx)
+	if code, out := hookRun(t, first, env, "", "arm"); code != exitDone {
+		t.Fatalf("the first arm: exit %d:\n%s", code, out)
+	}
+	built := cacheEntries(t, cache)
+	if len(built) == 0 {
+		t.Fatal("the first arm wrote nothing into the caller's GOCACHE: it built in another cache")
+	}
+	second := libTree(t, "v0.99.20", fx)
+	if code, out := hookRun(t, second, env, "", "arm"); code != exitDone {
+		t.Fatalf("the second arm: exit %d:\n%s", code, out)
+	}
+	if got := hatchSays(t, second); got != "hatch of the shared cache" {
+		t.Errorf("the second clone's hatch says %q, want the pin's", got)
+	}
+	var added []string
+	for e := range cacheEntries(t, cache) {
+		if !built[e] {
+			added = append(added, e)
+		}
+	}
+	if len(added) > 0 {
+		slices.Sort(added)
+		t.Errorf("the second arm built %d cache entries the first had not: %v", len(added), added)
+	}
+}
+
+// TestArmLeavesARelativeGOCACHEOut: a relative GOCACHE is not given to the build, which go would refuse as not an
+// absolute path, so arm builds with go's default cache and installs the pin.
+func TestArmLeavesARelativeGOCACHEOut(t *testing.T) {
+	t.Parallel()
+	fx := hatchProxy(t, "v0.99.21", "a relative cache")
+	top := libTree(t, "v0.99.21", fx)
+	if code, out := hookRun(t, top, setEnv(libEnv(fx), "GOCACHE=relative-cache"), "", "arm"); code != exitDone {
+		t.Fatalf("arm: exit %d:\n%s", code, out)
+	}
+	if got := hatchSays(t, top); got != "hatch of a relative cache" {
+		t.Errorf("the installed hatch says %q, want the pin's", got)
+	}
+}
+
+// TestKeptCacheIsAnAbsoluteGOCACHEAlone: arm keeps GOCACHE when every spelling of it is an absolute path, and only
+// then: none, an empty one, a relative one, and an absolute one beside a relative spelling each keep nothing.
+func TestKeptCacheIsAnAbsoluteGOCACHEAlone(t *testing.T) {
+	t.Parallel()
+	abs := t.TempDir()
+	for name, tc := range map[string]struct {
+		environ []string
+		want    []string
+	}{
+		"none":                   {environ: []string{"PATH=x"}},
+		"empty":                  {environ: []string{"GOCACHE="}},
+		"relative":               {environ: []string{"GOCACHE=relative-cache"}},
+		"absolute and relative":  {environ: []string{"GOCACHE=" + abs, "gocache=relative-cache"}},
+		"absolute":               {environ: []string{"GOCACHE=" + abs}, want: []string{"GOCACHE"}},
+		"absolute in both cases": {environ: []string{"GOCACHE=" + abs, "GoCache=" + abs}, want: []string{"GOCACHE"}},
+	} {
+		if got := keptCache(tc.environ); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: keptCache = %q, want %q", name, got, tc.want)
+		}
+	}
+}
