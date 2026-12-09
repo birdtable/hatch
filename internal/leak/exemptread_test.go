@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -234,7 +233,7 @@ func TestTheExemptStepTimeOnSixteenMiB(t *testing.T) {
 	}
 	var out, errb strings.Builder
 	r := &runner{ctx: t.Context(), git: g, top: dir, stdout: &out, stderr: &errb, timeout: time.Minute, baseRef: "refs/remotes/origin/main"}
-	spans, head, err := r.spans(refs, r.baseRef, false)
+	spans, head, err := r.spans(refs+":"+topic, r.baseRef, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,5 +244,5 @@ func TestTheExemptStepTimeOnSixteenMiB(t *testing.T) {
 		t.Fatalf("exit %d: %s\nerr %s", code, note, errb.String())
 	}
 	t.Logf("exempt step: %d bytes in 17 pieces, %d names, %.2f s", len(big), 1000, took.Seconds())
-	fmt.Printf("hatch exempt timing: %s/%s %.2f s\n", runtime.GOOS, runtime.GOARCH, took.Seconds())
+	fmt.Printf("hatch exempt timing: %.2f s\n", took.Seconds())
 }
