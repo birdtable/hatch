@@ -4,7 +4,10 @@
 # A push runs nothing, a tag's too: a pull request lands up to date with main, so main's tree is the one its run proved,
 # and the release tier (release-tier.yml) checks that verdict.
 # It holds no secret, and its token reads the repository's contents alone. Every module is fetched through the public Go
-# module proxy, as a program that imports hatch fetches them, and nothing is kept in the Actions cache.
+# module proxy, as a program that imports hatch fetches them. Each job sets Go up through birdtable/.github's
+# setup-go-lib, at a pinned commit: every run reads the module and build cache it keeps, and only a dispatch of this
+# workflow on main, at main's own commit, saves it, in the step that ends each job, so no pull request's run can put
+# anything in what main's runs read.
 # A job's timeout-minutes is wide, as a job may wait long for a runner; each step that runs tests or a tool has its own.
 name: test
 
@@ -43,7 +46,8 @@ jobs:
           code=true
           if [ "$EVENT" = pull_request ]; then
             # The pull request's merge commit against its first parent, main: exactly what the pull request changes.
-            files=$(git diff --name-only HEAD^1 HEAD) || files=
+            # --no-renames names both sides of a rename, so a code file moved under .changes/ still counts as code.
+            files=$(git diff --no-renames --name-only HEAD^1 HEAD) || files=
             if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^(CHANGELOG\.md|\.changes/.+)$'; then
               code=false
             fi
@@ -73,10 +77,9 @@ jobs:
           persist-credentials: false
           # The whole history and its tags: tests read them.
           fetch-depth: 0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
+      # Go from go.mod, and the module and build cache, which main's dispatch alone saves (the save
+      # step that ends this job); every other run reads it.
+      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0
       # GOFLAGS=-mod=mod would let go test pass on a go.mod or go.sum that is not tidy, so
       # this step fails first on any change go mod tidy would make, and prints it.
       - name: go mod tidy
@@ -173,6 +176,8 @@ jobs:
           if [ "$TEST_OUTCOME" != success ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || [ "$passed" -eq 0 ]; then
             exit 1
           fi
+      # Saves the cache only on main's dispatch at its own commit; any other run reads it alone.
+      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0
 
   # What a push does not run: the push tier guards what leaves and tests nothing (hatch leak). These two jobs run on
   # Linux alone, side by side so that neither is long. vet and the lint read the code built for each system, with GOOS
@@ -193,10 +198,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
+      # Go from go.mod, and the module and build cache, which main's dispatch alone saves (the save
+      # step that ends this job); every other run reads it.
+      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0
       - name: go vet
         timeout-minutes: 45
         run: |
@@ -216,6 +220,8 @@ jobs:
             GOOS=${system%/*} GOARCH=${system#*/} CGO_ENABLED=0 "$lint" run ./... || status=1
           done
           exit $status
+      # Saves the cache only on main's dispatch at its own commit; any other run reads it alone.
+      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0
 
   checks:
     needs: scope
@@ -234,10 +240,9 @@ jobs:
           persist-credentials: false
           # The whole history and its tags: the api gate holds the breaks since the last v* tag, and is red on a shallow clone.
           fetch-depth: 0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
+      # Go from go.mod, and the module and build cache, which main's dispatch alone saves (the save
+      # step that ends this job); every other run reads it.
+      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0
       - name: gofmt
         timeout-minutes: 10
         run: go tool gates fmt
@@ -276,6 +281,8 @@ jobs:
             echo "::error::a parity test skipped or did not run"
             exit 1
           fi
+      # Saves the cache only on main's dispatch at its own commit; any other run reads it alone.
+      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0
 
   # The one check of this workflow that main's rules require, beside public-text, so a job here can be renamed or split
   # without a change to them. It runs whatever the others did, and is red unless each is green: none is skipped by design.
