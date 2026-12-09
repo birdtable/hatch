@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: birdtable/ci/.github/workflows/go-lib.yml@abee660db6d86480e63d2519a4b0cd3f7f4935eb # main
+    uses: birdtable/ci/.github/workflows/go-lib.yml@e255a75dd7a193012e9c9505dd521d75de35dcfa # main
     with:
       # Every job on every pull request, a draft's too.
       select: off
@@ -149,7 +149,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: birdtable/ci/actions/verdict@abee660db6d86480e63d2519a4b0cd3f7f4935eb # main
+      - uses: birdtable/ci/actions/verdict@e255a75dd7a193012e9c9505dd521d75de35dcfa # main
         with:
           needs: ${{ toJSON(needs) }}
           proof: true

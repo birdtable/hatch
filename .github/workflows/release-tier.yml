@@ -36,7 +36,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: birdtable/ci/.github/workflows/go-release-proof.yml@263a346b2a84742756b03e2d749325d4c9e834b2 # main
+    uses: birdtable/ci/.github/workflows/go-release-proof.yml@e255a75dd7a193012e9c9505dd521d75de35dcfa # main
     with:
       # An empty sha would fall back to the dispatch's own ref: 'none' is refused instead.
       tag-sha: ${{ inputs.sha || 'none' }}
