@@ -48,7 +48,8 @@ jobs:
             # The pull request's merge commit against its first parent, main: exactly what the pull request changes.
             # --no-renames names both sides of a rename, so a code file moved under .changes/ still counts as code.
             files=$(git diff --no-renames --name-only HEAD^1 HEAD) || files=
-            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^(CHANGELOG\.md|\.changes/.+)$'; then
+            # A here-string, not a pipe: under pipefail, grep -q exits at the first code path and printf dies of SIGPIPE on a long list.
+            if [ -n "$files" ] && ! grep -qvE '^(CHANGELOG\.md|\.changes/.+)$' <<<"$files"; then
               code=false
             fi
           fi

@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -107,6 +108,57 @@ func TestScopeRunsTheTestsForARenameOutOfCodeIntoTheChangelog(t *testing.T) {
 				Env: append(os.Environ(), "EVENT=pull_request", "GITHUB_OUTPUT="+out), Timeout: time.Minute, MaxOutput: 1 << 20, Drain: proc.DefaultDrain})
 			if err != nil || res.Code != 0 {
 				t.Fatalf("the scope script: %v, exit %d\n%s%s", err, res.Code, res.Stdout, res.Stderr)
+			}
+			got, err := os.ReadFile(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := "code=" + c.code + "\n"; string(got) != want {
+				t.Errorf("scope wrote %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// The scope script reads a long file list as it reads a short one. Under the pipefail GitHub gives a bash step, a
+// pipeline of printf into grep -q fails on a list longer than the pipe holds: grep exits at the first code path, printf
+// dies of SIGPIPE, and the script takes the pull request for a changelog-only one. A stand-in git prints the list, so the
+// test needs no repository of that size, and the script runs with bash -eo pipefail, as the workflow's step does.
+//
+// What it costs when this fails: a big code pull request skips the test, lint and check jobs, and only the verdict runs.
+func TestScopeReadsALongFileListAsAShortOne(t *testing.T) {
+	t.Parallel()
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatal("bash is not on PATH:", err)
+	}
+	script := scopeScript(t)
+	var changes strings.Builder
+	for i := range 5000 {
+		changes.WriteString(".changes/unreleased/Fixed-a-long-entry-name-" + strconv.Itoa(i) + ".yaml\n")
+	}
+	for _, c := range []struct {
+		name  string
+		files string
+		code  string
+	}{
+		{"one code file among thousands of changelog paths", "main.go\nCHANGELOG.md\n" + changes.String(), "true"},
+		{"only thousands of changelog paths", "CHANGELOG.md\n" + changes.String(), "false"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			bin := t.TempDir()
+			write(t, bin, "files", c.files)
+			// The stand-in answers git diff with the list and nothing else.
+			if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\ncat \"$(dirname \"$0\")/files\"\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			out := filepath.Join(t.TempDir(), "output")
+			res, err := proc.Run(t.Context(), proc.Cmd{Path: bash, Args: []string{"-eo", "pipefail", "-c", script}, Dir: t.TempDir(),
+				Env:     append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "EVENT=pull_request", "GITHUB_OUTPUT="+out),
+				Timeout: time.Minute, MaxOutput: 1 << 20, Drain: proc.DefaultDrain})
+			if err != nil || res.Code != 0 {
+				t.Fatalf("the scope script: %v, exit %d\n%.2000s%.2000s", err, res.Code, res.Stdout, res.Stderr)
 			}
 			got, err := os.ReadFile(out)
 			if err != nil {
