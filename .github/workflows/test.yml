@@ -143,6 +143,8 @@ jobs:
           line="tests: $passed passed, $failed failed, $skipped skipped (race $GO_TEST_RACE)"
           echo "$line"
           echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          # The exempt step's time on 16 MiB, printed for the pull request to state; it is no gate.
+          jq -R -n -r '[inputs | fromjson? | select(.Action == "output" and (.Output | startswith("hatch exempt timing")))] | .[].Output' "$events" | tr -d '\r' | tee -a "$GITHUB_STEP_SUMMARY"
           # On Linux the root-only row must show a pass event of its own, not only the absence of a skip.
           if [ "$RUNNER_OS" = Linux ]; then
             root=$(jq -R -n '[inputs | fromjson? | select(.Test == "TestAListAnotherAccountOwnsIsRefused" and .Action == "pass")] | length' "$events" | tr -d '\r')
