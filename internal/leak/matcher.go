@@ -1,0 +1,465 @@
+package leak
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"regexp/syntax"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/dlclark/regexp2"
+)
+
+// matcher is one list compiled once for the exempt read, with the same results as scan over its classes: the
+// same hits, per line, of the same classes, in the same order. It reaches them by reading a line as little as it can:
+//
+//   - A class that is a plain ASCII literal (a names line with no expression syntax) is found by one Aho-Corasick pass
+//     over the line folded as regexp2 folds it, which also counts it.
+//   - A class of patterns.json is run on a line only if the line holds a literal every match of it must hold, which
+//     the same kind of pass finds. Those literals are derived from the pattern (see requiredLiterals); a pattern none
+//     can be derived from is in the next group.
+//   - Every other class is found by one alternation of them all, run once on the line, and only a line it matches is
+//     scanned again class by class. A class the alternation cannot hold as it is (a back reference or a conditional,
+//     whose group numbers it would move) is run on every line, alone.
+type matcher struct {
+	classes []class
+	lit     *literals // the plain literal classes, counted; nil when none
+	exact   *literals // the required literals of the classes in gated that are case-sensitive, found in the line
+	fold    *literals // the same of the classes that fold case, found in the line folded
+	gated   []int     // the classes run only on a line one of their literals is in
+	any     *regexp2.Regexp
+	rx      []int // the classes the alternation holds
+	alone   []int // the classes run on every line
+}
+
+// plainName is a names line that regexp2 reads as a literal: ASCII letters, digits, and marks that are no syntax.
+var plainName = regexp.MustCompile(`^[A-Za-z0-9 _\-/,:;@'"!%&=<>~#]+$`)
+
+// numbered is a pattern whose meaning hangs on group numbers: a back reference or a conditional.
+var numbered = regexp.MustCompile(`\\[1-9]|\\k<|\(\?\(`)
+
+// newMatcher compiles classes once. names is true for the names list, whose lines are folded and whose plain lines
+// are literals; patterns.json's classes are the other list, whose literals are derived.
+func newMatcher(classes []class, names bool) (*matcher, error) {
+	m := &matcher{classes: classes}
+	var alts []string
+	var lits []string
+	var litCls []int
+	var exactLits, foldLits []string
+	var exactCls, foldCls []int
+	for i, c := range classes {
+		src := c.re.String()
+		if names && plainName.MatchString(src) {
+			lits, litCls = append(lits, strings.ToLower(src)), append(litCls, i)
+			continue
+		}
+		if numbered.MatchString(src) {
+			m.alone = append(m.alone, i)
+			continue
+		}
+		if !names {
+			if req, ok := requiredLiterals(src, c.opts&regexp2.IgnoreCase != 0); ok {
+				m.gated = append(m.gated, i)
+				for _, l := range req {
+					if l.fold {
+						foldLits, foldCls = append(foldLits, l.text), append(foldCls, i)
+					} else {
+						exactLits, exactCls = append(exactLits, l.text), append(exactCls, i)
+					}
+				}
+				continue
+			}
+		}
+		flags := ""
+		if c.opts&regexp2.IgnoreCase != 0 {
+			flags += "i"
+		}
+		if c.opts&regexp2.Multiline != 0 {
+			flags += "m"
+		}
+		if c.opts&regexp2.Singleline != 0 {
+			flags += "s"
+		}
+		if flags != "" {
+			alts = append(alts, "(?"+flags+":"+src+")")
+		} else {
+			alts = append(alts, "(?:"+src+")")
+		}
+		m.rx = append(m.rx, i)
+	}
+	if len(alts) > 0 {
+		re, err := regexp2.Compile(strings.Join(alts, "|"), regexp2.ECMAScript)
+		if err != nil {
+			// An alternation regexp2 cannot compile leaves each class to be run alone, as scan does.
+			m.alone, m.rx = append(m.alone, m.rx...), nil
+		} else {
+			re.MatchTimeout = matchTimeout
+			m.any = re
+		}
+	}
+	if len(lits) > 0 {
+		m.lit = newLiterals(lits, litCls)
+	}
+	if len(exactLits) > 0 {
+		m.exact = newLiterals(exactLits, exactCls)
+	}
+	if len(foldLits) > 0 {
+		m.fold = newLiterals(foldLits, foldCls)
+	}
+	return m, nil
+}
+
+// literal is a string every match of a pattern holds, and whether it is found with case folded.
+type literal struct {
+	text string
+	fold bool
+}
+
+// lookaround is a lookahead or lookbehind with no group in it. It only narrows a match, so a pattern without it
+// holds every literal the pattern holds.
+var lookaround = regexp.MustCompile(`\(\?<?[!=][^()]*\)`)
+
+// requiredLiterals is a set of literals of which every match of the pattern src holds at least one, in Go's reading
+// of the pattern after its lookarounds are cut out; ok is false when none is found, and for a pattern Go does not
+// read, so the class has no gate and runs on every line. A literal that folds is ASCII, so that folding the line
+// as regexp2 does (each rune to its lower case) and the literal in lower case meet.
+func requiredLiterals(src string, fold bool) ([]literal, bool) {
+	text := lookaround.ReplaceAllString(src, "")
+	if fold {
+		text = "(?i)" + text
+	}
+	re, err := syntax.Parse(text, syntax.Perl)
+	if err != nil {
+		return nil, false
+	}
+	set := required(re)
+	if len(set) == 0 {
+		return nil, false
+	}
+	return set, true
+}
+
+// required is the literals of which every match of re holds one, nil when it finds none.
+func required(re *syntax.Regexp) []literal {
+	switch re.Op {
+	case syntax.OpLiteral:
+		fold := re.Flags&syntax.FoldCase != 0
+		var b strings.Builder
+		for _, r := range re.Rune {
+			if fold {
+				r = unicode.ToLower(r)
+				if r >= utf8.RuneSelf {
+					return nil
+				}
+			}
+			b.WriteRune(r)
+		}
+		if b.Len() == 0 {
+			return nil
+		}
+		return []literal{{b.String(), fold}}
+	case syntax.OpCapture, syntax.OpPlus:
+		return required(re.Sub[0])
+	case syntax.OpRepeat:
+		if re.Min >= 1 {
+			return required(re.Sub[0])
+		}
+	case syntax.OpConcat:
+		var best []literal
+		for _, sub := range re.Sub {
+			if s := required(sub); better(s, best) {
+				best = s
+			}
+		}
+		return best
+	case syntax.OpAlternate:
+		var all []literal
+		for _, sub := range re.Sub {
+			s := required(sub)
+			if s == nil {
+				return nil
+			}
+			all = append(all, s...)
+		}
+		if len(all) > 64 {
+			return nil
+		}
+		return all
+	}
+	return nil
+}
+
+// better is whether the literal set a gates better than b: a longer shortest literal, then fewer literals.
+func better(a, b []literal) bool {
+	if len(a) == 0 {
+		return false
+	}
+	if len(b) == 0 {
+		return true
+	}
+	short := func(s []literal) int {
+		n := len(s[0].text)
+		for _, l := range s {
+			n = min(n, len(l.text))
+		}
+		return n
+	}
+	if sa, sb := short(a), short(b); sa != sb {
+		return sa > sb
+	}
+	return len(a) < len(b)
+}
+
+// lineState is one line, read as the matchers of a piece ask: its bytes, those folded as regexp2 folds, its runes.
+type lineState struct {
+	line                         string
+	raw, folded                  []byte
+	runes                        []rune
+	haveRaw, haveFold, haveRunes bool
+}
+
+func (l *lineState) reset(line string) {
+	l.line = line
+	l.haveRaw, l.haveFold, l.haveRunes = false, false, false
+}
+
+func (l *lineState) rawBytes() []byte {
+	if !l.haveRaw {
+		l.raw, l.haveRaw = append(l.raw[:0], l.line...), true
+	}
+	return l.raw
+}
+
+func (l *lineState) foldedBytes() []byte {
+	if !l.haveFold {
+		l.folded = l.folded[:0]
+		for _, r := range l.line {
+			l.folded = utf8.AppendRune(l.folded, unicode.ToLower(r))
+		}
+		l.haveFold = true
+	}
+	return l.folded
+}
+
+func (l *lineState) runesOf() []rune {
+	if !l.haveRunes {
+		l.runes = l.runes[:0]
+		for _, r := range l.line {
+			l.runes = append(l.runes, r)
+		}
+		l.haveRunes = true
+	}
+	return l.runes
+}
+
+// scanPiece scans each line of piece against each matcher once, and returns the hits, per line, in scan's order.
+// ctx's deadline is read between lines: a piece read past it is an error, never a pass.
+func scanPiece(ctx context.Context, ms []*matcher, piece string) ([][]hit, error) {
+	out := make([][]hit, len(ms))
+	counts := make([][]int, len(ms))
+	gate := make([][]int, len(ms))
+	for i, m := range ms {
+		counts[i] = make([]int, len(m.classes))
+		gate[i] = make([]int, len(m.classes))
+	}
+	var ls lineState
+	n := 0
+	for raw := range strings.SplitSeq(piece, "\n") {
+		n++
+		if n%1024 == 0 {
+			if ctx.Err() != nil {
+				return nil, fmt.Errorf("the read passed the hook's deadline: %w", context.Cause(ctx))
+			}
+		}
+		ls.reset(strings.TrimSuffix(raw, "\r"))
+		for i, m := range ms {
+			hs, err := m.line(&ls, counts[i], gate[i], n)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = append(out[i], hs...)
+		}
+	}
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("the read passed the hook's deadline: %w", context.Cause(ctx))
+	}
+	return out, nil
+}
+
+// line is the hits of one line, as scan finds them: each class in order, each of its matches a hit unless allowed.
+func (m *matcher) line(ls *lineState, counts, gate []int, n int) ([]hit, error) {
+	clear(counts)
+	found := false
+	if m.lit != nil && m.lit.count(ls.foldedBytes(), counts) {
+		found = true
+	}
+	scanClass := func(ci int) error {
+		c := &m.classes[ci]
+		mt, err := c.re.FindRunesMatch(ls.runesOf())
+		for ; err == nil && mt != nil; mt, err = c.re.FindNextMatch(mt) {
+			part := ""
+			if g := mt.GroupByNumber(c.group); g != nil {
+				part = g.String()
+			}
+			allowed := false
+			for _, a := range c.allow {
+				ok, aerr := a.MatchString(part)
+				if aerr != nil {
+					return fmt.Errorf("a pattern of class %s ran past its time", c.name)
+				}
+				if ok {
+					allowed = true
+					break
+				}
+			}
+			if !allowed {
+				counts[ci]++
+				found = true
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("a pattern of class %s ran past its time", c.name)
+		}
+		return nil
+	}
+	if len(m.gated) > 0 {
+		clear(gate)
+		if m.exact != nil {
+			m.exact.count(ls.rawBytes(), gate)
+		}
+		if m.fold != nil {
+			m.fold.count(ls.foldedBytes(), gate)
+		}
+		for _, ci := range m.gated {
+			if gate[ci] > 0 {
+				if err := scanClass(ci); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	if m.any != nil {
+		ok, err := m.any.MatchRunes(ls.runesOf())
+		if err != nil {
+			return nil, errors.New("a pattern of the list ran past its time")
+		}
+		if ok {
+			for _, ci := range m.rx {
+				if err := scanClass(ci); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	for _, ci := range m.alone {
+		if err := scanClass(ci); err != nil {
+			return nil, err
+		}
+	}
+	if !found {
+		return nil, nil
+	}
+	var hs []hit
+	for ci, k := range counts {
+		for range k {
+			hs = append(hs, hit{n, &m.classes[ci]})
+		}
+	}
+	return hs, nil
+}
+
+// literals is an Aho-Corasick automaton over literals, each a class, as a table: one row for each state, one column
+// for each byte any literal holds, and column 0 for every other byte.
+type literals struct {
+	col   [256]uint8 // a byte's column
+	width int
+	delta []int32   // state*width+column: the state after that byte
+	out   [][]int32 // the literals that end at each state
+	lens  []int
+	class []int
+	last  []int // per literal, the end of its last counted match in the line being read
+}
+
+func newLiterals(lits []string, class []int) *literals {
+	a := &literals{class: class, last: make([]int, len(lits)), width: 1}
+	for _, l := range lits {
+		for i := 0; i < len(l); i++ {
+			if a.col[l[i]] == 0 {
+				if a.width == 256 {
+					panic("literals: more distinct bytes than a byte table holds")
+				}
+				a.col[l[i]] = uint8(a.width)
+				a.width++
+			}
+		}
+	}
+	// The trie, then the fail links and the completed table, state by state in breadth order.
+	a.delta = make([]int32, a.width)
+	a.out = [][]int32{nil}
+	for li, l := range lits {
+		s := int32(0)
+		for i := 0; i < len(l); i++ {
+			c := int(a.col[l[i]])
+			t := a.delta[int(s)*a.width+c]
+			if t == 0 {
+				t = int32(len(a.out))
+				a.delta = append(a.delta, make([]int32, a.width)...)
+				a.out = append(a.out, nil)
+				a.delta[int(s)*a.width+c] = t
+			}
+			s = t
+		}
+		a.out[s] = append(a.out[s], int32(li))
+		a.lens = append(a.lens, len(l))
+	}
+	fail := make([]int32, len(a.out))
+	var queue []int32
+	for c := 1; c < a.width; c++ {
+		if t := a.delta[c]; t != 0 {
+			queue = append(queue, t)
+		}
+	}
+	for len(queue) > 0 {
+		s := queue[0]
+		queue = queue[1:]
+		a.out[s] = append(a.out[s], a.out[fail[s]]...)
+		for c := 1; c < a.width; c++ {
+			t := a.delta[int(s)*a.width+c]
+			f := a.delta[int(fail[s])*a.width+c]
+			if t == 0 {
+				a.delta[int(s)*a.width+c] = f
+				continue
+			}
+			fail[t] = f
+			queue = append(queue, t)
+		}
+	}
+	for s := range a.out {
+		a.out[s] = slices.Clip(a.out[s])
+	}
+	return a
+}
+
+// count adds to counts, per class, the matches of each literal in text that do not overlap an earlier counted match
+// of the same literal: the leftmost matches FindNextMatch counts. It reports whether any matched.
+func (a *literals) count(text []byte, counts []int) bool {
+	clear(a.last)
+	found := false
+	s := int32(0)
+	for i, b := range text {
+		s = a.delta[int(s)*a.width+int(a.col[b])]
+		for _, li := range a.out[s] {
+			start := i + 1 - a.lens[li]
+			if start >= a.last[li] {
+				a.last[li] = i + 1
+				counts[a.class[li]]++
+				found = true
+			}
+		}
+	}
+	return found
+}

@@ -3,12 +3,18 @@
 // pre-push gives the task, and runs these steps in order, each printing one line, the first refusal ending
 // the run:
 //
+//	exempt       each .hatch-exempt entry the pushed head adds or changes over the base ref's: its blob read raw
+//	             by id with BlobTo, one at a time under 16 MiB, in overlapping pieces against patterns.json and the names list, and its
+//	             bytes hashed to the blob id it names. A clean read exempts the file in this push; anything else
+//	             refuses it
 //	hooks        a change under hooks/ is refused, unless HATCH_ALLOW_HOOKS=1 allows it and names the files; a
 //	             file equal to the base ref's, as last fetched, is left out and named. A change that leaves hooks/
 //	             at every pushed head as hatch's shim alone (internal/shim), byte for byte and executable, beside a
 //	             tools/hatch.mod that pins a release, passes without the variable
 //	public-text  the lines, paths and commit messages and identities the range adds, against the shared
-//	             patterns.json (home path, email, decision id, session link, agent name, private tracker)
+//	             patterns.json (home path, email, decision id, session link, agent name, private tracker); a
+//	             file .hatch-exempt names at its exact blob id (the base ref's entry, or one exempt read clean)
+//	             has its content left out and named
 //	names        the same reading against the private-names list the --names-list-env variable names, one
 //	             regular expression a line, read without case; a name never prints
 //	secrets      hatch secrets over the range, with the gitleaks that tools/gitleaks.mod pins and, when the
@@ -74,7 +80,7 @@ const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--ti
   --timeout         how long each program run may take (30m by default)
 
 hatch leak runs at a push, from the pre-push task, and reads the pushed refs from HATCH_HOOK_REFS, or, with it unset, checks HEAD against its merge base with --base-ref. It runs the
-hooks, public-text, names and secrets steps and prints one line for each. A change under hooks/ is
+exempt, hooks, public-text, names and secrets steps and prints one line for each. A change under hooks/ is
 refused unless HATCH_ALLOW_HOOKS=1 is set on the push, and then the files it allowed are printed. A hooks
 file whose mode and content equal the base ref's, as last fetched, is left out and named; with a base ref
 that is no commit, a push that lists a hooks file is exit 2. A change also passes without the variable when
@@ -118,6 +124,15 @@ type runner struct {
 	baseRef string // the ref the gitleaks pin is read from: the armed one, never the pushed tree
 	first   bool   // a first push to an empty origin: no base ref, and the whole history is read
 	rules   bool   // AllowRulesVar is 1: the push may add or change the root .gitleaks.toml
+	exempt  struct {
+		read   bool
+		list   []exemption
+		err    error
+		pushed []exemption // the entries the push adds or changes whose blob exemptRead read clean
+		// places names each of pushed by its number in the pushed list, never its path: the path is in no public
+		// file yet, and may itself be a hit of a step that has not run.
+		places map[exemption]string
+	} // the base ref's exemptFile, read once for public-text and names, and the pushed entries read clean
 }
 
 // Run runs hatch leak in dir with environ, as the pre-push task, and returns its exit code.
@@ -185,7 +200,7 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	for _, step := range []struct {
 		name string
 		run  func(*runner, []span, string, string) (int, string)
-	}{{"hooks", (*runner).hooks}, {"public-text", (*runner).publicText}, {"names", (*runner).names}, {"secrets", (*runner).secrets}} {
+	}{{"exempt", (*runner).exemptRead}, {"hooks", (*runner).hooks}, {"public-text", (*runner).publicText}, {"names", (*runner).names}, {"secrets", (*runner).secrets}} {
 		code, line := step.run(r, spans, head, list)
 		if code != exitOK {
 			fmt.Fprintf(stderr, "hatch leak: %s: %s\n", step.name, line)
@@ -466,6 +481,7 @@ func (r *runner) publicText(spans []span, _, _ string) (int, string) {
 // and refuses on a hit. A hit prints its place and what it is, never the text.
 func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 	var found []string
+	var left []leftOut
 	nfiles, ncommits := 0, 0
 	for si, s := range spans {
 		changes, err := r.changes(s)
@@ -473,12 +489,17 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 			return exitError, err.Error()
 		}
 		for _, c := range changes {
-			n, hits, err := r.scanChange(classes, c)
+			n, hits, ex, err := r.scanChange(classes, c)
 			if err != nil {
 				return exitError, err.Error()
 			}
 			nfiles += n
 			found = append(found, hits...)
+			for _, e := range ex {
+				if !slices.Contains(left, e) {
+					left = append(left, e)
+				}
+			}
 		}
 		// The name the push publishes for this ref, read as a commit message is: its place, never its text.
 		nameHits, err := scan(classes, s.ref)
@@ -526,43 +547,84 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 			}
 		}
 	}
+	note := leftOutNote(left)
 	if len(found) > 0 {
-		return exitRefused, fmt.Sprintf("%d hits, none of them printed:\n  %s", len(found), strings.Join(found, "\n  "))
+		return exitRefused, fmt.Sprintf("%d hits, none of them printed%s:\n  %s", len(found), note, strings.Join(found, "\n  "))
 	}
-	return exitOK, fmt.Sprintf(", %d files and %d commits", nfiles, ncommits)
+	return exitOK, fmt.Sprintf(", %d files and %d commits%s", nfiles, ncommits, note)
+}
+
+// leftOut is a file whose content an exemption left unread: the exemption, and the place the note gives it,
+// its path, or its number in the diff when the path is itself a hit, as a hit's place is. An entry the push adds
+// or changes is named by its number in the pushed list alone, since its path is in no public file yet.
+type leftOut struct {
+	e      exemption
+	place  string
+	pushed bool // the entry is the push's own, read clean by exemptRead, not the base ref's
+}
+
+// leftOutNote names each file whose content an exemption left unread, by its place, with its blob id, or is ""
+// when none was. A path that is a hit is never printed: it would print what the step refuses to print.
+func leftOutNote(left []leftOut) string {
+	if len(left) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, l := range left {
+		part := l.place + " at blob " + l.e.blob
+		if l.pushed {
+			part += ", read clean in this push"
+		}
+		parts = append(parts, part)
+	}
+	return "; content left out by " + exemptFile + ": " + strings.Join(parts, ", ")
 }
 
 // scanChange reads the paths and lines one diff adds against classes, and returns how many files it read and its
-// hits, each by its place and what it is.
-func (r *runner) scanChange(classes []class, c change) (int, []string, error) {
+// hits, each by its place and what it is, and the files whose content an exemption left unread, each by its place.
+func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut, error) {
+	paths, err := r.git.R.Names(r.ctx, r.top, c.base, c.head, gg.NewPaths)
+	if err != nil {
+		return 0, nil, nil, fmt.Errorf("the range's paths cannot be read: %v", gitrun.Bare(err))
+	}
+	// A file the base ref's exemptFile names, with exactly the blob it names, is left out of the patch. Its path
+	// is still read below, as every path the range writes is.
+	var ex []exemption
+	if !c.root {
+		if ex, err = r.exempted(c, paths); err != nil {
+			return 0, nil, nil, err
+		}
+	}
 	// Patch takes two commits; a root commit's patch is against the empty tree, which CommitPatch reads.
 	var diff []byte
-	var err error
-	if c.root {
+	switch {
+	case c.root:
 		diff, err = r.git.R.CommitPatch(r.ctx, r.top, c.head)
-	} else {
+	case len(ex) > 0:
+		var skip []string
+		for _, e := range ex {
+			skip = append(skip, e.path)
+		}
+		diff, err = r.patchWithout(c.base, c.head, skip)
+	default:
 		diff, err = r.git.R.Patch(r.ctx, r.top, c.base, c.head)
 	}
 	if err != nil {
-		return 0, nil, fmt.Errorf("the range's diff cannot be read: %v", gitrun.Bare(err))
+		return 0, nil, nil, fmt.Errorf("the range's diff cannot be read: %v", gitrun.Bare(err))
 	}
 	files, hits, err := scanDiff(classes, string(diff))
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
-	// git prints no ---, +++ or rename line for an empty file, so scanDiff never sees its path: read the
-	// paths the range changes by name too, and scan each the diff did not show.
-	paths, err := r.git.R.Names(r.ctx, r.top, c.base, c.head, gg.NewPaths)
-	if err != nil {
-		return 0, nil, fmt.Errorf("the range's paths cannot be read: %v", gitrun.Bare(err))
-	}
+	// git prints no ---, +++ or rename line for an empty file, so scanDiff never sees its path: scan each path
+	// the range changes that the diff did not show, an exempted file's among them.
 	for _, p := range paths {
 		if p == "" || slices.Contains(files, p) {
 			continue
 		}
 		hs, err := scan(classes, p)
 		if err != nil {
-			return 0, nil, err
+			return 0, nil, nil, err
 		}
 		files = append(files, p)
 		for _, h := range hs {
@@ -586,7 +648,23 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, error) {
 			found = append(found, fmt.Sprintf("%s%s, line %d: %s", c.where, files[h.file], h.line, h.cls.what))
 		}
 	}
-	return len(files), found, nil
+	base, err := r.exemptions()
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	var left []leftOut
+	for _, e := range ex {
+		pushed := !slices.Contains(base, e)
+		place := c.where + e.path
+		switch i := slices.Index(files, e.path); {
+		case pushed:
+			place = c.where + r.exempt.places[e]
+		case i >= 0 && named[i]:
+			place = fmt.Sprintf("%sfile %d of the diff", c.where, i+1)
+		}
+		left = append(left, leftOut{e, place, pushed})
+	}
+	return len(files), found, left, nil
 }
 
 // names reads what each range adds against the private-names list the caller's variable names, in the list's
