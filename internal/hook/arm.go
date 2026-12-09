@@ -295,6 +295,7 @@ type arming struct {
 	src       source   // where the install's hatch comes from, read from the commit
 	pin       pin      // the pin, for the pinned source
 	environ   []string // the caller's environment, which the build's allowlist is cut from
+	version   string   // this hatch's version, "" for a local build
 	stdout    io.Writer
 	stderr    io.Writer
 	// rename is os.Rename when nil; a test sets it to fail the swap.
@@ -336,7 +337,7 @@ func runArm(ctx context.Context, name, dir string, environ, args []string, stdou
 	if *tool != "" && (!local(*tool) || !strings.HasSuffix(*tool, ".mod") || *tool == ".mod") {
 		return usageErr(errors.New("--tool is a modfile from the top of the tree: relative, clean, with / and no .., ending in .mod"))
 	}
-	a := &arming{name: name, folder: *folder, from: *from, tool: *tool, environ: environ, stdout: stdout, stderr: stderr}
+	a := &arming{name: name, folder: *folder, from: *from, tool: *tool, environ: environ, stdout: stdout, stderr: stderr, version: selfVersion()}
 	if v := redirected(environ); v != "" {
 		return a.refuse("%s is set: it could point git at another repository or another config, so what %s reads or writes is not this clone's: unset it", v, name)
 	}
@@ -553,6 +554,9 @@ func (a *arming) isInstalled(v string) bool {
 // config, which its worktrees share. A value that is neither the tracked
 // folder nor the install is a refusal, and nothing is written.
 func (a *arming) arm(ctx context.Context, values []string, files []hookFile) int {
+	if v := a.newerInstall(); v != "" {
+		return a.refuse("armed by hatch %s, this is %s: arm with that hatch or a newer one, or the two would write over each other", v, a.version)
+	}
 	for _, v := range values {
 		if v != a.folder && !a.isInstalled(v) {
 			return a.refuse("core.hooksPath is already %q, not %s or %s: arm replaces those alone and never another value; a person looks at it first", v, a.folder, filepath.ToSlash(a.installed))
@@ -563,6 +567,9 @@ func (a *arming) arm(ctx context.Context, values []string, files []hookFile) int
 		return a.refuse("the hatch of %s cannot be built, so nothing is installed: %v", a.from, err)
 	}
 	built = append(built, hookFile{name: fromName, body: []byte(a.commit + "\n")})
+	if a.version != "" {
+		built = append(built, hookFile{name: versionName, body: []byte(a.version + "\n")})
+	}
 	if err := a.install(append(files, built...)); err != nil {
 		return a.refuse("%v", err)
 	}
@@ -731,6 +738,9 @@ func (a *arming) armed(values []string, files []hookFile) int {
 			continue
 		}
 		if !slices.ContainsFunc(files, func(f hookFile) bool { return f.name == n }) {
+			if v := a.newerInstall(); v != "" {
+				return no("armed by hatch %s, this is %s: %s/%s is a name this hatch does not know, which may be that hatch's own and no hook: arm and armed with that hatch or a newer one", v, a.version, at, n)
+			}
 			return no("%s/%s is installed, and %s does not hold it: run hatch hook arm", at, n, a.from)
 		}
 	}

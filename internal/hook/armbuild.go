@@ -10,10 +10,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"time"
 
 	"github.com/birdtable/go-proc/proc"
+	"golang.org/x/mod/semver"
 )
 
 // shaName is the file of the install that records the commit its hatch was built from.
@@ -26,9 +28,40 @@ const buildTimeout = 15 * time.Minute
 // branch's own code is never the check on the branch.
 func binaryName() string { return proc.LocalFileName("hatch") }
 
+// versionName is the file of the install that records the version of the hatch that armed it, from hatch v0.19.0 on.
+// A hatch that finds a newer version there knows the install may hold files it has no name for, and says so rather
+// than read one as a stray hook; an older hatch's arm leaves such an install as it is.
+const versionName = "hatch.version"
+
+// selfVersion is the version of this hatch, or "" when it is not a release or a pseudo-version of the module (a
+// local build is "(devel)"): such a hatch records none and judges no install newer or older.
+var selfVersion = func() string {
+	bi, ok := debug.ReadBuildInfo()
+	if !ok || !semver.IsValid(bi.Main.Version) {
+		return ""
+	}
+	return bi.Main.Version
+}
+
+// newerInstall is the version of the hatch that armed the install when it is newer than this hatch, or "".
+func (a *arming) newerInstall() string {
+	if a.version == "" {
+		return ""
+	}
+	b, err := os.ReadFile(filepath.Join(a.installed, versionName))
+	if err != nil {
+		return ""
+	}
+	v := strings.TrimSpace(string(b))
+	if semver.IsValid(v) && semver.Compare(v, a.version) > 0 {
+		return v
+	}
+	return ""
+}
+
 // reserved is whether name is a file the install keeps for the build, which a hooks folder may not hold.
 func reserved(name string) bool {
-	return name == binaryName() || name == shaName || name == pinName || name == fromName || name == "hatch"
+	return name == binaryName() || name == shaName || name == pinName || name == fromName || name == versionName || name == "hatch"
 }
 
 // buildFiles returns the two files the install keeps beside the hooks: the hatch the ref's commit gives, by the
