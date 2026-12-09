@@ -22,6 +22,10 @@ issues:
   max-same-issues: 0
   # gates.plants.10: a second hit on one line still shows.
   uniq-by-line: false
+  # First adoption of the preset (its README): the lint found about 1,450 issues in the code already on main,
+  # far past what one change fixes, so it reports only what a change after main's commit 313d648a adds. The
+  # debt falls as files are touched. This is the one edit outside a slot.
+  new-from-rev: 313d648a4c473d7dcffc08cafcefd4188579ab42
 
 linters:
   default: standard # errcheck, govet, ineffassign, staticcheck, unused

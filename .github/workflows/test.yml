@@ -198,6 +198,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # issues.new-from-rev in .golangci.yml reads the history for that commit.
+          fetch-depth: 0
       # Go from go.mod, and the module and build cache, which main's dispatch alone saves (the save
       # step that ends this job); every other run reads it.
       - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0
