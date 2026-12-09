@@ -2,8 +2,9 @@
 # (task ci: go test on Linux, macOS and Windows, with the race detector on Linux), and the checks go-lib cannot
 # express as jobs here. Every setting of the call: birdtable/ci docs/go-lib.md.
 # govulncheck, the arm64 runners and the long runs are the daily run's (daily.yml).
-# A push runs nothing, a tag's too: a pull request lands up to date with main, so main's tree is the one its run proved,
-# and the release tier (release-tier.yml) checks that verdict.
+# A push runs nothing, a tag's too: a pull request lands up to date with main, so main's tree is the one its run proved.
+# The release tier (release-tier.yml) reads that proof from the release's pull request, labelled ci:full: its verdict
+# uploads proved-tree-<tree>.
 # It holds no secret, and its token reads the repository's contents alone. go-lib's jobs read the module and build
 # cache and never save it; only a dispatch of this workflow on main saves it, from the lint and checks jobs.
 # Each uses: names a commit, birdtable/ci's too: `hatch workflows`, which the release tier runs on this tree, is red
@@ -24,12 +25,13 @@ concurrency:
 
 jobs:
   ci:
-    uses: birdtable/ci/.github/workflows/go-lib.yml@abee660db6d86480e63d2519a4b0cd3f7f4935eb # main
+    uses: birdtable/ci/.github/workflows/go-lib.yml@e255a75dd7a193012e9c9505dd521d75de35dcfa # main
     with:
-      # Every job on every pull request, a draft's too: the release tier takes any green run of this workflow as the
-      # tree's proof.
+      # Every job on every pull request, a draft's too.
       select: off
       draft: full
+      # A run labelled ci:full names its tree for the release tier's proof.
+      proof-from-label: true
       # The tests' skips, the root-only row and the history they read: internal/gates/ci.go.
       task: ci
       # task ci runs -race on Linux itself, inside the unit job, so a second race job would run it all again.
@@ -147,6 +149,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: birdtable/ci/actions/verdict@abee660db6d86480e63d2519a4b0cd3f7f4935eb # main
+      - uses: birdtable/ci/actions/verdict@e255a75dd7a193012e9c9505dd521d75de35dcfa # main
         with:
           needs: ${{ toJSON(needs) }}
+          proof: true

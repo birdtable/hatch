@@ -1,10 +1,14 @@
 # The release tier, by hand at a sha: the lander dispatches it at a tag's sha and reads it once, and its run id is the
-# Release tier item. It re-runs no tests. It checks that a pull request's test run is green at the sha's tree, builds
-# every system, checks the changelog, the notices and the API, and installs hatch and runs it on each hosted system.
+# Release tier item. It re-runs no tests. birdtable/ci's go-release-proof.yml checks that the sha is on main and that
+# a green test run of its tree is on record, and runs go vet and go build for every system; then this file checks the
+# changelog, the notices and the API, and installs hatch and runs it on each hosted system.
+# The record is the release's pull request: label it ci:full before its last push, and its green run names its tree
+# (proved-tree-<tree>, from test.yml). A run without the label proves nothing here.
 # It aims at 6 minutes. It is not run by a pull request, a push or a tag. It holds no secret and no publish step, and
-# its token reads the repository's contents, and its runs for the verdict. Every tool is built from its pin in
+# its token reads the repository's contents, and its runs for the proof. Every tool is built from its pin in
 # tools/*.mod through the public Go module proxy. A dispatch run's own head is its ref, not the input, so each job's
-# checkout is at the input, which must be 40 lowercase hex characters, and the run says it.
+# checkout is at the input, which the proof refuses unless it is 40 lowercase hex characters.
+# Every setting of the call: birdtable/ci docs/go-release-proof.md.
 name: release-tier
 
 on:
@@ -28,39 +32,24 @@ defaults:
     shell: bash
 
 jobs:
-  verdict:
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
+  proof:
     permissions:
       contents: read
       actions: read
-    steps:
-      - name: check the sha
-        env:
-          LC_ALL: C
-        run: |
-          if [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::the sha input must be exactly 40 lowercase hex characters"
-            exit 1
-          fi
-      - name: a pull request's test run is green at this tree
-        timeout-minutes: 10
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$SHA" --jq .tree.sha)
-          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs?event=pull_request&status=success&per_page=100" \
-            --jq '.workflow_runs[] | "\(.head_commit.tree_id) \(.id) \(.head_sha)"')
-          found=$(grep "^$tree " <<< "$runs" | head -n 1 || true)
-          if [ -z "$found" ]; then
-            echo "::error::no green pull request test run has the tree $tree of $SHA"
-            exit 1
-          fi
-          read -r _ id head <<< "$found"
-          echo "release tier at $SHA, tree $tree: test run $id at $head is green" | tee -a "$GITHUB_STEP_SUMMARY"
+    uses: birdtable/ci/.github/workflows/go-release-proof.yml@e255a75dd7a193012e9c9505dd521d75de35dcfa # main
+    with:
+      # An empty sha would fall back to the dispatch's own ref: 'none' is refused instead.
+      tag-sha: ${{ inputs.sha || 'none' }}
+      workflow-paths: '[".github/workflows/test.yml"]'
+      # test.yml runs on pull requests alone, so the proof is a labelled one.
+      proof-sources: label
+      # hatch has no nightly of go-lib's shape for os-proof to read.
+      os-proof: 'off'
+      # api/breaks records breaks, which go-release-proof's api job does not read: task api runs below.
+      api: 'false'
 
   build:
-    needs: verdict
+    needs: proof
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -74,12 +63,12 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: build every system, verify, changelog, licenses, api
+      - name: verify, changelog, licenses, api
         timeout-minutes: 36
-        run: go tool -modfile=tools/task.mod task build verify changelog licenses api
+        run: go tool -modfile=tools/task.mod task verify changelog licenses api
 
   install:
-    needs: verdict
+    needs: proof
     strategy:
       fail-fast: false
       matrix:
