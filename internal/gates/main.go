@@ -35,7 +35,7 @@ const (
 	maxOutput = 1 << 28
 )
 
-const usage = `usage: gates <fmt [folder]|api|vet|build|test|tier <pre-commit>|now|load|budget <tier> <start> [<load>]>
+const usage = `usage: gates <fmt [folder]|api|vet|build|test|ci|tier<pre-commit>|now|load|budget <tier> <start> [<load>]>
 `
 
 // systems are the six systems vet and build run for, in the order the Taskfile's matrix gave them.
@@ -85,6 +85,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			break
 		}
 		return races(ctx, stdout, stderr)
+	case "ci":
+		if len(rest) != 0 {
+			break
+		}
+		return ciRun(ctx, stdout, stderr)
 	case "tier":
 		if len(rest) != 1 {
 			break

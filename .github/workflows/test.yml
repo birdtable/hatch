@@ -1,14 +1,13 @@
-# The pull request's run, and the same by hand: go test on GitHub's hosted Linux, macOS and Windows runners, with the race
-# detector on Linux alone, and on Linux a lint job that reads the code built for each of those systems and a checks job.
+# The pull request's run, and the same by hand: birdtable/ci's go-lib.yml, with this repository's own test target
+# (task ci: go test on Linux, macOS and Windows, with the race detector on Linux), and the checks go-lib cannot
+# express as jobs here. Every setting of the call: birdtable/ci docs/go-lib.md.
 # govulncheck, the arm64 runners and the long runs are the daily run's (daily.yml).
 # A push runs nothing, a tag's too: a pull request lands up to date with main, so main's tree is the one its run proved,
 # and the release tier (release-tier.yml) checks that verdict.
-# It holds no secret, and its token reads the repository's contents alone. Every module is fetched through the public Go
-# module proxy, as a program that imports hatch fetches them. Each job sets Go up through birdtable/.github's
-# setup-go-lib, at a pinned commit: every run reads the module and build cache it keeps, and only a dispatch of this
-# workflow on main, at main's own commit, saves it, in the step that ends each job, so no pull request's run can put
-# anything in what main's runs read.
-# A job's timeout-minutes is wide, as a job may wait long for a runner; each step that runs tests or a tool has its own.
+# It holds no secret, and its token reads the repository's contents alone. go-lib's jobs read the module and build
+# cache and never save it; only a dispatch of this workflow on main saves it, from the lint and checks jobs.
+# Each uses: names a commit, birdtable/ci's too: `hatch workflows`, which the release tier runs on this tree, is red
+# on a branch.
 name: test
 
 on:
@@ -24,177 +23,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # A pull request that changes only the changelog (CHANGELOG.md, .changes/) or images (any .svg, .png, .jpg,
-  # .jpeg, .gif or .webp outside a testdata/ folder) runs no other job, and verdict passes it: text and pictures
-  # can't break a build, and the release tier proves the tagged tree on every system. Anything else runs every job.
-  scope:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      code: ${{ steps.diff.outputs.code }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ github.event_name == 'pull_request' }}
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - id: diff
-        timeout-minutes: 2
-        shell: bash
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          code=true
-          if [ "$EVENT" = pull_request ]; then
-            # The pull request's merge commit against its first parent, main: exactly what the pull request changes.
-            # --no-renames names both sides of a rename, so a code file moved under .changes/ still counts as code.
-            files=$(git diff --no-renames --name-only HEAD^1 HEAD) || files=
-            # A here-string, not a pipe: under pipefail, grep -q exits at the first code path and printf dies of SIGPIPE on a long list.
-            # One awk over the whole list exits 0 when a code path is there. Not code: the changelog and an
-            # image outside testdata/ (ERE has no negation, so the image test is two conditions).
-            # Its exit is read whole: 0 is code, 1 is no code, and anything else (an awk error) is code, so an error never skips the tests.
-            found=0
-            awk '!/^(CHANGELOG\.md|\.changes\/.+)$/ && !(/\.(svg|png|jpe?g|gif|webp)$/ && !/(^|\/)testdata\//) {c=1} END {exit !c}' <<<"$files" || found=$?
-            if [ -n "$files" ] && [ "$found" -eq 1 ]; then
-              code=false
-            fi
-          fi
-          echo "changed files: ${files:-(not a pull request)}; code=$code"
-          echo "code=$code" >> "$GITHUB_OUTPUT"
+  ci:
+    uses: birdtable/ci/.github/workflows/go-lib.yml@abee660db6d86480e63d2519a4b0cd3f7f4935eb # main
+    with:
+      # Every job on every pull request, a draft's too: the release tier takes any green run of this workflow as the
+      # tree's proof.
+      select: off
+      draft: full
+      # The tests' skips, the root-only row and the history they read: internal/gates/ci.go.
+      task: ci
+      # task ci runs -race on Linux itself, inside the unit job, so a second race job would run it all again.
+      race: off
+      no-test-packages: '["github.com/birdtable/hatch/internal/ending", "github.com/birdtable/hatch/internal/testgit"]'
+      # api/breaks records breaks, which go-lib's api job does not read: `go tool gates api` runs in checks.
+      api: false
+      gragas: blocking
 
-  test:
-    needs: scope
-    if: ${{ needs.scope.outputs.code == 'true' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # Every run is on all three, a pull request's too, so a gap on one system shows on the pull request.
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 180
-    env:
-      GOFLAGS: -mod=mod
-      GOPROXY: https://proxy.golang.org
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # The whole history and its tags: tests read them.
-          fetch-depth: 0
-      # Go from go.mod, and the module and build cache, which main's dispatch alone saves (the save
-      # step that ends this job); every other run reads it.
-      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0
-      # GOFLAGS=-mod=mod would let go test pass on a go.mod or go.sum that is not tidy, so
-      # this step fails first on any change go mod tidy would make, and prints it.
-      - name: go mod tidy
-        timeout-minutes: 45
-        run: go mod tidy -diff
-      # go test runs in shuffled order and never from the test cache, with the race detector on Linux
-      # alone, and without -short, so the rows on the real gitleaks run: the tests build the gitleaks
-      # that tools/gitleaks.mod pins, with the checksums of tools/gitleaks.sum, on each system. No
-      # gitleaks binary is downloaded: the one built from that pinned, checksummed module (v8.30.1) is
-      # the one the rows use. It writes its events as JSON for the step after it to count.
-      #
-      # TestAListAnotherAccountOwnsIsRefused needs a file that another account owns, which only root
-      # can plant, and a test that skips fails this job. So the run leaves it out with -skip on every
-      # system, and on Linux the same row then runs alone as root, from a test binary built first.
-      - name: go test
-        id: test
-        timeout-minutes: 45
-        run: |
-          race=
-          if [ "$RUNNER_OS" = Linux ]; then
-            race=-race
-          fi
-          echo "GO_TEST_RACE=${race:-off}" >> "$GITHUB_ENV"
-          events="$RUNNER_TEMP/go-test.json"
-          status=0
-          # Each name left out with -skip must be a real test, so a rename cannot drop one unseen.
-          # The row is in a file built for Unix only, so Windows has no such test to find.
-          for name in TestAListAnotherAccountOwnsIsRefused; do
-            if [ "$RUNNER_OS" != Windows ] && ! go test -list "^${name}\$" ./... | grep -x "$name" > /dev/null; then
-              echo "::error::-skip names $name, which no test has"
-              status=1
-            fi
-          done
-          # The timing tests are the next step's: they run without -race, as a time under it says nothing of the hook's.
-          for name in TestTheExemptStepTimeOnSixteenMiB TestTheExemptStepTimeOnOneBlobOf6Dot5MB TestTheExemptStepTimeOnEighteenBlobsOf6Dot5MB; do
-            if ! go test -list "^${name}\$" ./internal/leak | grep -x "$name" > /dev/null; then
-              echo "::error::-skip names $name, which no test has"
-              status=1
-            fi
-          done
-          go test -json $race -shuffle=on -count=1 -skip '^(TestTheExemptStepTimeOnSixteenMiB|TestTheExemptStepTimeOnOneBlobOf6Dot5MB|TestTheExemptStepTimeOnEighteenBlobsOf6Dot5MB|TestAListAnotherAccountOwnsIsRefused|TestThePatternsAreTheSharedFilesAtThePinnedCommit|TestTheGoScannerFindsWhatTheSharedCheckFinds)$' ./... > "$events" || status=1
-          if [ "$RUNNER_OS" = Linux ]; then
-            go test -c $race -o "$RUNNER_TEMP/names.test" ./internal/names || status=1
-            (
-              set -o pipefail
-              cd internal/names
-              sudo -E env "PATH=$PATH" "$RUNNER_TEMP/names.test" -test.v=test2json -test.count=1 -test.run '^TestAListAnotherAccountOwnsIsRefused$' \
-                | go tool test2json -p github.com/birdtable/hatch/internal/names >> "$events"
-            ) || status=1
-          fi
-          exit $status
-      # The exempt step's time on 16 MiB, on one 6.5 MB blob and on 18 of them in one push, each read against patterns.json
-      # and 1,000 names, without -race. It prints the figures for the pull request to state and gates nothing, so a
-      # failure of it does not turn the job red.
-      - name: exempt step time
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        timeout-minutes: 15
-        run: |
-          go test -count=1 -v -run '^TestTheExemptStepTimeOn' ./internal/leak | tee "$RUNNER_TEMP/timing.log"
-          grep 'hatch exempt timing' "$RUNNER_TEMP/timing.log" | tr -d '\r' >> "$GITHUB_STEP_SUMMARY" || true
-
-      # Counts the passed, failed and skipped tests into the log and the job summary, prints each
-      # failed or skipped test's own output, and is red on any failure and on any skip: a test that
-      # skips on a runner proves nothing there. The names -skip leaves out never run in the first run,
-      # so they never count as skipped.
-      - name: test counts
-        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
-        timeout-minutes: 10
-        env:
-          TEST_OUTCOME: ${{ steps.test.outcome }}
-        run: |
-          events="$RUNNER_TEMP/go-test.json"
-          count() { jq -R -n --arg a "$1" '[inputs | fromjson? | select(.Test != null and .Action == $a)] | length' "$events" | tr -d '\r'; }
-          passed=$(count pass)
-          failed=$(count fail)
-          skipped=$(count skip)
-          jq -R -n -r '[inputs | fromjson? | select(.Test != null)] as $e
-            | ($e | map(select(.Action == "fail" or .Action == "skip") | .Package + " " + .Test)) as $bad
-            | $e[] | select(.Action == "output") | select((.Package + " " + .Test) as $k | any($bad[]; . == $k)) | .Output' "$events" | tr -d '\r'
-          jq -R -n -r '[inputs | fromjson? | select(.Test == null and .Action == "fail")] | .[] | "FAIL " + .Package' "$events" | tr -d '\r'
-          line="tests: $passed passed, $failed failed, $skipped skipped (race $GO_TEST_RACE)"
-          echo "$line"
-          echo "$line" >> "$GITHUB_STEP_SUMMARY"
-          # On Linux the root-only row must show a pass event of its own, not only the absence of a skip.
-          if [ "$RUNNER_OS" = Linux ]; then
-            root=$(jq -R -n '[inputs | fromjson? | select(.Test == "TestAListAnotherAccountOwnsIsRefused" and .Action == "pass")] | length' "$events" | tr -d '\r')
-            echo "root row: $root pass"
-            if [ "$root" -ne 1 ]; then
-              echo "::error::TestAListAnotherAccountOwnsIsRefused has no pass event"
-              exit 1
-            fi
-          fi
-          if [ "$TEST_OUTCOME" != success ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || [ "$passed" -eq 0 ]; then
-            exit 1
-          fi
-      # Saves the cache only on main's dispatch at its own commit; any other run reads it alone.
-      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0
-
-  # What a push does not run: the push tier guards what leaves and tests nothing (hatch leak). These two jobs run on
-  # Linux alone, side by side so that neither is long. vet and the lint read the code built for each system, with GOOS
-  # set. Every tool is built from its pin in tools/*.mod, for the runner: with GOOS set, go tool would build it for the
+  # go-lib's static job reads the code as Linux builds it. This reads it for the other two systems, with GOOS set.
+  # Every tool is built from its pin in tools/*.mod, for the runner: with GOOS set, go tool would build it for the
   # system being read, so the lint step first asks go tool -n for the built program and sets GOOS on that alone.
   lint:
-    needs: scope
-    if: ${{ needs.scope.outputs.code == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 30
     env:
       GOFLAGS: -mod=mod
       GOPROXY: https://proxy.golang.org
@@ -207,24 +57,22 @@ jobs:
           persist-credentials: false
           # issues.new-from-rev in .golangci.yml reads the history for that commit.
           fetch-depth: 0
-      # Go from go.mod, and the module and build cache, which main's dispatch alone saves (the save
-      # step that ends this job); every other run reads it.
       - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0
       - name: go vet
-        timeout-minutes: 45
+        timeout-minutes: 10
         run: |
           status=0
-          for system in linux/amd64 darwin/arm64 windows/amd64; do
+          for system in darwin/arm64 windows/amd64; do
             echo "go vet for $system"
             GOOS=${system%/*} GOARCH=${system#*/} CGO_ENABLED=0 go vet ./... || status=1
           done
           exit $status
       - name: lint
-        timeout-minutes: 45
+        timeout-minutes: 15
         run: |
           lint=$(go tool -modfile=tools/golangci-lint.mod -n golangci-lint)
           status=0
-          for system in linux/amd64 darwin/arm64 windows/amd64; do
+          for system in darwin/arm64 windows/amd64; do
             echo "lint for $system"
             GOOS=${system%/*} GOARCH=${system#*/} CGO_ENABLED=0 "$lint" run ./... || status=1
           done
@@ -233,10 +81,8 @@ jobs:
       - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0
 
   checks:
-    needs: scope
-    if: ${{ needs.scope.outputs.code == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 30
     env:
       GOFLAGS: -mod=mod
       GOPROXY: https://proxy.golang.org
@@ -249,15 +95,13 @@ jobs:
           persist-credentials: false
           # The whole history and its tags: the api gate holds the breaks since the last v* tag, and is red on a shallow clone.
           fetch-depth: 0
-      # Go from go.mod, and the module and build cache, which main's dispatch alone saves (the save
-      # step that ends this job); every other run reads it.
       - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0
       - name: gofmt
         timeout-minutes: 10
         run: go tool gates fmt
       # verify first and alone, as in task release; the rest side by side.
       - name: verify, then build, taskfile, second-consumer, licenses, changelog
-        timeout-minutes: 45
+        timeout-minutes: 20
         run: |
           go tool -modfile=tools/task.mod task verify
           go tool -modfile=tools/task.mod task --parallel build taskfile second-consumer licenses changelog
@@ -265,12 +109,13 @@ jobs:
       # linux and windows but as api/systems.txt says, every break since the last tag in api/breaks, and
       # every line of api/marks.txt a name go doc finds. It reads all three systems itself.
       - name: api
-        timeout-minutes: 45
+        timeout-minutes: 15
         run: go tool gates api
       # The patterns hatch leak reads are the shared public-text check's, and its Go reading of them (regexp2, in
       # ECMAScript mode) finds what the shared check.mjs finds. Both tests skip without the folder, so these steps
       # hold the folder set and fail on a skip. The shared repository is read at the commit internal/leak/publictext.go's
-      # PatternsSHA names, so moving the copy is one reviewed change. They are last, as the checkout adds a folder.
+      # PatternsSHA names, so moving the copy is one reviewed change. The checkout adds a folder, so they come after
+      # the steps that read the tree.
       - name: the pinned commit
         id: pin
         run: echo "sha=$(grep -o 'PatternsSHA = "[0-9a-f]*"' internal/leak/publictext.go | grep -o '[0-9a-f]\{40\}')" >> "$GITHUB_OUTPUT"
@@ -281,7 +126,7 @@ jobs:
           path: shared
           persist-credentials: false
       - name: parity
-        timeout-minutes: 15
+        timeout-minutes: 10
         env:
           HATCH_PUBLIC_TEXT_DIR: ${{ github.workspace }}/shared/public-text
         run: |
@@ -290,19 +135,6 @@ jobs:
             echo "::error::a parity test skipped or did not run"
             exit 1
           fi
-      # What gragas check finds against the rulebook .gragas/pin.yaml names, pinned in tools/gragas.mod. It
-      # runs after a red step above too, so one run gives every list. gragas reads the pinned rulebook
-      # through the git its settings file names by absolute path.
-      - name: gragas check
-        if: ${{ !cancelled() }}
-        timeout-minutes: 10
-        env:
-          GOPROXY: https://proxy.golang.org
-        run: |
-          mkdir -p "$HOME/.config/gragas"
-          printf 'version: 1\nprograms:\n  git: %s\n' "$(command -v git)" > "$HOME/.config/gragas/settings.yaml"
-          go tool -modfile=tools/gragas.mod gragas fetch --apply
-          go tool -modfile=tools/gragas.mod gragas check --plain
       # Saves the cache only on main's dispatch at its own commit; any other run reads it alone.
       - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0
 
@@ -311,20 +143,10 @@ jobs:
   # A job added above is added to needs.
   verdict:
     if: always()
-    needs: [scope, test, lint, checks]
+    needs: [ci, lint, checks]
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 10
     steps:
-      - name: every job is green
-        env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-          SCOPE: ${{ needs.scope.result }}
-          CODE: ${{ needs.scope.outputs.code }}
-        run: |
-          if [ "$CODE" = false ] && [ "$SCOPE" = success ]; then
-            echo "only the changelog changed: no other job ran"; exit 0
-          fi
-          echo "results: $RESULTS"
-          for result in $RESULTS; do
-            [ "$result" = success ] || exit 1
-          done
+      - uses: birdtable/ci/actions/verdict@abee660db6d86480e63d2519a4b0cd3f7f4935eb # main
+        with:
+          needs: ${{ toJSON(needs) }}
