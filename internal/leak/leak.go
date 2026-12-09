@@ -129,6 +129,9 @@ type runner struct {
 		list   []exemption
 		err    error
 		pushed []exemption // the entries the push adds or changes whose blob exemptRead read clean
+		// places names each of pushed by its number in the pushed list, never its path: the path is in no public
+		// file yet, and may itself be a hit of a step that has not run.
+		places map[exemption]string
 	} // the base ref's exemptFile, read once for public-text and names, and the pushed entries read clean
 }
 
@@ -552,7 +555,8 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 }
 
 // leftOut is a file whose content an exemption left unread: the exemption, and the place the note gives it,
-// its path, or its number in the diff when the path is itself a hit, as a hit's place is.
+// its path, or its number in the diff when the path is itself a hit, as a hit's place is. An entry the push adds
+// or changes is named by its number in the pushed list alone, since its path is in no public file yet.
 type leftOut struct {
 	e      exemption
 	place  string
@@ -650,11 +654,15 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 	}
 	var left []leftOut
 	for _, e := range ex {
+		pushed := !slices.Contains(base, e)
 		place := c.where + e.path
-		if i := slices.Index(files, e.path); i >= 0 && named[i] {
+		switch i := slices.Index(files, e.path); {
+		case pushed:
+			place = c.where + r.exempt.places[e]
+		case i >= 0 && named[i]:
 			place = fmt.Sprintf("%sfile %d of the diff", c.where, i+1)
 		}
-		left = append(left, leftOut{e, place, !slices.Contains(base, e)})
+		left = append(left, leftOut{e, place, pushed})
 	}
 	return len(files), found, left, nil
 }

@@ -3,12 +3,16 @@ package leak
 import (
 	"bytes"
 	"compress/zlib"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/birdtable/hatch/internal/gitrun"
 	"github.com/birdtable/hatch/internal/gittest"
 )
 
@@ -20,14 +24,8 @@ func probeID(t *testing.T, text string) string {
 	return blobID(t, probe, text)
 }
 
-// piecesFor is how many pieces a blob of size bytes is read in.
-func piecesFor(size int) int {
-	if size <= pieceSize {
-		return 1
-	}
-	step := pieceSize - pieceOverlap
-	return 1 + (size-pieceSize+step-1)/step
-}
+// line is a short line of 37 bytes, as a text blob holds.
+const line = "abcdefghijklmnopqrstuvwxyz0123456789\n"
 
 // A pushed entry whose blob holds a pattern hit is refused at the first step, by place, piece and class, and the
 // text never prints.
@@ -60,14 +58,13 @@ func TestAPushedEntryWhoseBlobHoldsANamesHitIsRefused(t *testing.T) {
 	}
 }
 
-// A hit cut by the end of one piece is found whole in the next, which starts with the overlap.
+// A hit cut by the end of a piece that holds no newline is found whole in the next, which starts with the overlap.
 //
-// What it costs when this fails: a hit placed across a cut passes, unread in either piece.
+// What it costs when this fails: a hit placed across the cut of a line longer than a piece passes, unread in
+// either piece.
 func TestAHitThatStraddlesTwoPiecesIsFound(t *testing.T) {
-	// Short lines up to the cut, as the 4 MiB test writes, and the first piece ends three bytes into the decision id.
-	fill := strings.Repeat("abcdefghijklmnopqrstuvwxyz0123456789\n", (pieceSize-4)/37)
-	fill += strings.Repeat("z", pieceSize-4-len(fill))
-	text := fill + "\n" + decision + "\n"
+	// One line longer than a piece, and the first piece ends three bytes into the decision id.
+	text := strings.Repeat(" ", pieceSize-3) + decision + "\n"
 	dir, refs := exemptRepo(t, nil, map[string]string{"p.wasm": text, exemptFile: probeID(t, text) + " p.wasm\n"})
 	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
 	if code != 1 || !strings.Contains(errb, "p.wasm, piece 2 of 2: 1 hits of a decision id") || strings.Contains(errb, "piece 1 of 2") {
@@ -80,16 +77,17 @@ func TestAHitThatStraddlesTwoPiecesIsFound(t *testing.T) {
 //
 // What it costs when this fails: an entry and its file cannot land in one push, or land with the file unread.
 func TestACleanBlobOverFourMiBPassesWithItsPieceCount(t *testing.T) {
-	big := strings.Repeat("abcdefghijklmnopqrstuvwxyz0123456789\n", 5<<20/37)
+	big := strings.Repeat(line, 5<<20/37)
 	id := probeID(t, big)
 	dir, refs := exemptRepo(t, nil, map[string]string{"plugins/p/plugin.wasm": big, exemptFile: id + " plugins/p/plugin.wasm\n"})
 	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
-	want := "plugins/p/plugin.wasm at blob " + id + " read in " + strconv.Itoa(piecesFor(len(big))) + " pieces"
+	// Each piece holds the 28339 whole lines that fit in 1 MiB, so the 141699 lines are 6 pieces.
+	want := "plugins/p/plugin.wasm at blob " + id + " read in 6 pieces"
 	if !strings.Contains(lineOf(out, "exempt ok"), want) {
 		t.Errorf("want %q:\nexit %d\nout %s\nerr %s", want, code, out, errb)
 	}
 	for _, step := range []string{"public-text", "names"} {
-		if !strings.Contains(lineOf(out, step+" ok"), "plugins/p/plugin.wasm at blob "+id+", read clean in this push") {
+		if !strings.Contains(lineOf(out, step+" ok"), "entry 1 of the pushed "+exemptFile+" at blob "+id+", read clean in this push") {
 			t.Errorf("the read file is left out of %s and named:\nout %s", step, out)
 		}
 	}
@@ -128,7 +126,7 @@ func TestAPushedEntryReadsCleanUnderAGitLFSFilter(t *testing.T) {
 //
 // What it costs when this fails: one read holds a blob of any size, or a blob too large to read passes unread.
 func TestAPushedBlobPastSixteenMiBIsExitTwo(t *testing.T) {
-	big := strings.Repeat("abcdefghijklmnopqrstuvwxyz0123456789\n", blobCap/37+1)
+	big := strings.Repeat(line, blobCap/37+1)
 	dir, refs := exemptRepo(t, nil, map[string]string{"p.wasm": big, exemptFile: probeID(t, big) + " p.wasm\n"})
 	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
 	if code != 2 || !strings.Contains(errb, "p.wasm: its blob is "+strconv.Itoa(len(big))+" bytes, past the 16 MiB") || strings.Contains(out, "read clean in this push") {
@@ -173,4 +171,79 @@ func TestAnEntryOnTheBaseRefIsNotReadAgain(t *testing.T) {
 	if !strings.Contains(out, "exempt ok, no entry") || strings.Contains(out, "read in") || !strings.Contains(out, "names ok") {
 		t.Errorf("exit %d\nout %s\nerr %s", code, out, errb)
 	}
+}
+
+// A piece starts at a line start: a line that crosses the 1 MiB edge is read whole in the next piece, never from
+// inside it, so a piece makes no line start a pattern anchors to.
+//
+// What it costs when this fails: a clean blob whose bytes fall a certain way across an edge is refused for a hit
+// it does not hold, and its entry cannot land.
+func TestALineAcrossAPieceEdgeIsReadWhole(t *testing.T) {
+	// 28229 lines of 37 bytes and "lic : " put the B of BSD-3-Clause at byte 1044479, one byte before where a
+	// piece repeating the last 4 KiB of the one before would start.
+	text := strings.Repeat(line, 28229) + "lic : BSD-3-Clause\n" + strings.Repeat(line, 200)
+	if i := strings.Index(text, "BSD-3"); i != 1044479 {
+		t.Fatalf("the B is at byte %d", i)
+	}
+	id := probeID(t, text)
+	dir, refs := exemptRepo(t, nil, map[string]string{"p.wasm": text, exemptFile: id + " p.wasm\n"})
+	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
+	if !strings.Contains(lineOf(out, "exempt ok"), "p.wasm at blob "+id+" read in 2 pieces") {
+		t.Errorf("exit %d\nout %s\nerr %s", code, out, errb)
+	}
+}
+
+// An entry the push adds whose path holds a name on the private list, and no pattern hit, is named by its number in
+// the pushed list in every step's note, and its path prints on neither stdout nor stderr.
+//
+// What it costs when this fails: public-text's note publishes a private name that names refuses.
+func TestAPushedEntryWhosePathHoldsANameIsNamedByItsPlace(t *testing.T) {
+	path := "tools/" + private + ".wasm"
+	id := probeID(t, "bytes\n")
+	dir, refs := exemptRepo(t, nil, map[string]string{path: "bytes\n", exemptFile: id + " " + path + "\n"})
+	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
+	if !strings.Contains(lineOf(out, "public-text ok"), "entry 1 of the pushed "+exemptFile+" at blob "+id+", read clean in this push") {
+		t.Errorf("exit %d\nout %s\nerr %s", code, out, errb)
+	}
+	if strings.Contains(out+errb, private) {
+		t.Errorf("the path printed:\nout %s\nerr %s", out, errb)
+	}
+}
+
+// The exempt step's time on a 16 MiB blob of short lines, against patterns.json and a names list of 1,000 lines.
+// It runs in CI alone, prints its figure, and is no gate: the pull request states each system's figure against the
+// push hook's 10 s.
+func TestTheExemptStepTimeOnSixteenMiB(t *testing.T) {
+	if os.Getenv("CI") == "" {
+		t.Skip("CI alone times this")
+	}
+	big := strings.Repeat(line, blobCap/37)
+	id := probeID(t, big)
+	dir, refs := exemptRepo(t, nil, map[string]string{"p.wasm": big, exemptFile: id + " p.wasm\n"})
+	var names strings.Builder
+	for i := range 1000 {
+		fmt.Fprintf(&names, "synthname%04dq\n", i)
+	}
+	list := filepath.Join(t.TempDir(), "names.txt")
+	if err := os.WriteFile(list, []byte(names.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g, err := gitrun.Open(time.Minute, gitrun.MaxListing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, errb strings.Builder
+	r := &runner{ctx: t.Context(), git: g, top: dir, stdout: &out, stderr: &errb, timeout: time.Minute, baseRef: "refs/remotes/origin/main"}
+	spans, head, err := r.spans(refs, r.baseRef, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	code, note := r.exemptRead(spans, head, list)
+	took := time.Since(start)
+	if code != exitOK || !strings.Contains(note, "read in 17 pieces") {
+		t.Fatalf("exit %d: %s\nerr %s", code, note, errb.String())
+	}
+	t.Logf("exempt step: %d bytes in 17 pieces, %d names, %.2f s", len(big), 1000, took.Seconds())
+	fmt.Printf("hatch exempt timing: %s/%s %.2f s\n", runtime.GOOS, runtime.GOARCH, took.Seconds())
 }

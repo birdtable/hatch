@@ -1,6 +1,7 @@
 package leak
 
 import (
+	"bytes"
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,9 +20,10 @@ const (
 	// pieceSize is the most bytes one piece holds: 1 MiB, under go-gitrun's 4 MiB read cap (gitrun.MaxListing), so
 	// no piece meets the cap a whole blob read meets.
 	pieceSize = 1 << 20
-	// pieceOverlap is how many bytes each piece repeats of the end of the one before it: 4 KiB. A run whose longest
-	// pattern or name is not at least one byte shorter than this is exit 2, so the overlap is always at least the
-	// longest pattern or name, plus one byte.
+	// pieceOverlap is how many bytes a piece repeats of the end of the one before it, when that one held no newline
+	// and was cut at pieceSize: 4 KiB. A piece that holds a newline ends at it, and repeats nothing. A run whose
+	// longest pattern or name is not at least one byte shorter than this is exit 2, so the overlap is always at
+	// least the longest pattern or name, plus one byte.
 	pieceOverlap = 4 << 10
 	// blobCap is the most bytes one pushed entry's blob may hold: 16 MiB, go-gitrun's BlobTo limit for each read.
 	// The entries are read one at a time, never in parallel, and BlobTo holds up to about twice its limit with a
@@ -138,11 +140,15 @@ func (r *runner) exemptRead(_ []span, head, list string) (int, string) {
 			}
 		default:
 			r.exempt.pushed = append(r.exempt.pushed, e)
+			if r.exempt.places == nil {
+				r.exempt.places = map[exemption]string{}
+			}
+			r.exempt.places[e] = fmt.Sprintf("entry %d of the pushed %s", slices.Index(pushedList, e)+1, exemptFile)
 			notes = append(notes, fmt.Sprintf("%s at blob %s read in %d pieces", places[e], e.blob, rd.pieces))
 		}
 	}
 	if len(found) > 0 {
-		r.exempt.pushed = nil
+		r.exempt.pushed, r.exempt.places = nil, nil
 		return exitRefused, fmt.Sprintf("%d entries not read clean, none of their text printed, so they exempt nothing:\n  %s", bad, strings.Join(found, "\n  "))
 	}
 	return exitOK, ", " + strings.Join(notes, ", ")
@@ -203,9 +209,12 @@ func (r *runner) readBlob(e exemption, idLen int, lists [][]class, place string)
 	return rd, nil
 }
 
-// readPieces reads size bytes of src in pieces of pieceSize, each after the first starting with the last
-// pieceOverlap bytes of the one before, and scans each piece against each list. The id is git's blob id of the
-// bytes read: sha1 or sha256 of "blob <size>\0" and the content, as idLen says.
+// readPieces reads size bytes of src in pieces of at most pieceSize, and scans each piece against each list. A piece
+// ends at its last newline, and the next starts at the line that newline ends, so every line is read whole in one
+// piece and no piece makes a false line start or end. Only a piece that holds no newline (a line of pieceSize or
+// more) is cut at pieceSize, and the next then starts with the last pieceOverlap bytes of it: there a match longer
+// than the overlap can escape, and the cut can make a false line start or end, which only adds hits. The id is
+// git's blob id of the bytes read: sha1 or sha256 of "blob <size>\0" and the content, as idLen says.
 func readPieces(src io.Reader, size int64, idLen int, lists [][]class) (blobRead, error) {
 	var h hash.Hash = sha1.New()
 	if idLen == 64 {
@@ -213,10 +222,11 @@ func readPieces(src io.Reader, size int64, idLen int, lists [][]class) (blobRead
 	}
 	fmt.Fprintf(h, "blob %d\x00", size)
 	var rd blobRead
-	var carry []byte
+	var buf []byte
+	unread := 0 // how many bytes at the end of buf no piece has scanned yet
 	var total int64
 	for {
-		fresh := make([]byte, pieceSize-len(carry))
+		fresh := make([]byte, pieceSize-len(buf))
 		n, err := io.ReadFull(src, fresh)
 		fresh = fresh[:n]
 		total += int64(n)
@@ -225,10 +235,19 @@ func readPieces(src io.Reader, size int64, idLen int, lists [][]class) (blobRead
 			return blobRead{}, fmt.Errorf("its blob cannot be read: %v", err)
 		}
 		last := err != nil
-		if n == 0 && rd.pieces > 0 {
+		unread += n
+		if unread == 0 && rd.pieces > 0 {
 			break
 		}
-		piece := append(carry, fresh...)
+		buf = append(buf, fresh...)
+		piece, carry, carryUnread := buf, []byte(nil), 0
+		if !last {
+			if i := bytes.LastIndexByte(buf, '\n'); i >= 0 {
+				piece, carry, carryUnread = buf[:i+1], buf[i+1:], len(buf)-i-1
+			} else {
+				carry = buf[len(buf)-pieceOverlap:]
+			}
+		}
 		rd.pieces++
 		for _, cs := range lists {
 			hs, serr := scan(cs, string(piece))
@@ -250,7 +269,7 @@ func readPieces(src io.Reader, size int64, idLen int, lists [][]class) (blobRead
 		if last {
 			break
 		}
-		carry = slices.Clone(piece[len(piece)-pieceOverlap:])
+		buf, unread = slices.Clone(carry), carryUnread
 	}
 	if total != size {
 		return blobRead{}, fmt.Errorf("its blob ended after %d of its %d bytes", total, size)
