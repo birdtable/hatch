@@ -31,6 +31,8 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 2 && os.Args[1] == "standin-task" {
 		os.Exit(standin(os.Args[2], os.Args[3:]))
 	}
+	// Every test is the same hatch, whatever build info the test binary has.
+	selfVersion = func() string { return "v0.19.0" }
 	code := m.Run()
 	if hatchDir != "" {
 		os.RemoveAll(hatchDir)

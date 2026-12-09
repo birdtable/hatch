@@ -59,3 +59,20 @@ func TestAStatusThatFailsNamesItsReason(t *testing.T) {
 		t.Fatalf("a status go-gitrun refused gave %v", err)
 	}
 }
+
+// hatch tag --tagged with no --dir, run from inside a clone at an annotated tag the remote holds, passes: the form
+// a release workflow runs in its checkout.
+//
+// What it costs when this fails: a release workflow that leaves --dir at its default is refused on every tag, even
+// an annotated one on main, and no release is cut.
+func TestTaggedWithNoDirPassesFromInsideAClone(t *testing.T) {
+	work, _ := repoFor(t, "main")
+	gitT(t, work, "tag", "-a", "-m", "release", "v1.2.3")
+	gitT(t, work, "push", "-q", "origin", "v1.2.3")
+	t.Chdir(work)
+	var out, errs strings.Builder
+	code := Run(context.Background(), []string{"--remote", "origin", "--tagged", "v1.2.3"}, &out, &errs)
+	if code != 0 || !strings.Contains(out.String(), "ok:") {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, out.String(), errs.String())
+	}
+}
