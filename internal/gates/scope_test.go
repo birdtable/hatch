@@ -180,6 +180,41 @@ func TestScopeReadsALongFileListAsAShortOne(t *testing.T) {
 	}
 }
 
+// The scope script takes an error of its own check for code. A stand-in awk exits 2 as awk does on an error, and the
+// list is only the changelog, which would be no code if the check had run: the script must still write code=true.
+//
+// What it costs when this fails: a broken awk on the runner skips the test, lint and check jobs of every pull request.
+func TestScopeTakesAnErroringCheckForCode(t *testing.T) {
+	t.Parallel()
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatal("bash is not on PATH:", err)
+	}
+	script := scopeScript(t)
+	bin := t.TempDir()
+	write(t, bin, "files", "CHANGELOG.md\n")
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\ncat \"$(dirname \"$0\")/files\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "awk"), []byte("#!/bin/sh\nexit 2\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "output")
+	res, err := proc.Run(t.Context(), proc.Cmd{Path: bash, Args: []string{"-eo", "pipefail", "-c", script}, Dir: t.TempDir(),
+		Env:     append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "EVENT=pull_request", "GITHUB_OUTPUT="+out),
+		Timeout: time.Minute, MaxOutput: 1 << 20, Drain: proc.DefaultDrain})
+	if err != nil || res.Code != 0 {
+		t.Fatalf("the scope script: %v, exit %d\n%.2000s%.2000s", err, res.Code, res.Stdout, res.Stderr)
+	}
+	got, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "code=true\n"; string(got) != want {
+		t.Errorf("scope wrote %q, want %q", got, want)
+	}
+}
+
 // write puts text at name under dir, making its folders.
 func write(t *testing.T, dir, name, text string) {
 	t.Helper()

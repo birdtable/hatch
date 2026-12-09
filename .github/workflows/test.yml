@@ -52,7 +52,10 @@ jobs:
             # A here-string, not a pipe: under pipefail, grep -q exits at the first code path and printf dies of SIGPIPE on a long list.
             # One awk over the whole list exits 0 when a code path is there. Not code: the changelog and an
             # image outside testdata/ (ERE has no negation, so the image test is two conditions).
-            if [ -n "$files" ] && ! awk '!/^(CHANGELOG\.md|\.changes\/.+)$/ && !(/\.(svg|png|jpe?g|gif|webp)$/ && !/(^|\/)testdata\//) {c=1} END {exit !c}' <<<"$files"; then
+            # Its exit is read whole: 0 is code, 1 is no code, and anything else (an awk error) is code, so an error never skips the tests.
+            found=0
+            awk '!/^(CHANGELOG\.md|\.changes\/.+)$/ && !(/\.(svg|png|jpe?g|gif|webp)$/ && !/(^|\/)testdata\//) {c=1} END {exit !c}' <<<"$files" || found=$?
+            if [ -n "$files" ] && [ "$found" -eq 1 ]; then
               code=false
             fi
           fi
