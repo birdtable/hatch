@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/birdtable/go-proc/proc"
+	"github.com/birdtable/hatch/internal/gitrun"
 	"github.com/birdtable/hatch/internal/gittest"
 	"golang.org/x/mod/sumdb/dirhash"
 )
@@ -414,4 +416,183 @@ func mustRead(t *testing.T, p string) []byte {
 	b, err := os.ReadFile(p)
 	must(t, err)
 	return b
+}
+
+// cacheEntries is the entries go's build cache at dir holds: the files of its two-hex-digit folders, by name.
+func cacheEntries(t *testing.T, dir string) map[string]bool {
+	t.Helper()
+	got := make(map[string]bool)
+	subs, err := os.ReadDir(dir)
+	must(t, err)
+	for _, s := range subs {
+		if !s.IsDir() || len(s.Name()) != 2 {
+			continue
+		}
+		files, err := os.ReadDir(filepath.Join(dir, s.Name()))
+		must(t, err)
+		for _, f := range files {
+			got[s.Name()+"/"+f.Name()] = true
+		}
+	}
+	return got
+}
+
+// TestASecondArmWithTheSameGOCACHEBuildsNothingNew: arm of a fresh clone builds the pinned hatch in the caller's
+// absolute GOCACHE, and arm of a second fresh clone with that GOCACHE finds every action there, so go's cache gains no
+// entry. It is read from the cache's entries, never from the time.
+func TestASecondArmWithTheSameGOCACHEBuildsNothingNew(t *testing.T) {
+	t.Parallel()
+	fx := hatchProxy(t, "v0.99.20", "the shared cache")
+	cache := t.TempDir()
+	env := setEnv(libEnv(fx), "GOCACHE="+cache)
+	first := libTree(t, "v0.99.20", fx)
+	if code, out := hookRun(t, first, env, "", "arm"); code != exitDone {
+		t.Fatalf("the first arm: exit %d:\n%s", code, out)
+	}
+	built := cacheEntries(t, cache)
+	if len(built) == 0 {
+		t.Fatal("the first arm wrote nothing into the caller's GOCACHE: it built in another cache")
+	}
+	second := libTree(t, "v0.99.20", fx)
+	if code, out := hookRun(t, second, env, "", "arm"); code != exitDone {
+		t.Fatalf("the second arm: exit %d:\n%s", code, out)
+	}
+	if got := hatchSays(t, second); got != "hatch of the shared cache" {
+		t.Errorf("the second clone's hatch says %q, want the pin's", got)
+	}
+	var added []string
+	for e := range cacheEntries(t, cache) {
+		if !built[e] {
+			added = append(added, e)
+		}
+	}
+	if len(added) > 0 {
+		slices.Sort(added)
+		t.Errorf("the second arm built %d cache entries the first had not: %v", len(added), added)
+	}
+}
+
+// TestArmLeavesARelativeGOCACHEOut: a relative GOCACHE is not given to the build, which go would refuse as not an
+// absolute path, so arm builds with go's default cache and installs the pin.
+func TestArmLeavesARelativeGOCACHEOut(t *testing.T) {
+	t.Parallel()
+	fx := hatchProxy(t, "v0.99.21", "a relative cache")
+	top := libTree(t, "v0.99.21", fx)
+	if code, out := hookRun(t, top, setEnv(libEnv(fx), "GOCACHE=relative-cache"), "", "arm"); code != exitDone {
+		t.Fatalf("arm: exit %d:\n%s", code, out)
+	}
+	if got := hatchSays(t, top); got != "hatch of a relative cache" {
+		t.Errorf("the installed hatch says %q, want the pin's", got)
+	}
+}
+
+// TestKeptCacheIsAnAbsoluteGOCACHEOutsideAWorkTreeAlone: arm keeps GOCACHE when every spelling of it is an absolute
+// path and the folder is in no git work tree, and only then: none, an empty one, a relative one, an absolute one beside
+// a relative spelling, and an absolute one in a work tree (existing or not yet made) each keep nothing.
+func TestKeptCacheIsAnAbsoluteGOCACHEOutsideAWorkTreeAlone(t *testing.T) {
+	t.Parallel()
+	abs := t.TempDir()
+	tree := t.TempDir()
+	gittest.Init(t, tree, "-b", "main")
+	g, err := gitrun.Open(readTimeout, readMaxBytes)
+	must(t, err)
+	a := &arming{git: g}
+	for name, tc := range map[string]struct {
+		environ []string
+		want    []string
+	}{
+		"none":                   {environ: []string{"PATH=x"}},
+		"empty":                  {environ: []string{"GOCACHE="}},
+		"relative":               {environ: []string{"GOCACHE=relative-cache"}},
+		"absolute and relative":  {environ: []string{"GOCACHE=" + abs, "gocache=relative-cache"}},
+		"absolute":               {environ: []string{"GOCACHE=" + abs}, want: []string{"GOCACHE"}},
+		"absolute, not made yet": {environ: []string{"GOCACHE=" + filepath.Join(abs, "new", "cache")}, want: []string{"GOCACHE"}},
+		"absolute in both cases": {environ: []string{"GOCACHE=" + abs, "GoCache=" + abs}, want: []string{"GOCACHE"}},
+		"in a work tree":         {environ: []string{"GOCACHE=" + filepath.Join(tree, "cache")}},
+		"in a work tree, new":    {environ: []string{"GOCACHE=" + filepath.Join(tree, "a", "b", "cache")}},
+		"in one beside a good":   {environ: []string{"GOCACHE=" + abs, "gocache=" + filepath.Join(tree, "cache")}},
+	} {
+		if got := a.keptCache(t.Context(), tc.environ); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: keptCache = %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+// TestASecondArmInAnotherHOMEBuildsNothingNew: go keys a package outside GOROOT by its folder unless -trimpath is set,
+// and the pinned hatch's packages compile from the module cache under HOME. A second arm with the same GOCACHE and
+// another HOME, as go-testkit's Isolate gives each test binary, finds every action all the same. It is read from the
+// cache's entries, never from the time.
+func TestASecondArmInAnotherHOMEBuildsNothingNew(t *testing.T) {
+	t.Parallel()
+	fx := hatchProxy(t, "v0.99.22", "another home")
+	cache := t.TempDir()
+	home := func() string {
+		h := t.TempDir()
+		// go's module cache is read-only: the folder is made removable before TempDir's own cleanup runs.
+		t.Cleanup(func() {
+			_ = filepath.WalkDir(h, func(p string, d fs.DirEntry, err error) error {
+				if err == nil && d.IsDir() {
+					_ = os.Chmod(p, 0o755)
+				}
+				return nil
+			})
+		})
+		return h
+	}
+	env := func(h string) []string {
+		return setEnv(libEnv(fx), "GOCACHE="+cache, "HOME="+h, "USERPROFILE="+h, "XDG_CACHE_HOME="+filepath.Join(h, ".cache"), "LOCALAPPDATA="+filepath.Join(h, "local"))
+	}
+	first := libTree(t, "v0.99.22", fx)
+	if code, out := hookRun(t, first, env(home()), "", "arm"); code != exitDone {
+		t.Fatalf("the first arm: exit %d:\n%s", code, out)
+	}
+	built := cacheEntries(t, cache)
+	if len(built) == 0 {
+		t.Fatal("the first arm wrote nothing into the caller's GOCACHE")
+	}
+	second := libTree(t, "v0.99.22", fx)
+	if code, out := hookRun(t, second, env(home()), "", "arm"); code != exitDone {
+		t.Fatalf("the second arm: exit %d:\n%s", code, out)
+	}
+	// go's index of a module's source files is keyed by the module's folder, with or without -trimpath, and holds no
+	// compiled code: it and the action that names it are not what the guard counts.
+	var added, indexes []string
+	for e := range cacheEntries(t, cache) {
+		if built[e] {
+			continue
+		}
+		added = append(added, e)
+		if strings.HasSuffix(e, "-d") && bytes.HasPrefix(mustRead(t, filepath.Join(cache, e)), []byte("go index v")) {
+			indexes = append(indexes, strings.TrimSuffix(filepath.Base(e), "-d"))
+		}
+	}
+	added = slices.DeleteFunc(added, func(e string) bool {
+		if strings.HasSuffix(e, "-d") {
+			return slices.Contains(indexes, strings.TrimSuffix(filepath.Base(e), "-d"))
+		}
+		body := mustRead(t, filepath.Join(cache, e))
+		return slices.ContainsFunc(indexes, func(id string) bool { return bytes.Contains(body, []byte(id)) })
+	})
+	if len(added) > 0 {
+		slices.Sort(added)
+		t.Errorf("the second arm, in another HOME, built %d cache entries the first had not: %v", len(added), added)
+	}
+}
+
+// TestArmLeavesAGOCACHEInAWorkTreeOut: a GOCACHE in a git work tree, which a checkout could write, is not given to the
+// build, so arm builds in go's default cache, leaves that folder empty, and installs the pin.
+func TestArmLeavesAGOCACHEInAWorkTreeOut(t *testing.T) {
+	t.Parallel()
+	fx := hatchProxy(t, "v0.99.23", "a cache in a work tree")
+	top := libTree(t, "v0.99.23", fx)
+	cache := filepath.Join(top, "gocache")
+	if code, out := hookRun(t, top, setEnv(libEnv(fx), "GOCACHE="+cache), "", "arm"); code != exitDone {
+		t.Fatalf("arm: exit %d:\n%s", code, out)
+	}
+	if got := hatchSays(t, top); got != "hatch of a cache in a work tree" {
+		t.Errorf("the installed hatch says %q, want the pin's", got)
+	}
+	if exists(cache) {
+		t.Errorf("arm built into %s, a folder in the work tree", cache)
+	}
 }

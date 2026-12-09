@@ -59,7 +59,7 @@ func (a *arming) buildRef(ctx context.Context) ([]hookFile, error) {
 	if err := untar(tarball.Bytes(), src); err != nil {
 		return nil, fmt.Errorf("%s cannot be unpacked: %w", a.commit, err)
 	}
-	env, err := allowed(ctx, a.environ, nil)
+	env, err := allowed(ctx, a.environ, a.keptCache(ctx, a.environ))
 	if err != nil {
 		return nil, err
 	}
@@ -73,6 +73,45 @@ func (a *arming) buildRef(ctx context.Context) ([]hookFile, error) {
 	return []hookFile{{name: binaryName(), exec: true, body: body}, {name: shaName, body: []byte(a.commit + "\n")}}, nil
 }
 
+// keptCache is the keep list of arm's builds: GOCACHE when the caller sets it, every spelling of it in environ is an
+// absolute path, and it is in no git work tree, so a second arm finds what the first built in go's own build cache.
+// go takes a cached output after comparing its size alone and reads no go.sum for a package that hits, so the folder
+// is trusted as stored, as the caller's environment is (it names PATH and HOME too): it is kept only where nothing
+// less trusted than the caller writes, and a folder in a work tree, which a checkout could write, is left out as
+// globalFile refuses a global config there. So is a relative or empty GOCACHE, and go takes its default under the home.
+// GOMODCACHE is never kept: go.sum stays the only trust root of a module's content.
+func (a *arming) keptCache(ctx context.Context, environ []string) []string {
+	found := ""
+	for _, kv := range environ {
+		k, v, _ := strings.Cut(kv, "=")
+		if !strings.EqualFold(k, "GOCACHE") {
+			continue
+		}
+		if !filepath.IsAbs(v) {
+			return nil
+		}
+		found = v
+	}
+	if found == "" || a.inWorkTree(ctx, found) {
+		return nil
+	}
+	return []string{"GOCACHE"}
+}
+
+// inWorkTree is whether dir, or the first folder above it that exists, is in a git work tree. A look that cannot tell
+// is a yes.
+func (a *arming) inWorkTree(ctx context.Context, dir string) bool {
+	for p := filepath.Clean(dir); ; p = filepath.Dir(p) {
+		if _, err := os.Stat(p); err == nil {
+			top, err := a.workTreeOf(ctx, p)
+			return err != nil || top != ""
+		}
+		if filepath.Dir(p) == p {
+			return true
+		}
+	}
+}
+
 // goBuild builds the package into out with the go the env's PATH finds, in dir, and returns the program's bytes.
 func (a *arming) goBuild(ctx context.Context, dir string, env []string, out, pkg string) ([]byte, error) {
 	goPath, err := lookGo(env)
@@ -81,7 +120,7 @@ func (a *arming) goBuild(ctx context.Context, dir string, env []string, out, pkg
 	}
 	b, err := proc.Run(ctx, proc.Cmd{
 		Path:      goPath,
-		Args:      []string{"build", "-mod=readonly", "-o", out, pkg},
+		Args:      []string{"build", "-trimpath", "-mod=readonly", "-o", out, pkg},
 		Dir:       dir,
 		Env:       env,
 		Timeout:   buildTimeout,
