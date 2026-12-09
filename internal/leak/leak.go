@@ -644,13 +644,16 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 			found = append(found, fmt.Sprintf("%s%s, line %d: %s", c.where, files[h.file], h.line, h.cls.what))
 		}
 	}
+	base, err := r.exemptions()
+	if err != nil {
+		return 0, nil, nil, err
+	}
 	var left []leftOut
 	for _, e := range ex {
 		place := c.where + e.path
 		if i := slices.Index(files, e.path); i >= 0 && named[i] {
 			place = fmt.Sprintf("%sfile %d of the diff", c.where, i+1)
 		}
-		base, _ := r.exemptions()
 		left = append(left, leftOut{e, place, !slices.Contains(base, e)})
 	}
 	return len(files), found, left, nil
