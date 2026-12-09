@@ -214,12 +214,41 @@ func TestJSONHoldsEverySampleTheRunPrinted(t *testing.T) {
 	}
 }
 
-// go-proc samples as the run starts, so a program that ends at once still has one sample.
-func TestAProgramThatEndsAtOnceStillHasASample(t *testing.T) {
+// go-proc samples as the run starts, but a program that ends at once may be gone before that sample reads a figure
+// for it, or before the sample is taken at all. Either answer is whole: exit 0 with a first sample that holds a
+// figure, or exit 2 saying the set could not be read, with the first sample's own line when one was taken. Never
+// exit 0 with no sample, nor exit 2 without the reason.
+//
+// What it costs when this fails: a program that ends at once is either a run peak calls read when no figure was, or
+// a refusal that does not say why. (The test asserted exit 0 and failed on one run in a few hundred, as
+// seen on ubuntu-24.04-arm.)
+func TestAProgramThatEndsAtOnceIsReadOrSaysItCould(t *testing.T) {
 	prog := program(t, 0, 0, 0)
-	code, errs := peaked(t, t.Context(), prog, "--every", "30s")
-	if code != 0 || !strings.Contains(errs, "hatch peak: sample 1 ") {
-		t.Fatalf("exit %d, want 0 and a first sample:\n%s", code, errs)
+	for range 40 {
+		code, errs := peaked(t, t.Context(), prog, "--every", "30s")
+		read := code == 0 && strings.Contains(errs, "hatch peak: sample 1 ") && strings.Contains(errs, "hatch peak: peak ")
+		unread := code == 2 && strings.Contains(errs, "hatch peak: the set could not be read: no sample holds a figure for any process")
+		if !read && !unread {
+			t.Fatalf("exit %d, want 0 with a first sample and a peak, or 2 with the set could not be read:\n%s", code, errs)
+		}
+	}
+}
+
+// A sample that was taken and holds no process is a run that could not be read, and its text still prints that sample.
+func TestASampleOfNoProcessIsPrintedAndTheRunIsUnread(t *testing.T) {
+	res := proc.Result{}
+	res.Memory.Samples = []proc.MemorySample{{At: time.Now()}}
+	r := summarize(res, map[int]string{}, config{}, "")
+	if !r.unread {
+		t.Fatalf("a sample with no process is read, text:\n%s", r.text())
+	}
+	for _, want := range []string{"hatch peak: sample 1 ", "0.0 MiB in 0 processes", "the set could not be read"} {
+		if !strings.Contains(r.text(), want) {
+			t.Errorf("the text lacks %q:\n%s", want, r.text())
+		}
+	}
+	if strings.Contains(r.text(), "give a smaller --every") {
+		t.Errorf("a run that took a sample is told its program ended before the first one:\n%s", r.text())
 	}
 }
 

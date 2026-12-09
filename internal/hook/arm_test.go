@@ -844,3 +844,78 @@ func TestArmWithAHatchThatDoesNotBuildInstallsNothing(t *testing.T) {
 		t.Errorf("an install was made for a hatch that does not build")
 	}
 }
+
+// TestAnInstallOfANewerHatchIsNamedNotReadAsStray: arm records the version of the hatch that armed the clone. An
+// older hatch's armed that finds a newer version beside a name it does not know says which hatch armed the clone and
+// which this is, and its arm refuses to write over that install with the same words, so the two stop fighting. A name
+// nobody's version explains, in an install of this hatch or an older one, is still a stray hook.
+func TestAnInstallOfANewerHatchIsNamedNotReadAsStray(t *testing.T) {
+	t.Parallel()
+	plant := func(t *testing.T, version string, files ...string) (top, at string) {
+		t.Helper()
+		top = armTree(t)
+		if code, out := hookRun(t, top, baseEnv(), "", "arm"); code != exitDone {
+			t.Fatalf("arm: exit %d:\n%s", code, out)
+		}
+		at = installedOf(t, top)
+		if got := string(mustRead(t, filepath.Join(at, versionName))); got != selfVersion()+"\n" {
+			t.Fatalf("arm recorded the version %q, want %q", got, selfVersion()+"\n")
+		}
+		if version != "" {
+			must(t, os.WriteFile(filepath.Join(at, versionName), []byte(version+"\n"), 0o644))
+		}
+		for _, f := range files {
+			must(t, os.WriteFile(filepath.Join(at, f), []byte("future\n"), 0o644))
+		}
+		return top, at
+	}
+	t.Run("a newer install's file is named", func(t *testing.T) {
+		t.Parallel()
+		top, _ := plant(t, "v9.0.0", "hatch.future")
+		code, out := hookRun(t, top, baseEnv(), "", "armed")
+		want := "armed by hatch v9.0.0, this is " + selfVersion()
+		if code != exitNotArmed || !strings.Contains(out, want) || strings.Contains(out, "does not hold it") {
+			t.Errorf("armed: exit %d, want %d and %q, and no stray hook:\n%s", code, exitNotArmed, want, out)
+		}
+	})
+	t.Run("arm refuses to write over a newer install", func(t *testing.T) {
+		t.Parallel()
+		top, at := plant(t, "v9.0.0", "hatch.future")
+		code, out := hookRun(t, top, baseEnv(), "", "arm")
+		want := "armed by hatch v9.0.0, this is " + selfVersion()
+		if code != exitRefused || !strings.Contains(out, want) {
+			t.Errorf("arm: exit %d, want %d and %q:\n%s", code, exitRefused, want, out)
+		}
+		if got := string(mustRead(t, filepath.Join(at, versionName))); got != "v9.0.0\n" {
+			t.Errorf("arm wrote over the newer install: its version is now %q", got)
+		}
+		if !exists(filepath.Join(at, "hatch.future")) {
+			t.Error("arm wrote over the newer install: its file is gone")
+		}
+	})
+	t.Run("a stray in an install of this hatch is a stray", func(t *testing.T) {
+		t.Parallel()
+		top, _ := plant(t, "", "post-checkout")
+		code, out := hookRun(t, top, baseEnv(), "", "armed")
+		if code != exitNotArmed || !strings.Contains(out, "/post-checkout is installed, and refs/remotes/origin/main does not hold it") || strings.Contains(out, "armed by hatch") {
+			t.Errorf("armed: exit %d, want %d and a stray hook:\n%s", code, exitNotArmed, out)
+		}
+	})
+	t.Run("a stray in an older install is a stray, and arm replaces that install", func(t *testing.T) {
+		t.Parallel()
+		top, at := plant(t, "v0.1.0", "post-checkout")
+		code, out := hookRun(t, top, baseEnv(), "", "armed")
+		if code != exitNotArmed || !strings.Contains(out, "does not hold it") || strings.Contains(out, "armed by hatch") {
+			t.Errorf("armed: exit %d, want %d and a stray hook:\n%s", code, exitNotArmed, out)
+		}
+		if code, out := hookRun(t, top, baseEnv(), "", "arm"); code != exitDone {
+			t.Fatalf("arm over an older install: exit %d:\n%s", code, out)
+		}
+		if got := string(mustRead(t, filepath.Join(at, versionName))); got != selfVersion()+"\n" {
+			t.Errorf("the install's version is %q after arm, want %q", got, selfVersion()+"\n")
+		}
+		if code, out := hookRun(t, top, baseEnv(), "", "armed"); code != exitDone {
+			t.Errorf("armed after arm: exit %d:\n%s", code, out)
+		}
+	})
+}
