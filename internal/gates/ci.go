@@ -21,14 +21,14 @@ const (
 
 // timed are the exempt step's time figures: run without -race, as a time under it says nothing of the
 // hook's, and gating nothing.
-var timed = []string{
+var timed = []string{ //nolint:gochecknoglobals // a fixed list of test names
 	"TestTheExemptStepTimeOnSixteenMiB",
 	"TestTheExemptStepTimeOnOneBlobOf6Dot5MB",
 	"TestTheExemptStepTimeOnEighteenBlobsOf6Dot5MB",
 }
 
 // parity are the tests that read the shared public-text folder, which test.yml's checks job runs with it.
-var parity = []string{
+var parity = []string{ //nolint:gochecknoglobals // a fixed list of test names
 	"TestThePatternsAreTheSharedFilesAtThePinnedCommit",
 	"TestTheGoScannerFindsWhatTheSharedCheckFinds",
 }
@@ -38,22 +38,22 @@ var parity = []string{
 // CI_TEST_JSON for the job's count step, which is red on any failure and any skip. On Linux the root-only
 // row then runs as root and must pass. The exempt step's times are printed last and gate nothing.
 func ciRun(ctx context.Context, stdout, stderr io.Writer) int {
-	events := os.Getenv("CI_TEST_JSON")
+	events := os.Getenv("CI_TEST_JSON") //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
 	if events == "" {
-		fmt.Fprintln(stderr, "gates: ci: CI_TEST_JSON is not set: go-lib.yml sets it")
+		say(stderr, "gates: ci: CI_TEST_JSON is not set: go-lib.yml sets it")
 		return exitUsage
 	}
-	runner := os.Getenv("RUNNER_OS")
+	runner := os.Getenv("RUNNER_OS") //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
 	if err := wholeHistory(ctx, stdout, stderr); err != nil {
-		fmt.Fprintf(stderr, "gates: ci: %v\n", err)
+		say(stderr, "gates: ci: %v", err)
 		return exitRed
 	}
-	f, err := os.OpenFile(filepath.Clean(events), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(filepath.Clean(events), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // a file CI or this gate named
 	if err != nil {
-		fmt.Fprintf(stderr, "gates: ci: %v\n", err)
+		say(stderr, "gates: ci: %v", err)
 		return exitRed
 	}
-	defer func() { _ = f.Close() }()
+	defer f.Close() //nolint:errcheck // every write was a whole line, already made
 
 	status := exitOK
 	// Each name left out with -skip must be a real test, so a rename cannot drop one unseen. The root
@@ -67,7 +67,7 @@ func ciRun(ctx context.Context, stdout, stderr io.Writer) int {
 		}
 	}
 
-	timeout := os.Getenv("CI_TEST_TIMEOUT")
+	timeout := os.Getenv("CI_TEST_TIMEOUT") //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
 	if timeout == "" {
 		timeout = "10m"
 	}
@@ -79,7 +79,7 @@ func ciRun(ctx context.Context, stdout, stderr io.Writer) int {
 		args = append(args, "-race")
 		env = []string{"CGO_ENABLED=1"}
 	}
-	pkgs := strings.Fields(os.Getenv("CI_PKGS"))
+	pkgs := strings.Fields(os.Getenv("CI_PKGS")) //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
 	if len(pkgs) == 0 {
 		pkgs = []string{"./..."}
 	}
@@ -128,16 +128,16 @@ func named(ctx context.Context, pkg, name string, stderr io.Writer) bool {
 			}
 		}
 	}
-	fmt.Fprintf(stderr, "::error::-skip names %s, which %s does not have\n", name, pkg)
+	say(stderr, "::error::-skip names %s, which %s does not have", name, pkg)
 	return false
 }
 
 // asRoot runs the root-only row under sudo, from a test binary built first, appends its events, and is red
 // unless that row has a pass event of its own.
 func asRoot(ctx context.Context, events string, f, stdout, stderr io.Writer) int {
-	dir, err := os.MkdirTemp(os.Getenv("RUNNER_TEMP"), "names")
+	dir, err := os.MkdirTemp(os.Getenv("RUNNER_TEMP"), "names") //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
 	if err != nil {
-		fmt.Fprintf(stderr, "gates: ci: %v\n", err)
+		say(stderr, "gates: ci: %v", err)
 		return exitRed
 	}
 	bin := filepath.Join(dir, "names.test")
@@ -147,17 +147,17 @@ func asRoot(ctx context.Context, events string, f, stdout, stderr io.Writer) int
 	}
 	code, err = start(ctx, "go", filepath.Join("internal", "names"), nil, 10*time.Minute, f, stderr,
 		"tool", "test2json", "-p", rootPackage,
-		"sudo", "-E", "env", "PATH="+os.Getenv("PATH"), bin,
+		"sudo", "-E", "env", "PATH="+os.Getenv("PATH"), bin, //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
 		"-test.v=test2json", "-test.count=1", "-test.run=^"+rootTest+"$")
 	status := finish(code, err, stderr)
 	passed, err := passes(events, rootTest)
 	if err != nil {
-		fmt.Fprintf(stderr, "gates: ci: %v\n", err)
+		say(stderr, "gates: ci: %v", err)
 		return exitRed
 	}
-	fmt.Fprintf(stdout, "root row: %d pass\n", passed)
+	say(stdout, "root row: %d pass", passed)
 	if passed != 1 {
-		fmt.Fprintf(stderr, "::error::%s has no pass event\n", rootTest)
+		say(stderr, "::error::%s has no pass event", rootTest)
 		return exitRed
 	}
 	return status
@@ -165,11 +165,11 @@ func asRoot(ctx context.Context, events string, f, stdout, stderr io.Writer) int
 
 // passes counts the pass events of the test called name in the go test -json file at path.
 func passes(path, name string) (int, error) {
-	f, err := os.Open(filepath.Clean(path))
+	f, err := os.Open(filepath.Clean(path)) //nolint:gosec // a file CI or this gate named
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("the test events: %w", err)
 	}
-	defer func() { _ = f.Close() }()
+	defer f.Close() //nolint:errcheck // read only
 	n := 0
 	lines := bufio.NewScanner(f)
 	lines.Buffer(nil, 1<<24)
@@ -179,7 +179,10 @@ func passes(path, name string) (int, error) {
 			n++
 		}
 	}
-	return n, lines.Err()
+	if err := lines.Err(); err != nil {
+		return 0, fmt.Errorf("the test events: %w", err)
+	}
+	return n, nil
 }
 
 // exemptTimes prints the exempt step's time figures, for the pull request to state, and copies them to the
@@ -189,21 +192,27 @@ func exemptTimes(ctx context.Context, stdout, stderr io.Writer) {
 	code, err := start(ctx, "go", "", nil, 15*time.Minute, io.MultiWriter(stdout, &out), stderr,
 		"test", "-count=1", "-v", "-run", "^TestTheExemptStepTimeOn", "./internal/leak")
 	if err != nil || code != 0 {
-		fmt.Fprintf(stderr, "gates: ci: the exempt step's times did not run clean: exit %d: %v (gates nothing)\n", code, err)
+		say(stderr, "gates: ci: the exempt step's times did not run clean: exit %d: %v (gates nothing)", code, err)
 	}
-	summary := os.Getenv("GITHUB_STEP_SUMMARY")
+	summary := os.Getenv("GITHUB_STEP_SUMMARY") //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
 	if summary == "" {
 		return
 	}
-	f, err := os.OpenFile(filepath.Clean(summary), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(filepath.Clean(summary), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // a file CI or this gate named
 	if err != nil {
-		fmt.Fprintf(stderr, "gates: ci: %v\n", err)
+		say(stderr, "gates: ci: %v", err)
 		return
 	}
-	defer func() { _ = f.Close() }()
+	defer f.Close() //nolint:errcheck // every write was a whole line, already made
 	for line := range strings.Lines(out.String()) {
 		if strings.Contains(line, "hatch exempt timing") {
-			_, _ = io.WriteString(f, line)
+			say(f, "%s", strings.TrimSuffix(line, "\n"))
 		}
 	}
+}
+
+// say writes one line of the gate's own report. A write to the job's log or summary that fails has nowhere
+// to be told.
+func say(w io.Writer, format string, a ...any) {
+	fmt.Fprintf(w, format+"\n", a...) //nolint:errcheck // as above
 }
