@@ -130,7 +130,7 @@ func TestScopeReadsALongFileListAsAShortOne(t *testing.T) {
 	t.Parallel()
 	bash, err := exec.LookPath("bash")
 	if err != nil {
-		t.Skip("bash is not on PATH")
+		t.Fatal("bash is not on PATH:", err)
 	}
 	script := scopeScript(t)
 	var changes strings.Builder
@@ -150,7 +150,7 @@ func TestScopeReadsALongFileListAsAShortOne(t *testing.T) {
 			bin := t.TempDir()
 			write(t, bin, "files", c.files)
 			// The stand-in answers git diff with the list and nothing else.
-			if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\ncat \"$(dirname \"$0\")/files\"\n"), 0o700); err != nil { //nolint:gosec // a script the test runs
+			if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\ncat \"$(dirname \"$0\")/files\"\n"), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			out := filepath.Join(t.TempDir(), "output")
