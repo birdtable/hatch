@@ -80,6 +80,14 @@ func TestScopeRunsTheTestsForARenameOutOfCodeIntoTheChangelog(t *testing.T) {
 			write(t, dir, ".changes/unreleased/Fixed-1.yaml", "kind: Fixed\n")
 			write(t, dir, "CHANGELOG.md", "# Changelog\n\nmore\n")
 		}, "false"},
+		{"only an svg under docs/mark/", func(t *testing.T, dir string) { write(t, dir, "docs/mark/x.svg", "<svg/>\n") }, "false"},
+		{"only a png at the root", func(t *testing.T, dir string) { write(t, dir, "x.png", "png\n") }, "false"},
+		{"an svg under testdata/", func(t *testing.T, dir string) { write(t, dir, "ui/testdata/x.svg", "<svg/>\n") }, "true"},
+		{"an svg and a go file", func(t *testing.T, dir string) {
+			write(t, dir, "docs/mark/x.svg", "<svg/>\n")
+			write(t, dir, "b.go", "package b\n")
+		}, "true"},
+		{"a markdown file under docs/", func(t *testing.T, dir string) { write(t, dir, "docs/x.md", "text\n") }, "true"},
 		{"a code file", func(t *testing.T, dir string) { write(t, dir, "b.go", "package b\n") }, "true"},
 		{"a code file renamed into .changes/", func(t *testing.T, dir string) {
 			gitIn(t, dir, "mv", "a.go", ".changes/a.go")
