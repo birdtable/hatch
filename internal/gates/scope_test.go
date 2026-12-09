@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/birdtable/go-proc/proc"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -40,13 +42,16 @@ func scopeScript(t *testing.T) string {
 // gitIn runs git in dir with a bare environment and the identity a commit needs.
 func gitIn(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(),
+	path, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git is not on PATH")
+	}
+	env := append(os.Environ(),
 		"GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+	res, err := proc.Run(t.Context(), proc.Cmd{Path: path, Args: args, Dir: dir, Env: env, Timeout: time.Minute, MaxOutput: 1 << 20, Drain: proc.DefaultDrain})
+	if err != nil || res.Code != 0 {
+		t.Fatalf("git %s: %v, exit %d\n%s%s", strings.Join(args, " "), err, res.Code, res.Stdout, res.Stderr)
 	}
 }
 
@@ -98,11 +103,10 @@ func TestScopeRunsTheTestsForARenameOutOfCodeIntoTheChangelog(t *testing.T) {
 			gitIn(t, dir, "switch", "-q", "main")
 			gitIn(t, dir, "merge", "-q", "--no-ff", "-m", "merge", "pr")
 			out := filepath.Join(t.TempDir(), "output")
-			cmd := exec.Command(bash, "-c", script)
-			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "EVENT=pull_request", "GITHUB_OUTPUT="+out)
-			if b, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("the scope script: %v\n%s", err, b)
+			res, err := proc.Run(t.Context(), proc.Cmd{Path: bash, Args: []string{"-c", script}, Dir: dir,
+				Env: append(os.Environ(), "EVENT=pull_request", "GITHUB_OUTPUT="+out), Timeout: time.Minute, MaxOutput: 1 << 20, Drain: proc.DefaultDrain})
+			if err != nil || res.Code != 0 {
+				t.Fatalf("the scope script: %v, exit %d\n%s%s", err, res.Code, res.Stdout, res.Stderr)
 			}
 			got, err := os.ReadFile(out)
 			if err != nil {
