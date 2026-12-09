@@ -1,0 +1,7 @@
+rulebook: gragas-rules
+source: https://github.com/birdtable/rulebook.git
+parts: [go, cli, code, tests, arch, gates, supply]
+kinds: [library]
+format: 3
+version: 1.1.0
+content_hash: t2:9779f8ea80da16ee8948948c36686a6af56324649ef62ec4c4209522159b21e6
