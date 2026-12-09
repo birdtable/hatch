@@ -48,7 +48,8 @@ jobs:
             # The pull request's merge commit against its first parent, main: exactly what the pull request changes.
             # --no-renames names both sides of a rename, so a code file moved under .changes/ still counts as code.
             files=$(git diff --no-renames --name-only HEAD^1 HEAD) || files=
-            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^(CHANGELOG\.md|\.changes/.+)$'; then
+            # A here-string, not a pipe: under pipefail, grep -q exits at the first code path and printf dies of SIGPIPE on a long list.
+            if [ -n "$files" ] && ! grep -qvE '^(CHANGELOG\.md|\.changes/.+)$' <<<"$files"; then
               code=false
             fi
           fi
@@ -198,6 +199,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # issues.new-from-rev in .golangci.yml reads the history for that commit.
+          fetch-depth: 0
       # Go from go.mod, and the module and build cache, which main's dispatch alone saves (the save
       # step that ends this job); every other run reads it.
       - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0
@@ -281,6 +284,19 @@ jobs:
             echo "::error::a parity test skipped or did not run"
             exit 1
           fi
+      # What gragas check finds against the rulebook .gragas/pin.yaml names, pinned in tools/gragas.mod. It
+      # runs after a red step above too, so one run gives every list. gragas reads the pinned rulebook
+      # through the git its settings file names by absolute path.
+      - name: gragas check
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          GOPROXY: https://proxy.golang.org
+        run: |
+          mkdir -p "$HOME/.config/gragas"
+          printf 'version: 1\nprograms:\n  git: %s\n' "$(command -v git)" > "$HOME/.config/gragas/settings.yaml"
+          go tool -modfile=tools/gragas.mod gragas fetch --apply
+          go tool -modfile=tools/gragas.mod gragas check --plain
       # Saves the cache only on main's dispatch at its own commit; any other run reads it alone.
       - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0
 
