@@ -63,7 +63,8 @@ var (
 	private  = "zork" + "mid"
 )
 
-// An exemption the push itself adds or changes exempts nothing: the list is the base ref's alone.
+// An entry the push itself adds or changes, whose blob was not read clean, exempts nothing: the push is refused
+// and no step names the file as left out.
 //
 // What it costs when this fails: any push writes its own exemption and publishes what public-text refuses.
 func TestAPushedExemptionExemptsNothing(t *testing.T) {
@@ -79,9 +80,12 @@ func TestAPushedExemptionExemptsNothing(t *testing.T) {
 		if got := blobID(t, dir, text); got != id {
 			t.Fatalf("%s: the blob id moved between repositories: %s, %s", name, id, got)
 		}
-		code, out, errb := leak(t, dir, RefsVar+"="+refs)
-		if code != 1 || !strings.Contains(out, "public-text refused") || !strings.Contains(errb, "notes.txt, line 2: a decision id") {
-			t.Errorf("%s: a pushed exemption must exempt nothing: exit %d\nout %s\nerr %s", name, code, out, errb)
+		code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
+		if code != 1 || !strings.Contains(out, "exempt refused") || !strings.Contains(errb, "notes.txt, piece 1 of 1: 1 hits of a decision id") {
+			t.Errorf("%s: a pushed exemption not read clean must exempt nothing: exit %d\nout %s\nerr %s", name, code, out, errb)
+		}
+		if strings.Contains(out, "public-text ok") {
+			t.Errorf("%s: public-text passed a file whose entry was not read clean:\n%s", name, out)
 		}
 		if strings.Contains(out+errb, "left out") {
 			t.Errorf("%s: the run named a pushed exemption as applied:\n%s%s", name, out, errb)
@@ -186,7 +190,7 @@ func TestABaseExemptListThatCannotBeReadIsExit2(t *testing.T) {
 	} {
 		dir, refs := exemptRepo(t, map[string]string{exemptFile: text}, map[string]string{"notes.txt": "fine\n"})
 		code, out, errb := leak(t, dir, RefsVar+"="+refs)
-		if code != 2 || !strings.Contains(errb, "public-text: "+exemptFile+" at refs/remotes/origin/main is refused") {
+		if code != 2 || !strings.Contains(errb, "exempt: "+exemptFile+" at refs/remotes/origin/main is refused") {
 			t.Errorf("%s: exit %d\nout %s\nerr %s", name, code, out, errb)
 		}
 	}
