@@ -67,6 +67,12 @@ tasks:
       - cmd: go tool gates test
         timeout: 29m
 
+  ci:
+    desc: what each test job of birdtable/ci's go-lib.yml runs (test.yml's `task:`), over CI_PKGS, into CI_TEST_JSON
+    cmds:
+      - cmd: go tool gates ci
+        timeout: 15m
+
   second-consumer:
     desc: the second-consumer example runs hatch with values unlike any one project's, and its output follows each value
     cmds:
