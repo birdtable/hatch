@@ -2,6 +2,7 @@ package leak
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
@@ -121,11 +122,22 @@ func (r *runner) exemptRead(_ []span, head, list string) (int, string) {
 	if len(found) > 0 {
 		return exitRefused, fmt.Sprintf("%d entries name no pushed file at their blob id, so they exempt nothing:\n  %s", len(found), strings.Join(found, "\n  "))
 	}
+	pm, err := newMatcher(patterns, false)
+	if err != nil {
+		return exitError, err.Error()
+	}
+	nm, err := newMatcher(names, true)
+	if err != nil {
+		return exitError, err.Error()
+	}
+	// The whole read is bounded by --timeout, the hook's deadline: a read that passes it is exit 2, never a pass.
+	ctx, cancel := context.WithTimeoutCause(r.ctx, r.timeout, fmt.Errorf("--timeout %v passed", r.timeout))
+	defer cancel()
 	var notes []string
 	bad := 0
 	// One entry at a time: each read holds up to about twice blobCap, and no two run at once.
 	for _, e := range pushed {
-		rd, err := r.readBlob(e, idLen, [][]class{patterns, names}, places[e])
+		rd, err := r.readBlob(ctx, e, idLen, []*matcher{pm, nm}, places[e])
 		if err != nil {
 			return exitError, err.Error()
 		}
@@ -177,8 +189,8 @@ type blobRead struct {
 // readBlob streams the blob e names through go-gitrun's BlobTo, under blobCap, and reads it in pieces against
 // each list, hashing the bytes as git does a blob, since BlobTo does not. A blob past the cap, or a read that
 // fails, is an error; place names the entry in it.
-func (r *runner) readBlob(e exemption, idLen int, lists [][]class, place string) (blobRead, error) {
-	size, err := r.git.Size(r.ctx, r.top, e.blob)
+func (r *runner) readBlob(ctx context.Context, e exemption, idLen int, ms []*matcher, place string) (blobRead, error) {
+	size, err := r.git.Size(ctx, r.top, e.blob)
 	if err != nil {
 		return blobRead{}, fmt.Errorf("%s: the size of its blob cannot be read: %v", place, gitrun.Bare(err))
 	}
@@ -188,11 +200,11 @@ func (r *runner) readBlob(e exemption, idLen int, lists [][]class, place string)
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		err := r.git.R.BlobTo(r.ctx, r.top, e.blob, pw, blobCap)
+		err := r.git.R.BlobTo(ctx, r.top, e.blob, pw, blobCap)
 		_ = pw.CloseWithError(err)
 		done <- err
 	}()
-	rd, err := readPieces(pr, size, idLen, lists)
+	rd, err := readPieces(ctx, pr, size, idLen, ms)
 	if err != nil {
 		_ = pr.CloseWithError(err)
 		<-done
@@ -215,7 +227,7 @@ func (r *runner) readBlob(e exemption, idLen int, lists [][]class, place string)
 // more) is cut at pieceSize, and the next then starts with the last pieceOverlap bytes of it: there a match longer
 // than the overlap can escape, and the cut can make a false line start or end, which only adds hits. The id is
 // git's blob id of the bytes read: sha1 or sha256 of "blob <size>\0" and the content, as idLen says.
-func readPieces(src io.Reader, size int64, idLen int, lists [][]class) (blobRead, error) {
+func readPieces(ctx context.Context, src io.Reader, size int64, idLen int, ms []*matcher) (blobRead, error) {
 	var h hash.Hash = sha1.New()
 	if idLen == 64 {
 		h = sha256.New()
@@ -249,11 +261,11 @@ func readPieces(src io.Reader, size int64, idLen int, lists [][]class) (blobRead
 			}
 		}
 		rd.pieces++
-		for _, cs := range lists {
-			hs, serr := scan(cs, string(piece))
-			if serr != nil {
-				return blobRead{}, serr
-			}
+		scanned, serr := scanPiece(ctx, ms, string(piece))
+		if serr != nil {
+			return blobRead{}, serr
+		}
+		for _, hs := range scanned {
 			counts := map[string]int{}
 			var order []string
 			for _, x := range hs {

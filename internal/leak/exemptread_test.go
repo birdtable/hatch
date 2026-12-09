@@ -211,14 +211,31 @@ func TestAPushedEntryWhosePathHoldsANameIsNamedByItsPlace(t *testing.T) {
 
 // The exempt step's time on a 16 MiB blob of short lines, against patterns.json and a names list of 1,000 lines.
 // It runs in CI alone, prints its figure, and is no gate: the pull request states each system's figure against the
-// push hook's 10 s.
-func TestTheExemptStepTimeOnSixteenMiB(t *testing.T) {
+// timeExempt times the exempt step on n entries of size bytes each, read against patterns.json and 1,000 names, and
+// prints the figure. It gates nothing: CI runs it alone, without -race, on each system.
+func timeExempt(t *testing.T, label string, n, size int) {
+	t.Helper()
 	if os.Getenv("CI") == "" {
 		t.Skip("CI alone times this")
 	}
-	big := strings.Repeat(line, blobCap/37)
-	id := probeID(t, big)
-	dir, refs := exemptRepo(t, nil, map[string]string{"p.wasm": big, exemptFile: id + " p.wasm\n"})
+	files := map[string]string{}
+	var entries strings.Builder
+	for k := range n {
+		// Lines of a build's text, one in ten with an address the allow list lets through, each blob its own.
+		var b strings.Builder
+		fmt.Fprintf(&b, "blob %d\n", k)
+		for b.Len() < size {
+			fmt.Fprintf(&b, "%s", line)
+			if b.Len()%10 == 0 {
+				b.WriteString("contact: someone@example.com for /home/someone/x\n")
+			}
+		}
+		name := fmt.Sprintf("p%d.wasm", k)
+		files[name] = b.String()
+		fmt.Fprintf(&entries, "%s %s\n", probeID(t, files[name]), name)
+	}
+	files[exemptFile] = entries.String()
+	dir, refs := exemptRepo(t, nil, files)
 	var names strings.Builder
 	for i := range 1000 {
 		fmt.Fprintf(&names, "synthname%04dq\n", i)
@@ -232,7 +249,7 @@ func TestTheExemptStepTimeOnSixteenMiB(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, errb strings.Builder
-	r := &runner{ctx: t.Context(), git: g, top: dir, stdout: &out, stderr: &errb, timeout: time.Minute, baseRef: "refs/remotes/origin/main"}
+	r := &runner{ctx: t.Context(), git: g, top: dir, stdout: &out, stderr: &errb, timeout: 10 * time.Minute, baseRef: "refs/remotes/origin/main"}
 	spans, head, err := r.spans(refs+":"+topic, r.baseRef, false)
 	if err != nil {
 		t.Fatal(err)
@@ -240,9 +257,20 @@ func TestTheExemptStepTimeOnSixteenMiB(t *testing.T) {
 	start := time.Now()
 	code, note := r.exemptRead(spans, head, list)
 	took := time.Since(start)
-	if code != exitOK || !strings.Contains(note, "read in 17 pieces") {
+	if code != exitOK {
 		t.Fatalf("exit %d: %s\nerr %s", code, note, errb.String())
 	}
-	t.Logf("exempt step: %d bytes in 17 pieces, %d names, %.2f s", len(big), 1000, took.Seconds())
-	fmt.Printf("hatch exempt timing: %.2f s\n", took.Seconds())
+	fmt.Printf("hatch exempt timing: %s, 1,000 names: %.2f s\n", label, took.Seconds())
+}
+
+func TestTheExemptStepTimeOnSixteenMiB(t *testing.T) {
+	timeExempt(t, "1 blob of 16 MiB", 1, blobCap-1<<20)
+}
+
+func TestTheExemptStepTimeOnOneBlobOf6Dot5MB(t *testing.T) {
+	timeExempt(t, "1 blob of 6.5 MB", 1, 6_500_000)
+}
+
+func TestTheExemptStepTimeOnEighteenBlobsOf6Dot5MB(t *testing.T) {
+	timeExempt(t, "18 blobs of 6.5 MB", 18, 6_500_000)
 }

@@ -110,7 +110,14 @@ jobs:
               status=1
             fi
           done
-          go test -json $race -shuffle=on -count=1 -skip '^(TestAListAnotherAccountOwnsIsRefused|TestThePatternsAreTheSharedFilesAtThePinnedCommit|TestTheGoScannerFindsWhatTheSharedCheckFinds)$' ./... > "$events" || status=1
+          # The timing tests are the next step's: they run without -race, as a time under it says nothing of the hook's.
+          for name in TestTheExemptStepTimeOnSixteenMiB TestTheExemptStepTimeOnOneBlobOf6Dot5MB TestTheExemptStepTimeOnEighteenBlobsOf6Dot5MB; do
+            if ! go test -list "^${name}\$" ./internal/leak | grep -x "$name" > /dev/null; then
+              echo "::error::-skip names $name, which no test has"
+              status=1
+            fi
+          done
+          go test -json $race -shuffle=on -count=1 -skip '^(TestTheExemptStepTimeOnSixteenMiB|TestTheExemptStepTimeOnOneBlobOf6Dot5MB|TestTheExemptStepTimeOnEighteenBlobsOf6Dot5MB|TestAListAnotherAccountOwnsIsRefused|TestThePatternsAreTheSharedFilesAtThePinnedCommit|TestTheGoScannerFindsWhatTheSharedCheckFinds)$' ./... > "$events" || status=1
           if [ "$RUNNER_OS" = Linux ]; then
             go test -c $race -o "$RUNNER_TEMP/names.test" ./internal/names || status=1
             (
@@ -121,6 +128,17 @@ jobs:
             ) || status=1
           fi
           exit $status
+      # The exempt step's time on 16 MiB, on one 6.5 MB blob and on 18 of them in one push, each read against patterns.json
+      # and 1,000 names, without -race. It prints the figures for the pull request to state and gates nothing, so a
+      # failure of it does not turn the job red.
+      - name: exempt step time
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          go test -count=1 -v -run '^TestTheExemptStepTimeOn' ./internal/leak | tee "$RUNNER_TEMP/timing.log"
+          grep 'hatch exempt timing' "$RUNNER_TEMP/timing.log" | tr -d '\r' >> "$GITHUB_STEP_SUMMARY" || true
+
       # Counts the passed, failed and skipped tests into the log and the job summary, prints each
       # failed or skipped test's own output, and is red on any failure and on any skip: a test that
       # skips on a runner proves nothing there. The names -skip leaves out never run in the first run,
@@ -143,8 +161,6 @@ jobs:
           line="tests: $passed passed, $failed failed, $skipped skipped (race $GO_TEST_RACE)"
           echo "$line"
           echo "$line" >> "$GITHUB_STEP_SUMMARY"
-          # The exempt step's time on 16 MiB, printed for the pull request to state; it is no gate.
-          jq -R -n -r '[inputs | fromjson? | select(.Action == "output" and (.Output | startswith("hatch exempt timing")))] | .[].Output' "$events" | tr -d '\r' | tee -a "$GITHUB_STEP_SUMMARY"
           # On Linux the root-only row must show a pass event of its own, not only the absence of a skip.
           if [ "$RUNNER_OS" = Linux ]; then
             root=$(jq -R -n '[inputs | fromjson? | select(.Test == "TestAListAnotherAccountOwnsIsRefused" and .Action == "pass")] | length' "$events" | tr -d '\r')

@@ -30,6 +30,7 @@ var matchTimeout = 5 * time.Second
 type class struct {
 	name, what string
 	re         *regexp2.Regexp
+	opts       regexp2.RegexOptions // the options re was compiled with, as the matcher's alternation needs them
 	allow      []*regexp2.Regexp
 	group      int
 }
@@ -90,7 +91,7 @@ func loadClasses(text []byte) ([]class, error) {
 			return nil, fmt.Errorf("patterns: class %s: %w", c.Name, err)
 		}
 		re.MatchTimeout = matchTimeout
-		cl := class{name: c.Name, what: c.What, re: re, group: c.AllowGroup}
+		cl := class{name: c.Name, what: c.What, re: re, opts: opts, group: c.AllowGroup}
 		for _, a := range c.Allow {
 			are, err := regexp2.Compile(a, regexp2.ECMAScript|regexp2.IgnoreCase)
 			if err != nil {
