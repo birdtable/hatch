@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/mark/hatch-banner-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/mark/hatch-banner-light.svg">
-    <img src="docs/mark/hatch-banner-light.svg" width="241" alt="hatch">
+    <img src="docs/mark/hatch-banner-light.svg" width="176" alt="hatch">
   </picture>
 </p>
 
