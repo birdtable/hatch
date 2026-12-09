@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	gg "github.com/birdtable/go-gitrun/gitrun"
@@ -241,6 +242,19 @@ func (g Git) Has(ctx context.Context, dir, expr string) bool {
 func (g Git) Kind(ctx context.Context, dir, obj string) (string, error) {
 	out, err := g.Read(ctx, dir, []string{"cat-file", "-t", "--end-of-options"}, Expr, obj)
 	return strings.TrimSpace(out), err
+}
+
+// Size is the size in bytes of the object obj names in dir.
+func (g Git) Size(ctx context.Context, dir, obj string) (int64, error) {
+	out, err := g.Read(ctx, dir, []string{"cat-file", "-s", "--end-of-options"}, Expr, obj)
+	if err != nil {
+		return 0, err
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("git cat-file -s printed no size for %s", obj)
+	}
+	return n, nil
 }
 
 // Tag is the text of the tag object obj names in dir.

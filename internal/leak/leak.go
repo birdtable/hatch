@@ -3,8 +3,8 @@
 // pre-push gives the task, and runs these steps in order, each printing one line, the first refusal ending
 // the run:
 //
-//	exempt       each .hatch-exempt entry the pushed head adds or changes over the base ref's: its file read from
-//	             the head's archive in overlapping pieces against patterns.json and the names list, and its
+//	exempt       each .hatch-exempt entry the pushed head adds or changes over the base ref's: its blob read raw
+//	             by id with BlobTo, one at a time under 16 MiB, in overlapping pieces against patterns.json and the names list, and its
 //	             bytes hashed to the blob id it names. A clean read exempts the file in this push; anything else
 //	             refuses it
 //	hooks        a change under hooks/ is refused, unless HATCH_ALLOW_HOOKS=1 allows it and names the files; a

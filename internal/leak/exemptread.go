@@ -1,7 +1,6 @@
 package leak
 
 import (
-	"archive/tar"
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
@@ -24,8 +23,11 @@ const (
 	// pattern or name is not at least one byte shorter than this is exit 2, so the overlap is always at least the
 	// longest pattern or name, plus one byte.
 	pieceOverlap = 4 << 10
-	// archiveCap is the most bytes the tar of the pushed head's tree may take: go-gitrun's most for Archive.
-	archiveCap = 64 << 20
+	// blobCap is the most bytes one pushed entry's blob may hold: 16 MiB, go-gitrun's BlobTo limit for each read.
+	// The entries are read one at a time, never in parallel, and BlobTo holds up to about twice its limit with a
+	// reader slower than git, so a read holds about 32 MiB at most. A blob past the cap is exit 2: it is never read,
+	// so it never exempts its file.
+	blobCap = 16 << 20
 )
 
 // pieceHit is the hits of one class in one piece of a blob: what a refusal prints, never the text.
@@ -117,23 +119,20 @@ func (r *runner) exemptRead(_ []span, head, list string) (int, string) {
 	if len(found) > 0 {
 		return exitRefused, fmt.Sprintf("%d entries name no pushed file at their blob id, so they exempt nothing:\n  %s", len(found), strings.Join(found, "\n  "))
 	}
-	reads, err := r.readBlobs(head, pushed, idLen, [][]class{patterns, names})
-	if err != nil {
-		return exitError, err.Error()
-	}
 	var notes []string
 	bad := 0
+	// One entry at a time: each read holds up to about twice blobCap, and no two run at once.
 	for _, e := range pushed {
-		rd, ok := reads[e.path]
-		if !ok || rd.id != e.blob || len(rd.hits) > 0 {
-			bad++
+		rd, err := r.readBlob(e, idLen, [][]class{patterns, names}, places[e])
+		if err != nil {
+			return exitError, err.Error()
 		}
 		switch {
-		case !ok:
-			found = append(found, places[e]+": not in the pushed tree's archive (an export-ignore attribute), so it was not read")
 		case rd.id != e.blob:
-			found = append(found, places[e]+": read as another blob than its entry names (an attribute of the pushed tree changed it on the way out)")
+			bad++
+			found = append(found, places[e]+": read as another blob than its entry names (the object store holds other bytes under its id)")
 		case len(rd.hits) > 0:
+			bad++
 			for _, h := range rd.hits {
 				found = append(found, fmt.Sprintf("%s, piece %d of %d: %d hits of %s", places[e], h.piece, rd.pieces, h.count, h.what))
 			}
@@ -169,58 +168,39 @@ type blobRead struct {
 	hits   []pieceHit
 }
 
-// readBlobs streams the tar of head's tree (go-gitrun's Archive, under archiveCap) and reads each file at an entry's
-// path in pieces against each list, hashing the bytes as git does a blob. A file the archive holds at no listed path
-// is skipped unread. A tree whose tar is past the cap, or a tar that cannot be read, is an error.
-func (r *runner) readBlobs(head string, entries []exemption, idLen int, lists [][]class) (map[string]blobRead, error) {
+// readBlob streams the blob e names through go-gitrun's BlobTo, under blobCap, and reads it in pieces against
+// each list, hashing the bytes as git does a blob, since BlobTo does not. A blob past the cap, or a read that
+// fails, is an error; place names the entry in it.
+func (r *runner) readBlob(e exemption, idLen int, lists [][]class, place string) (blobRead, error) {
+	size, err := r.git.Size(r.ctx, r.top, e.blob)
+	if err != nil {
+		return blobRead{}, fmt.Errorf("%s: the size of its blob cannot be read: %v", place, gitrun.Bare(err))
+	}
+	if size > blobCap {
+		return blobRead{}, fmt.Errorf("%s: its blob is %d bytes, past the %d MiB a pushed %s entry's read may take, so it was not read", place, size, blobCap>>20, exemptFile)
+	}
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		err := r.git.R.Archive(r.ctx, r.top, head, pw, archiveCap)
+		err := r.git.R.BlobTo(r.ctx, r.top, e.blob, pw, blobCap)
 		_ = pw.CloseWithError(err)
 		done <- err
 	}()
-	out, err := readTar(pr, entries, idLen, lists)
+	rd, err := readPieces(pr, size, idLen, lists)
 	if err != nil {
 		_ = pr.CloseWithError(err)
 		<-done
-		return nil, err
+		return blobRead{}, fmt.Errorf("%s: %v", place, err)
 	}
-	// The rest of the tar is read to its end, so Archive finishes and says whether it was whole.
+	// The rest of the stream is read to its end, so BlobTo finishes and says whether the read was whole.
 	_, cerr := io.Copy(io.Discard, pr)
-	if aerr := <-done; aerr != nil || cerr != nil {
-		if aerr == nil {
-			aerr = cerr
+	if berr := <-done; berr != nil || cerr != nil {
+		if berr == nil {
+			berr = cerr
 		}
-		return nil, fmt.Errorf("the pushed tree cannot be read whole within %d MiB, so a pushed %s entry was not read: %v", archiveCap>>20, exemptFile, gitrun.Bare(aerr))
+		return blobRead{}, fmt.Errorf("%s: its blob cannot be read whole: %v", place, gitrun.Bare(berr))
 	}
-	return out, nil
-}
-
-// readTar reads the tar in src, keeping only the regular files at an entry's path.
-func readTar(src io.Reader, entries []exemption, idLen int, lists [][]class) (map[string]blobRead, error) {
-	out := map[string]blobRead{}
-	tr := tar.NewReader(src)
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			return out, nil
-		}
-		if err != nil {
-			return nil, fmt.Errorf("the pushed tree's archive cannot be read: %v", err)
-		}
-		if hdr.Typeflag != tar.TypeReg || !slices.ContainsFunc(entries, func(e exemption) bool { return e.path == hdr.Name }) {
-			continue
-		}
-		if _, dup := out[hdr.Name]; dup {
-			return nil, fmt.Errorf("the pushed tree's archive holds a listed path twice")
-		}
-		rd, err := readPieces(tr, hdr.Size, idLen, lists)
-		if err != nil {
-			return nil, err
-		}
-		out[hdr.Name] = rd
-	}
+	return rd, nil
 }
 
 // readPieces reads size bytes of src in pieces of pieceSize, each after the first starting with the last
@@ -242,7 +222,7 @@ func readPieces(src io.Reader, size int64, idLen int, lists [][]class) (blobRead
 		total += int64(n)
 		h.Write(fresh)
 		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-			return blobRead{}, fmt.Errorf("a pushed %s entry's file cannot be read: %v", exemptFile, err)
+			return blobRead{}, fmt.Errorf("its blob cannot be read: %v", err)
 		}
 		last := err != nil
 		if n == 0 && rd.pieces > 0 {
@@ -273,7 +253,7 @@ func readPieces(src io.Reader, size int64, idLen int, lists [][]class) (blobRead
 		carry = slices.Clone(piece[len(piece)-pieceOverlap:])
 	}
 	if total != size {
-		return blobRead{}, fmt.Errorf("a pushed %s entry's file ended after %d of its %d bytes", exemptFile, total, size)
+		return blobRead{}, fmt.Errorf("its blob ended after %d of its %d bytes", total, size)
 	}
 	rd.id = hex.EncodeToString(h.Sum(nil))
 	return rd, nil

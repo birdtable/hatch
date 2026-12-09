@@ -1,6 +1,10 @@
 package leak
 
 import (
+	"bytes"
+	"compress/zlib"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -102,13 +106,59 @@ func TestAPushedEntryWhoseBlobIDDoesNotMatchIsRefused(t *testing.T) {
 	}
 }
 
-// A file the pushed tree's export-ignore keeps out of the archive is never read, so its entry exempts nothing.
+// A pushed entry reads clean where the repository's configuration names git-lfs's filter, as on GitHub's macOS
+// runners: the read is the raw blob, and no filter runs.
 //
-// What it costs when this fails: an attribute of the push hides its own file from the read.
-func TestAPushedEntryTheArchiveLeavesOutIsRefused(t *testing.T) {
-	dir, refs := exemptRepo(t, nil, map[string]string{"p.wasm": "bytes\n", ".gitattributes": "p.wasm export-ignore\n", exemptFile: probeID(t, "bytes\n") + " p.wasm\n"})
+// What it costs when this fails: every push of an entry, by anyone with git-lfs installed, is exit 2.
+func TestAPushedEntryReadsCleanUnderAGitLFSFilter(t *testing.T) {
+	id := probeID(t, "bytes\n")
+	dir, refs := exemptRepo(t, nil, map[string]string{"p.wasm": "bytes\n", ".gitattributes": "p.wasm filter=lfs\n", exemptFile: id + " p.wasm\n"})
+	// hatch leak runs git with no account's or system's configuration, so the repository's own is where a
+	// filter it would meet is set.
+	git(t, dir, "config", "filter.lfs.smudge", "false")
+	git(t, dir, "config", "filter.lfs.process", "false")
+	git(t, dir, "config", "filter.lfs.required", "true")
 	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
-	if code != 1 || !strings.Contains(errb, "p.wasm: not in the pushed tree's archive") {
+	if !strings.Contains(lineOf(out, "exempt ok"), "p.wasm at blob "+id+" read in 1 pieces") {
+		t.Errorf("exit %d\nout %s\nerr %s", code, out, errb)
+	}
+}
+
+// A pushed entry whose blob is past 16 MiB is exit 2, never read, and exempts nothing.
+//
+// What it costs when this fails: one read holds a blob of any size, or a blob too large to read passes unread.
+func TestAPushedBlobPastSixteenMiBIsExitTwo(t *testing.T) {
+	big := strings.Repeat("abcdefghijklmnopqrstuvwxyz0123456789\n", blobCap/37+1)
+	dir, refs := exemptRepo(t, nil, map[string]string{"p.wasm": big, exemptFile: probeID(t, big) + " p.wasm\n"})
+	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
+	if code != 2 || !strings.Contains(errb, "p.wasm: its blob is "+strconv.Itoa(len(big))+" bytes, past the 16 MiB") || strings.Contains(out, "read clean in this push") {
+		t.Errorf("exit %d\nout %s\nerr %s", code, out, errb)
+	}
+}
+
+// A blob the object store holds other bytes under is refused: hatch hashes what it reads, since BlobTo does not.
+//
+// What it costs when this fails: a store that answers an id with other bytes exempts a file nobody read.
+func TestABlobTheStoreHoldsOtherBytesUnderIsRefused(t *testing.T) {
+	id := probeID(t, "bytes\n")
+	dir, refs := exemptRepo(t, nil, map[string]string{"p.wasm": "bytes\n", exemptFile: id + " p.wasm\n"})
+	var z bytes.Buffer
+	w := zlib.NewWriter(&z)
+	if _, err := w.Write([]byte("blob 6\x00other\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	obj := filepath.Join(dir, ".git", "objects", id[:2], id[2:])
+	if err := os.Chmod(obj, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(obj, z.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
+	if code != 1 || !strings.Contains(errb, "p.wasm: read as another blob than its entry names") || strings.Contains(out, "read clean in this push") {
 		t.Errorf("exit %d\nout %s\nerr %s", code, out, errb)
 	}
 }
