@@ -145,18 +145,27 @@ func TestAFilePastTheCapPassesOnlyWhenExempted(t *testing.T) {
 	}
 }
 
-// An exempted file's path is still read: only its content is left out.
+// An exempted file's path is still read: only its content is left out. A path that is a hit is named in the
+// left-out note by its number in the diff, never printed.
 //
-// What it costs when this fails: an exemption publishes a private name in a path.
+// What it costs when this fails: an exemption publishes a private name in a path, or the note prints it.
 func TestAnExemptedFilesPathIsStillRead(t *testing.T) {
-	p := "plugins/" + decision + "/plugin.wasm"
+	p := "plugins/" + decision + "-" + private + "/plugin.wasm"
 	probe := t.TempDir()
 	gittest.Init(t, probe, "-b", "main")
 	id := blobID(t, probe, "bytes\n")
 	dir, refs := exemptRepo(t, map[string]string{exemptFile: id + " " + p + "\n"}, map[string]string{p: "bytes\n"})
-	code, out, errb := leak(t, dir, RefsVar+"="+refs)
+	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
 	if code != 1 || !strings.Contains(errb, "the path of file 1 of the diff: a decision id") {
 		t.Errorf("the path is read: exit %d\nout %s\nerr %s", code, out, errb)
+	}
+	if !strings.Contains(errb, "file 1 of the diff at blob "+id) {
+		t.Errorf("the left-out note names the file by its number:\nerr %s", errb)
+	}
+	for _, word := range []string{decision, private} {
+		if strings.Contains(out, word) || strings.Contains(errb, word) {
+			t.Errorf("an exempted path that is a hit printed %q:\nout %s\nerr %s", word, out, errb)
+		}
 	}
 }
 

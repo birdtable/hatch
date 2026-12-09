@@ -472,7 +472,7 @@ func (r *runner) publicText(spans []span, _, _ string) (int, string) {
 // and refuses on a hit. A hit prints its place and what it is, never the text.
 func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 	var found []string
-	var left []exemption
+	var left []leftOut
 	nfiles, ncommits := 0, 0
 	for si, s := range spans {
 		changes, err := r.changes(s)
@@ -545,21 +545,29 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 	return exitOK, fmt.Sprintf(", %d files and %d commits%s", nfiles, ncommits, note)
 }
 
-// leftOutNote names each file whose content an exemption left unread, with its blob id, or is "" when none was.
-func leftOutNote(left []exemption) string {
+// leftOut is a file whose content an exemption left unread: the exemption, and the place the note gives it,
+// its path, or its number in the diff when the path is itself a hit, as a hit's place is.
+type leftOut struct {
+	e     exemption
+	place string
+}
+
+// leftOutNote names each file whose content an exemption left unread, by its place, with its blob id, or is ""
+// when none was. A path that is a hit is never printed: it would print what the step refuses to print.
+func leftOutNote(left []leftOut) string {
 	if len(left) == 0 {
 		return ""
 	}
 	var parts []string
-	for _, e := range left {
-		parts = append(parts, e.path+" at blob "+e.blob)
+	for _, l := range left {
+		parts = append(parts, l.place+" at blob "+l.e.blob)
 	}
 	return "; content left out by the base ref's " + exemptFile + ": " + strings.Join(parts, ", ")
 }
 
 // scanChange reads the paths and lines one diff adds against classes, and returns how many files it read and its
-// hits, each by its place and what it is, and the exemptions whose file's content it left unread.
-func (r *runner) scanChange(classes []class, c change) (int, []string, []exemption, error) {
+// hits, each by its place and what it is, and the files whose content an exemption left unread, each by its place.
+func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut, error) {
 	paths, err := r.git.R.Names(r.ctx, r.top, c.base, c.head, gg.NewPaths)
 	if err != nil {
 		return 0, nil, nil, fmt.Errorf("the range's paths cannot be read: %v", gitrun.Bare(err))
@@ -625,7 +633,15 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []exempti
 			found = append(found, fmt.Sprintf("%s%s, line %d: %s", c.where, files[h.file], h.line, h.cls.what))
 		}
 	}
-	return len(files), found, ex, nil
+	var left []leftOut
+	for _, e := range ex {
+		place := c.where + e.path
+		if i := slices.Index(files, e.path); i >= 0 && named[i] {
+			place = fmt.Sprintf("%sfile %d of the diff", c.where, i+1)
+		}
+		left = append(left, leftOut{e, place})
+	}
+	return len(files), found, left, nil
 }
 
 // names reads what each range adds against the private-names list the caller's variable names, in the list's
