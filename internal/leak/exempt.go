@@ -12,9 +12,9 @@ import (
 	"github.com/birdtable/hatch/internal/gitrun"
 )
 
-// exemptFile is the list of files whose content public-text and names leave unread. It is read from the base ref
-// alone, never from the pushed tree, so a push can never exempt itself: an entry a push adds or changes counts only
-// once it has landed on the base ref.
+// exemptFile is the list of files whose content public-text and names leave unread. The base ref's entries count as
+// they are. An entry the push adds or changes counts in that push only once exemptRead has read its blob clean at
+// the blob id it names; one not read, or not read clean, exempts nothing.
 const exemptFile = ".hatch-exempt"
 
 // exemption is one line of exemptFile: a path, and the blob id the pushed file at that path must have for its
@@ -156,14 +156,15 @@ func badPath(p string) string {
 	return ""
 }
 
-// exempted is the exemptions whose path the change writes with exactly the exempted blob, at the change's head.
-// changed is the paths the change adds, changes or renames to. A path whose file at head is any other blob, or no
-// regular file, is read as usual.
+// exempted is the exemptions whose path the change writes with exactly the exempted blob, at the change's head: the
+// base ref's, and the pushed entries exemptRead read clean. changed is the paths the change adds, changes or renames
+// to. A path whose file at head is any other blob, or no regular file, is read as usual.
 func (r *runner) exempted(c change, changed []string) ([]exemption, error) {
 	list, err := r.exemptions()
-	if err != nil || len(list) == 0 {
+	if err != nil {
 		return nil, err
 	}
+	list = append(slices.Clone(list), r.exempt.pushed...)
 	var out []exemption
 	for _, e := range list {
 		if !slices.Contains(changed, e.path) {

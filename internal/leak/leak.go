@@ -3,13 +3,18 @@
 // pre-push gives the task, and runs these steps in order, each printing one line, the first refusal ending
 // the run:
 //
+//	exempt       each .hatch-exempt entry the pushed head adds or changes over the base ref's: its blob read raw
+//	             by id with BlobTo, one at a time under 16 MiB, in overlapping pieces against patterns.json and the names list, and its
+//	             bytes hashed to the blob id it names. A clean read exempts the file in this push; anything else
+//	             refuses it
 //	hooks        a change under hooks/ is refused, unless HATCH_ALLOW_HOOKS=1 allows it and names the files; a
 //	             file equal to the base ref's, as last fetched, is left out and named. A change that leaves hooks/
 //	             at every pushed head as hatch's shim alone (internal/shim), byte for byte and executable, beside a
 //	             tools/hatch.mod that pins a release, passes without the variable
 //	public-text  the lines, paths and commit messages and identities the range adds, against the shared
 //	             patterns.json (home path, email, decision id, session link, agent name, private tracker); a
-//	             file the base ref's .hatch-exempt names at its exact blob id has its content left out and named
+//	             file .hatch-exempt names at its exact blob id (the base ref's entry, or one exempt read clean)
+//	             has its content left out and named
 //	names        the same reading against the private-names list the --names-list-env variable names, one
 //	             regular expression a line, read without case; a name never prints
 //	secrets      hatch secrets over the range, with the gitleaks that tools/gitleaks.mod pins and, when the
@@ -75,7 +80,7 @@ const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--ti
   --timeout         how long each program run may take (30m by default)
 
 hatch leak runs at a push, from the pre-push task, and reads the pushed refs from HATCH_HOOK_REFS, or, with it unset, checks HEAD against its merge base with --base-ref. It runs the
-hooks, public-text, names and secrets steps and prints one line for each. A change under hooks/ is
+exempt, hooks, public-text, names and secrets steps and prints one line for each. A change under hooks/ is
 refused unless HATCH_ALLOW_HOOKS=1 is set on the push, and then the files it allowed are printed. A hooks
 file whose mode and content equal the base ref's, as last fetched, is left out and named; with a base ref
 that is no commit, a push that lists a hooks file is exit 2. A change also passes without the variable when
@@ -120,10 +125,14 @@ type runner struct {
 	first   bool   // a first push to an empty origin: no base ref, and the whole history is read
 	rules   bool   // AllowRulesVar is 1: the push may add or change the root .gitleaks.toml
 	exempt  struct {
-		read bool
-		list []exemption
-		err  error
-	} // the base ref's exemptFile, read once for public-text and names
+		read   bool
+		list   []exemption
+		err    error
+		pushed []exemption // the entries the push adds or changes whose blob exemptRead read clean
+		// places names each of pushed by its number in the pushed list, never its path: the path is in no public
+		// file yet, and may itself be a hit of a step that has not run.
+		places map[exemption]string
+	} // the base ref's exemptFile, read once for public-text and names, and the pushed entries read clean
 }
 
 // Run runs hatch leak in dir with environ, as the pre-push task, and returns its exit code.
@@ -191,7 +200,7 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	for _, step := range []struct {
 		name string
 		run  func(*runner, []span, string, string) (int, string)
-	}{{"hooks", (*runner).hooks}, {"public-text", (*runner).publicText}, {"names", (*runner).names}, {"secrets", (*runner).secrets}} {
+	}{{"exempt", (*runner).exemptRead}, {"hooks", (*runner).hooks}, {"public-text", (*runner).publicText}, {"names", (*runner).names}, {"secrets", (*runner).secrets}} {
 		code, line := step.run(r, spans, head, list)
 		if code != exitOK {
 			fmt.Fprintf(stderr, "hatch leak: %s: %s\n", step.name, line)
@@ -546,10 +555,12 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 }
 
 // leftOut is a file whose content an exemption left unread: the exemption, and the place the note gives it,
-// its path, or its number in the diff when the path is itself a hit, as a hit's place is.
+// its path, or its number in the diff when the path is itself a hit, as a hit's place is. An entry the push adds
+// or changes is named by its number in the pushed list alone, since its path is in no public file yet.
 type leftOut struct {
-	e     exemption
-	place string
+	e      exemption
+	place  string
+	pushed bool // the entry is the push's own, read clean by exemptRead, not the base ref's
 }
 
 // leftOutNote names each file whose content an exemption left unread, by its place, with its blob id, or is ""
@@ -560,9 +571,13 @@ func leftOutNote(left []leftOut) string {
 	}
 	var parts []string
 	for _, l := range left {
-		parts = append(parts, l.place+" at blob "+l.e.blob)
+		part := l.place + " at blob " + l.e.blob
+		if l.pushed {
+			part += ", read clean in this push"
+		}
+		parts = append(parts, part)
 	}
-	return "; content left out by the base ref's " + exemptFile + ": " + strings.Join(parts, ", ")
+	return "; content left out by " + exemptFile + ": " + strings.Join(parts, ", ")
 }
 
 // scanChange reads the paths and lines one diff adds against classes, and returns how many files it read and its
@@ -633,13 +648,21 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 			found = append(found, fmt.Sprintf("%s%s, line %d: %s", c.where, files[h.file], h.line, h.cls.what))
 		}
 	}
+	base, err := r.exemptions()
+	if err != nil {
+		return 0, nil, nil, err
+	}
 	var left []leftOut
 	for _, e := range ex {
+		pushed := !slices.Contains(base, e)
 		place := c.where + e.path
-		if i := slices.Index(files, e.path); i >= 0 && named[i] {
+		switch i := slices.Index(files, e.path); {
+		case pushed:
+			place = c.where + r.exempt.places[e]
+		case i >= 0 && named[i]:
 			place = fmt.Sprintf("%sfile %d of the diff", c.where, i+1)
 		}
-		left = append(left, leftOut{e, place})
+		left = append(left, leftOut{e, place, pushed})
 	}
 	return len(files), found, left, nil
 }
