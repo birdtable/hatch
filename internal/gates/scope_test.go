@@ -82,6 +82,7 @@ func TestScopeRunsTheTestsForARenameOutOfCodeIntoTheChangelog(t *testing.T) {
 		}, "false"},
 		{"only an svg under docs/mark/", func(t *testing.T, dir string) { write(t, dir, "docs/mark/x.svg", "<svg/>\n") }, "false"},
 		{"only a png at the root", func(t *testing.T, dir string) { write(t, dir, "x.png", "png\n") }, "false"},
+		{"a go file under docs/mark/", func(t *testing.T, dir string) { write(t, dir, "docs/mark/x.go", "package mark\n") }, "true"},
 		{"an svg under testdata/", func(t *testing.T, dir string) { write(t, dir, "ui/testdata/x.svg", "<svg/>\n") }, "true"},
 		{"an svg and a go file", func(t *testing.T, dir string) {
 			write(t, dir, "docs/mark/x.svg", "<svg/>\n")

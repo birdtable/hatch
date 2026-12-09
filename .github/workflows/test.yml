@@ -24,8 +24,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # A pull request that changes only the changelog (CHANGELOG.md, .changes/) or images (docs/mark/, and any .svg, .png,
-  # .jpg, .jpeg, .gif or .webp outside a testdata/ folder) runs no other job, and verdict passes it: text and pictures
+  # A pull request that changes only the changelog (CHANGELOG.md, .changes/) or images (any .svg, .png, .jpg,
+  # .jpeg, .gif or .webp outside a testdata/ folder) runs no other job, and verdict passes it: text and pictures
   # can't break a build, and the release tier proves the tagged tree on every system. Anything else runs every job.
   scope:
     runs-on: ubuntu-latest
@@ -50,9 +50,9 @@ jobs:
             # --no-renames names both sides of a rename, so a code file moved under .changes/ still counts as code.
             files=$(git diff --no-renames --name-only HEAD^1 HEAD) || files=
             # A here-string, not a pipe: under pipefail, grep -q exits at the first code path and printf dies of SIGPIPE on a long list.
-            # One awk over the whole list exits 0 when a code path is there. Not code: the changelog, docs/mark/ and an
+            # One awk over the whole list exits 0 when a code path is there. Not code: the changelog and an
             # image outside testdata/ (ERE has no negation, so the image test is two conditions).
-            if [ -n "$files" ] && ! awk '!/^(CHANGELOG\.md|\.changes\/.+|docs\/mark\/.+)$/ && !(/\.(svg|png|jpe?g|gif|webp)$/ && !/(^|\/)testdata\//) {c=1} END {exit !c}' <<<"$files"; then
+            if [ -n "$files" ] && ! awk '!/^(CHANGELOG\.md|\.changes\/.+)$/ && !(/\.(svg|png|jpe?g|gif|webp)$/ && !/(^|\/)testdata\//) {c=1} END {exit !c}' <<<"$files"; then
               code=false
             fi
           fi
