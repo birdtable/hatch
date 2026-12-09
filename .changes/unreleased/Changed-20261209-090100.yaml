@@ -1,0 +1,11 @@
+kind: Changed
+body: >-
+  For people working on hatch: CI's scope job reads the pull request's diff with --no-renames, so a code file moved
+  under .changes/ counts by both its old and new path and still runs every job, where only the new path was read and
+  the verdict passed it; a test runs the workflow's own script on a merge commit of each shape. Each job of the test
+  workflow sets Go up through birdtable/.github's setup-go-lib, pinned by its commit: every run reads the module and
+  build cache it keeps, and only a dispatch of the workflow on main, at main's own commit, saves it. A test holds hatch
+  tag --tagged to pass with no --dir from inside a clone, and the peak test of a program that ends at once accepts
+  both whole answers, a first sample with a peak or exit 2 saying the set could not be read, where it asserted the first
+  alone and failed one run in a few hundred.
+time: 2026-12-09T09:01:00Z
