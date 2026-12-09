@@ -38,17 +38,17 @@ var parity = []string{ //nolint:gochecknoglobals // a fixed list of test names
 // CI_TEST_JSON for the job's count step, which is red on any failure and any skip. On Linux the root-only
 // row then runs as root and must pass. The exempt step's times are printed last and gate nothing.
 func ciRun(ctx context.Context, stdout, stderr io.Writer) int {
-	events := os.Getenv("CI_TEST_JSON") //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
+	events := setting("CI_TEST_JSON")
 	if events == "" {
 		say(stderr, "gates: ci: CI_TEST_JSON is not set: go-lib.yml sets it")
 		return exitUsage
 	}
-	runner := os.Getenv("RUNNER_OS") //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
+	runner := setting("RUNNER_OS")
 	if err := wholeHistory(ctx, stdout, stderr); err != nil {
 		say(stderr, "gates: ci: %v", err)
 		return exitRed
 	}
-	f, err := os.OpenFile(filepath.Clean(events), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // a file CI or this gate named
+	f, err := appendTo(events)
 	if err != nil {
 		say(stderr, "gates: ci: %v", err)
 		return exitRed
@@ -67,7 +67,20 @@ func ciRun(ctx context.Context, stdout, stderr io.Writer) int {
 		}
 	}
 
-	timeout := os.Getenv("CI_TEST_TIMEOUT") //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
+	args, env := testArgs(runner, setting("CI_TEST_TIMEOUT"), strings.Fields(setting("CI_PKGS")))
+	code, err := start(ctx, "go", "", env, time.Hour, f, stderr, args...)
+	status = max(status, finish(code, err, stderr))
+
+	if runner == "Linux" {
+		status = max(status, asRoot(ctx, events, f, stdout, stderr))
+	}
+	exemptTimes(ctx, stdout, stderr)
+	return status
+}
+
+// testArgs are one test job's go test arguments and environment: the race detector on Linux alone, and
+// the rows that have a step of their own or in test.yml left out.
+func testArgs(runner, timeout string, pkgs []string) ([]string, []string) {
 	if timeout == "" {
 		timeout = "10m"
 	}
@@ -79,18 +92,24 @@ func ciRun(ctx context.Context, stdout, stderr io.Writer) int {
 		args = append(args, "-race")
 		env = []string{"CGO_ENABLED=1"}
 	}
-	pkgs := strings.Fields(os.Getenv("CI_PKGS")) //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
 	if len(pkgs) == 0 {
 		pkgs = []string{"./..."}
 	}
-	code, err := start(ctx, "go", "", env, time.Hour, f, stderr, append(args, pkgs...)...)
-	status = max(status, finish(code, err, stderr))
+	return append(args, pkgs...), env
+}
 
-	if runner == "Linux" {
-		status = max(status, asRoot(ctx, events, f, stdout, stderr))
+// setting reads one of the settings CI hands the gate in its environment.
+func setting(name string) string {
+	return os.Getenv(name) //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
+}
+
+// appendTo opens a file CI or this gate named, to add whole lines to it.
+func appendTo(path string) (*os.File, error) {
+	f, err := os.OpenFile(filepath.Clean(path), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // a file CI or this gate named
+	if err != nil {
+		return nil, fmt.Errorf("to append: %w", err)
 	}
-	exemptTimes(ctx, stdout, stderr)
-	return status
+	return f, nil
 }
 
 // wholeHistory fetches the history and tags a shallow checkout leaves out, which tests read. go-lib.yml's
@@ -135,7 +154,7 @@ func named(ctx context.Context, pkg, name string, stderr io.Writer) bool {
 // asRoot runs the root-only row under sudo, from a test binary built first, appends its events, and is red
 // unless that row has a pass event of its own.
 func asRoot(ctx context.Context, events string, f, stdout, stderr io.Writer) int {
-	dir, err := os.MkdirTemp(os.Getenv("RUNNER_TEMP"), "names") //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
+	dir, err := os.MkdirTemp(setting("RUNNER_TEMP"), "names")
 	if err != nil {
 		say(stderr, "gates: ci: %v", err)
 		return exitRed
@@ -147,7 +166,7 @@ func asRoot(ctx context.Context, events string, f, stdout, stderr io.Writer) int
 	}
 	code, err = start(ctx, "go", filepath.Join("internal", "names"), nil, 10*time.Minute, f, stderr,
 		"tool", "test2json", "-p", rootPackage,
-		"sudo", "-E", "env", "PATH="+os.Getenv("PATH"), bin, //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
+		"sudo", "-E", "env", "PATH="+setting("PATH"), bin,
 		"-test.v=test2json", "-test.count=1", "-test.run=^"+rootTest+"$")
 	status := finish(code, err, stderr)
 	passed, err := passes(events, rootTest)
@@ -194,11 +213,11 @@ func exemptTimes(ctx context.Context, stdout, stderr io.Writer) {
 	if err != nil || code != 0 {
 		say(stderr, "gates: ci: the exempt step's times did not run clean: exit %d: %v (gates nothing)", code, err)
 	}
-	summary := os.Getenv("GITHUB_STEP_SUMMARY") //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
+	summary := setting("GITHUB_STEP_SUMMARY")
 	if summary == "" {
 		return
 	}
-	f, err := os.OpenFile(filepath.Clean(summary), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // a file CI or this gate named
+	f, err := appendTo(summary)
 	if err != nil {
 		say(stderr, "gates: ci: %v", err)
 		return

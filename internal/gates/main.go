@@ -35,7 +35,7 @@ const (
 	maxOutput = 1 << 28
 )
 
-const usage = `usage: gates <fmt [folder]|api|vet|build|test|ci|tier<pre-commit>|now|load|budget <tier> <start> [<load>]>
+const usage = `usage: gates <fmt [folder]|api|vet|build|test|ci|tier <pre-commit>|now|load|budget <tier> <start> [<load>]>
 `
 
 // systems are the six systems vet and build run for, in the order the Taskfile's matrix gave them.
