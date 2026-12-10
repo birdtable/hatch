@@ -676,7 +676,7 @@ func leftRegular(ctx context.Context, g gitrun.Git, top, attrs string, scope []s
 		if strings.Trim(p, "\n") != name {
 			continue
 		}
-		mode := meta[parents] // what the commit leaves: its new mode, or a merge's own
+		mode := meta[1] // what the commit leaves: its new mode, or a merge's own
 		regular := mode == "100644" || mode == "100755"
 		deleted := mode == "000000"
 		if frozen && !deleted {
