@@ -23,7 +23,7 @@ jobs:
       api: false
       gragas: blocking
       build-targets: '["darwin/arm64", "windows/amd64"]'
-      extra-checks: '[{"task":"ci-lint","timeout":10}, {"task":"ci-checks","timeout":10}]'
+      extra-checks: '[{"task":"ci-lint","timeout":10,"paths":["**"]}, {"task":"ci-checks","timeout":10,"paths":["**"]}]'
   verdict:
     if: always()
     needs: [ci]
