@@ -12,7 +12,7 @@ permissions:
   contents: read
 jobs:
   ci:
-    uses: birdtable/ci/.github/workflows/go-lib.yml@e255a75dd7a193012e9c9505dd521d75de35dcfa # main
+    uses: birdtable/ci/.github/workflows/go-lib.yml@7edaf14b085603bf34c7c2fd045fd44cfe067d5a # main
     with:
       select: 'off'
       draft: full
@@ -23,7 +23,7 @@ jobs:
       api: false
       gragas: blocking
       build-targets: '["darwin/arm64", "windows/amd64"]'
-      extra-checks: '[{"task":"ci-lint","timeout":30}, {"task":"ci-checks","timeout":30}]'
+      extra-checks: '[{"task":"ci-lint","timeout":10}, {"task":"ci-checks","timeout":10}]'
   verdict:
     if: always()
     needs: [ci]
