@@ -1,97 +1,19 @@
-# The release tier, by hand at a sha: the lander dispatches it at a tag's sha and reads it once, and its run id is the
-# Release tier item. It re-runs no tests. birdtable/ci's go-release-proof.yml checks that the sha is on main and that
-# a green test run of its tree is on record, and runs go vet and go build for every system; then this file checks the
-# changelog, the notices and the API, and installs hatch and runs it on each hosted system.
-# The record is the release's pull request: label it ci:full before its last push, and its green run names its tree
-# (proved-tree-<tree>, from test.yml). A run without the label proves nothing here.
-# It aims at 6 minutes. It is not run by a pull request, a push or a tag. It holds no secret and no publish step, and
-# its token reads the repository's contents, and its runs for the proof. Every tool is built from its pin in
-# tools/*.mod through the public Go module proxy. A dispatch run's own head is its ref, not the input, so each job's
-# checkout is at the input, which the proof refuses unless it is 40 lowercase hex characters.
-# Every setting of the call: birdtable/ci docs/go-release-proof.md.
+# .github/workflows/release-tier.yml: the go-release-proof preset, written by birdtable/ci tools/callers from this file's
+# earlier jobs. What each job does and every setting: birdtable/ci docs/go-release-proof.md
 name: release-tier
-
 on:
+  push:
+    tags: ['v*']
   workflow_dispatch:
-    inputs:
-      sha:
-        description: the commit to run the release tier at, in full
-        required: true
-        type: string
-
 permissions:
   contents: read
-
-env:
-  GOFLAGS: -mod=mod
-  GOPROXY: https://proxy.golang.org
-  SHA: ${{ inputs.sha }}
-
-defaults:
-  run:
-    shell: bash
-
+  actions: read
 jobs:
   proof:
-    permissions:
-      contents: read
-      actions: read
-    uses: birdtable/ci/.github/workflows/go-release-proof.yml@e255a75dd7a193012e9c9505dd521d75de35dcfa # main
+    uses: birdtable/ci/.github/workflows/go-release-proof.yml@e255a75dd7a193012e9c9505dd521d75de35dcfa
     with:
-      # An empty sha would fall back to the dispatch's own ref: 'none' is refused instead.
-      tag-sha: ${{ inputs.sha || 'none' }}
+      tag-sha: '${{ inputs.sha || ''none'' }}'
       workflow-paths: '[".github/workflows/test.yml"]'
-      # test.yml runs on pull requests alone, so the proof is a labelled one.
       proof-sources: label
-      # hatch has no nightly of go-lib's shape for os-proof to read.
       os-proof: 'off'
-      # api/breaks records breaks, which go-release-proof's api job does not read: task api runs below.
       api: 'false'
-
-  build:
-    needs: proof
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.sha }}
-          persist-credentials: false
-          # The whole history and its tags: the api gate holds the breaks since the last v* tag, and is red on a shallow clone.
-          fetch-depth: 0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: verify, changelog, licenses, api
-        timeout-minutes: 36
-        run: go tool -modfile=tools/task.mod task verify changelog licenses api
-
-  install:
-    needs: proof
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    name: install and run, ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.sha }}
-          persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: install hatch and run it
-        timeout-minutes: 36
-        run: |
-          head=$(git rev-parse HEAD)
-          if [ "$head" != "$SHA" ]; then
-            echo "::error::checked out $head, not the sha input $SHA"
-            exit 1
-          fi
-          go install ./cmd/hatch
-          "$(go env GOPATH)/bin/hatch" workflows

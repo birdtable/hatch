@@ -1,155 +1,37 @@
-# The pull request's run, and the same by hand: birdtable/ci's go-lib.yml, with this repository's own test target
-# (task ci: go test on Linux, macOS and Windows, with the race detector on Linux), and the checks go-lib cannot
-# express as jobs here. Every setting of the call: birdtable/ci docs/go-lib.md.
-# govulncheck, the arm64 runners and the long runs are the daily run's (daily.yml).
-# A push runs nothing, a tag's too: a pull request lands up to date with main, so main's tree is the one its run proved.
-# The release tier (release-tier.yml) reads that proof from the release's pull request, labelled ci:full: its verdict
-# uploads proved-tree-<tree>.
-# It holds no secret, and its token reads the repository's contents alone. go-lib's jobs read the module and build
-# cache and never save it; only a dispatch of this workflow on main saves it, from the lint and checks jobs.
-# Each uses: names a commit, birdtable/ci's too: `hatch workflows`, which the release tier runs on this tree, is red
-# on a branch.
+# .github/workflows/test.yml: the go-lib preset, written by birdtable/ci tools/callers from this file's
+# earlier jobs. What each job does and every setting: birdtable/ci docs/go-lib.md
 name: test
-
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_dispatch:
-
-permissions:
-  contents: read
-
-# One run per ref: a newer push to the same ref cancels the older run.
 concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
-
+permissions:
+  contents: read
 jobs:
   ci:
     uses: birdtable/ci/.github/workflows/go-lib.yml@e255a75dd7a193012e9c9505dd521d75de35dcfa # main
     with:
-      # Every job on every pull request, a draft's too.
-      select: off
+      select: 'off'
       draft: full
-      # A run labelled ci:full names its tree for the release tier's proof.
       proof-from-label: true
-      # The tests' skips, the root-only row and the history they read: internal/gates/ci.go.
       task: ci
-      # task ci runs -race on Linux itself, inside the unit job, so a second race job would run it all again.
-      race: off
+      race: 'off'
       no-test-packages: '["github.com/birdtable/hatch/internal/ending", "github.com/birdtable/hatch/internal/testgit"]'
-      # api/breaks records breaks, which go-lib's api job does not read: `go tool gates api` runs in checks.
       api: false
       gragas: blocking
-
-  # go-lib's static job reads the code as Linux builds it. This reads it for the other two systems, with GOOS set.
-  # Every tool is built from its pin in tools/*.mod, for the runner: with GOOS set, go tool would build it for the
-  # system being read, so the lint step first asks go tool -n for the built program and sets GOOS on that alone.
-  lint:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      GOFLAGS: -mod=mod
-      GOPROXY: https://proxy.golang.org
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # issues.new-from-rev in .golangci.yml reads the history for that commit.
-          fetch-depth: 0
-      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0
-      - name: go vet
-        timeout-minutes: 10
-        run: |
-          status=0
-          for system in darwin/arm64 windows/amd64; do
-            echo "go vet for $system"
-            GOOS=${system%/*} GOARCH=${system#*/} CGO_ENABLED=0 go vet ./... || status=1
-          done
-          exit $status
-      - name: lint
-        timeout-minutes: 15
-        run: |
-          lint=$(go tool -modfile=tools/golangci-lint.mod -n golangci-lint)
-          status=0
-          for system in darwin/arm64 windows/amd64; do
-            echo "lint for $system"
-            GOOS=${system%/*} GOARCH=${system#*/} CGO_ENABLED=0 "$lint" run ./... || status=1
-          done
-          exit $status
-      # Saves the cache only on main's dispatch at its own commit; any other run reads it alone.
-      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0
-
-  checks:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      GOFLAGS: -mod=mod
-      GOPROXY: https://proxy.golang.org
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # The whole history and its tags: the api gate holds the breaks since the last v* tag, and is red on a shallow clone.
-          fetch-depth: 0
-      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0
-      - name: gofmt
-        timeout-minutes: 10
-        run: go tool gates fmt
-      # verify first and alone, as in task release; the rest side by side.
-      - name: verify, then build, taskfile, second-consumer, licenses, changelog
-        timeout-minutes: 20
-        run: |
-          go tool -modfile=tools/task.mod task verify
-          go tool -modfile=tools/task.mod task --parallel build taskfile second-consumer licenses changelog
-      # The api gate, at the apidiff tools/apidiff.mod pins: the public packages' surface alike on darwin,
-      # linux and windows but as api/systems.txt says, every break since the last tag in api/breaks, and
-      # every line of api/marks.txt a name go doc finds. It reads all three systems itself.
-      - name: api
-        timeout-minutes: 15
-        run: go tool gates api
-      # The patterns hatch leak reads are the shared public-text check's, and its Go reading of them (regexp2, in
-      # ECMAScript mode) finds what the shared check.mjs finds. Both tests skip without the folder, so these steps
-      # hold the folder set and fail on a skip. The shared repository is read at the commit internal/leak/publictext.go's
-      # PatternsSHA names, so moving the copy is one reviewed change. The checkout adds a folder, so they come after
-      # the steps that read the tree.
-      - name: the pinned commit
-        id: pin
-        run: echo "sha=$(grep -o 'PatternsSHA = "[0-9a-f]*"' internal/leak/publictext.go | grep -o '[0-9a-f]\{40\}')" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: birdtable/.github
-          ref: ${{ steps.pin.outputs.sha }}
-          path: shared
-          persist-credentials: false
-      - name: parity
-        timeout-minutes: 10
-        env:
-          HATCH_PUBLIC_TEXT_DIR: ${{ github.workspace }}/shared/public-text
-        run: |
-          go test -count=1 -v -run 'TestThePatternsAreTheSharedFile|TestTheGoScannerFindsWhat' ./internal/leak | tee "$RUNNER_TEMP/parity.log"
-          if grep -q -- '--- SKIP' "$RUNNER_TEMP/parity.log" || [ "$(grep -c -- '--- PASS' "$RUNNER_TEMP/parity.log")" -ne 2 ]; then
-            echo "::error::a parity test skipped or did not run"
-            exit 1
-          fi
-      # Saves the cache only on main's dispatch at its own commit; any other run reads it alone.
-      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0
-
-  # The one check of this workflow that main's rules require, beside public-text, so a job here can be renamed or split
-  # without a change to them. It runs whatever the others did, and is red unless each is green: none is skipped by design.
-  # A job added above is added to needs.
+      build-targets: '["darwin/arm64", "windows/amd64"]'
+      extra-checks: '[{"task":"ci-lint","timeout":30}, {"task":"ci-checks","timeout":30}]'
   verdict:
     if: always()
-    needs: [ci, lint, checks]
+    needs: [ci]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
-      - uses: birdtable/ci/actions/verdict@e255a75dd7a193012e9c9505dd521d75de35dcfa # main
+      # A commit of birdtable/ci's main, which Dependabot moves on.
+      - uses: birdtable/ci/actions/verdict@077c7642edae75468549a600da9e600842b5730e # main
         with:
           needs: ${{ toJSON(needs) }}
           proof: true
