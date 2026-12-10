@@ -22,6 +22,9 @@ jobs:
       no-test-packages: '["github.com/birdtable/hatch/internal/ending", "github.com/birdtable/hatch/internal/testgit"]'
       api: false
       gragas: blocking
+      # The whole history: ci-lint's golangci-lint reads issues.new-from-rev, and ci-checks' api gate holds the
+      # breaks since the last v* tag; each is red on a shallow clone, as the lint and checks jobs said.
+      fetch-depth: 0
       build-targets: '["darwin/arm64", "windows/amd64"]'
       extra-checks: '[{"task":"ci-lint","timeout":10,"paths":["**"]}, {"task":"ci-checks","timeout":10,"paths":["**"]}]'
   verdict:

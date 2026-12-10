@@ -61,7 +61,7 @@ func TestFmtFailsOnAFileGofmtWouldChange(t *testing.T) {
 // What it costs when this fails: a mistyped step in the Taskfile passes as a gate that ran.
 func TestAFormOfNoUsageIsExit2(t *testing.T) {
 	t.Parallel()
-	for _, args := range [][]string{{}, {"nope"}, {"vet", "extra"}, {"api", "x"}, {"now", "x"}, {"budget"}, {"budget", "a", "b", "c", "d"}, {"fmt", "a", "b"}} {
+	for _, args := range [][]string{{}, {"nope"}, {"vet", "extra"}, {"api", "x"}, {"now", "x"}, {"budget"}, {"budget", "a", "b", "c", "d"}, {"fmt", "a", "b"}, {"lint-others", "x"}, {"parity", "x"}} {
 		if code, _, errb := runGates(t, args...); code != 2 || !strings.Contains(errb, "usage: gates") {
 			t.Errorf("%v: exit %d, want 2 and the usage\nstderr: %s", args, code, errb)
 		}
@@ -349,6 +349,28 @@ func TestAMemberSeesTheCallersGoVariablesUnchanged(t *testing.T) {
 	for i, v := range set {
 		if got[i] != v[1] {
 			t.Errorf("%s as a member: got %q, want the caller's %q", v[0], got[i], v[1])
+		}
+	}
+}
+
+// The parity run is green only when each parity test passed and none skipped: both skip without the shared
+// folder, so a skip would pass a run that checked nothing.
+//
+// What it costs when this fails: the embedded patterns drift from the shared check's while checks stays green.
+func TestParityIsRedOnASkipOrATestThatDidNotPass(t *testing.T) {
+	t.Parallel()
+	pass := "--- PASS: " + parity[0] + " (0.01s)\n--- PASS: " + parity[1] + " (0.20s)\nok\n"
+	if err := parityJudged(pass); err != nil {
+		t.Errorf("both passed: %v, want nil", err)
+	}
+	for name, out := range map[string]string{
+		"a skip":          pass + "--- SKIP: " + parity[0] + " (0.00s)\n",
+		"one ran":         "--- PASS: " + parity[1] + " (0.20s)\n",
+		"none ran":        "testing: warning: no tests to run\nok\n",
+		"a subtest alone": "    --- PASS: " + parity[0] + "/x (0.01s)\n--- PASS: " + parity[1] + " (0.20s)\n",
+	} {
+		if err := parityJudged(out); err == nil {
+			t.Errorf("%s: nil, want red", name)
 		}
 	}
 }

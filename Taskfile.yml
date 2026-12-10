@@ -181,21 +181,7 @@ tasks:
       GOFLAGS: '-mod=mod'
       GOPROXY: 'https://proxy.golang.org'
     cmds:
-      - |
-        status=0
-        for system in darwin/arm64 windows/amd64; do
-          echo "go vet for $system"
-          GOOS=${system%/*} GOARCH=${system#*/} CGO_ENABLED=0 go vet ./... || status=1
-        done
-        exit $status
-      - |
-        lint=$(go tool -modfile=tools/golangci-lint.mod -n golangci-lint)
-        status=0
-        for system in darwin/arm64 windows/amd64; do
-          echo "lint for $system"
-          GOOS=${system%/*} GOARCH=${system#*/} CGO_ENABLED=0 "$lint" run ./... || status=1
-        done
-        exit $status
+      - go tool gates lint-others
 
   ci-checks:
     desc: 'test.yml''s checks job, as birdtable/ci tools/callers moved it'
@@ -210,19 +196,4 @@ tasks:
         go tool -modfile=tools/task.mod task --parallel build taskfile second-consumer licenses changelog
       - |
         go tool gates api
-      - |
-        sha=$(grep -o 'PatternsSHA = "[0-9a-f]*"' internal/leak/publictext.go | grep -o '[0-9a-f]\{40\}')
-        if [ -z "$sha" ]; then
-          echo "::error::internal/leak/publictext.go names no PatternsSHA"
-          exit 1
-        fi
-        shared=$(mktemp -d)
-        git -C "$shared" init -q
-        git -C "$shared" fetch -q --depth 1 https://github.com/birdtable/.github "$sha"
-        git -C "$shared" checkout -q FETCH_HEAD
-        log="$shared/parity.log"
-        HATCH_PUBLIC_TEXT_DIR="$shared/public-text" go test -count=1 -v -run 'TestThePatternsAreTheSharedFile|TestTheGoScannerFindsWhat' ./internal/leak | tee "$log"
-        if grep -q -- '--- SKIP' "$log" || [ "$(grep -c -- '--- PASS' "$log")" -ne 2 ]; then
-          echo "::error::a parity test skipped or did not run"
-          exit 1
-        fi
+      - go tool gates parity
