@@ -174,32 +174,7 @@ tasks:
     desc: the release tier's members after verify, together
     deps: [fmt, vet, lint, build, test, taskfile, second-consumer, vuln, licenses, changelog, api]
 
-  # The jobs birdtable/ci tools/callers moved out of the workflows, each run by go-lib's extra-checks.
-  nightly-stress:
-    desc: 'daily.yml''s stress job, as birdtable/ci tools/callers moved it'
-    env:
-      GOFLAGS: '-mod=mod'
-      GOPROXY: 'https://proxy.golang.org'
-    cmds:
-      - |
-        log="$RUNNER_TEMP/release.log"
-        set +e
-        go tool -modfile=tools/task.mod task release 2>&1 | tee "$log"
-        status=${PIPESTATUS[0]}
-        set -e
-        if [ "$status" -eq 0 ]; then
-          row=pass
-        elif grep -q -- '--- FAIL: TestASleepingChildStaysUnderItsCPULimit' "$log"; then
-          row=fail
-        else
-          row="did not fail (the tier is red elsewhere)"
-        fi
-        grep -h 'tree not read' "$log" | tr -d '\r' || true
-        line="stress, Windows, run ${{ matrix.run }}: exit $status, TestASleepingChildStaysUnderItsCPULimit $row"
-        echo "$line"
-        echo "$line" >> "$GITHUB_STEP_SUMMARY"
-        exit "$status"
-
+  # The jobs birdtable/ci tools/callers moved out of test.yml, each run by go-lib's extra-checks.
   ci-lint:
     desc: 'test.yml''s lint job, as birdtable/ci tools/callers moved it'
     env:

@@ -1,42 +1,217 @@
-# .github/workflows/daily.yml: the go-nightly preset, written by birdtable/ci tools/callers from this file's
-# earlier jobs. What each job does and every setting: birdtable/ci docs/go-nightly.md
+# The long runs, once a day on main and by hand at any ref (--ref): what is unlikely to break in a pull request, so no
+# merge waits on it. A red here is a ticket at once. govulncheck runs every day, as an advisory turns a tree red with no
+# change; the other jobs do nothing where main has not moved since the last green daily run. By hand, a test name in
+# "run" starts the flake hunt alone: that test, count times, on one runner.
+# It holds no secret. Its token reads the repository's contents, and the job that asks whether main moved reads the
+# repository's runs. No job writes anything.
 name: daily
+
 on:
   schedule:
     - cron: '17 7 * * *'
   workflow_dispatch:
+    inputs:
+      run:
+        description: flake hunt, the -run pattern (empty runs the daily set)
+        type: string
+      package:
+        description: flake hunt, the package
+        type: string
+        default: ./...
+      count:
+        description: flake hunt, the -count
+        type: string
+        default: '100'
+      os:
+        description: flake hunt, the runner
+        type: choice
+        options: [ubuntu-latest, windows-latest, macos-latest, ubuntu-24.04-arm, windows-11-arm, macos-26-intel]
+
 permissions:
   contents: read
-  actions: read
+
+env:
+  GOFLAGS: -mod=mod
+  GOPROXY: https://proxy.golang.org
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  nightly:
-    uses: birdtable/ci/.github/workflows/go-nightly.yml@e255a75dd7a193012e9c9505dd521d75de35dcfa
-    with:
-      race: 'off'
-      no-test-packages: '["github.com/birdtable/hatch/internal/ending", "github.com/birdtable/hatch/internal/testgit"]'
-      task: ci
-      os-extra: '["ubuntu-24.04-arm", "windows-11-arm", "macos-26-intel"]'
-  verdict:
-    if: always()
-    needs: nightly
+  moved:
+    if: ${{ !inputs.run }}
     runs-on: ubuntu-latest
-    steps:
-      - uses: birdtable/ci/actions/verdict@077c7642edae75468549a600da9e600842b5730e # main
-        with:
-          needs: ${{ toJSON(needs) }}
-          proof: true
-  report:
-    if: always()
-    needs: nightly
-    runs-on: ubuntu-latest
+    timeout-minutes: 180
     permissions:
-      issues: write
-      actions: write
+      actions: read
+    outputs:
+      run: ${{ steps.since.outputs.run }}
     steps:
-      # The report writes, so it runs at a full commit, passed again as ref.
-      - uses: birdtable/ci/actions/nightly-report@263a346b2a84742756b03e2d749325d4c9e834b2 # main
+      - name: whether main moved since the last green daily run
+        id: since
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/daily.yml/runs?event=schedule&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""')
+            if [ "$last" = "$GITHUB_SHA" ]; then
+              run=false
+              echo "main is at $GITHUB_SHA, as at the last green daily run" | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  vuln:
+    if: ${{ !inputs.run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 263a346b2a84742756b03e2d749325d4c9e834b2
-          result: ${{ needs.nightly.result }}
-          moved: ${{ needs.nightly.outputs.moved }}
-          vuln: ${{ needs.nightly.outputs.vuln }}
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # govulncheck reads the module against the Go vulnerability database as built for each system, the standard
+      # library of go.mod's go version among it; a vulnerability hatch's code reaches fails the job.
+      - name: govulncheck
+        timeout-minutes: 45
+        run: |
+          vuln=$(go tool -modfile=tools/govulncheck.mod -n govulncheck)
+          status=0
+          for system in linux/amd64 darwin/arm64 windows/amd64; do
+            echo "govulncheck for $system"
+            GOOS=${system%/*} GOARCH=${system#*/} CGO_ENABLED=0 "$vuln" ./... || status=1
+          done
+          exit $status
+
+  systems:
+    needs: moved
+    if: needs.moved.outputs.run == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, windows-11-arm, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: go test
+        timeout-minutes: 45
+        run: go test -count=1 -shuffle=on ./...
+
+  shuffle:
+    needs: moved
+    if: needs.moved.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: go test, shuffled, three times
+        timeout-minutes: 45
+        run: go test -race -count=3 -shuffle=on -timeout=40m ./...
+
+  fuzz:
+    needs: moved
+    if: needs.moved.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # Every Fuzz target of the module, a minute each, so a new one is fuzzed without a row here.
+      - name: fuzz
+        timeout-minutes: 45
+        run: go run ./cmd/hatch fuzz -fuzztime 60s ./...
+
+  # The full tier, task release, ten times at once on hosted Windows runners, the proof of a Windows-only
+  # intermittent red in it. A red is kept as found, never rerun away. A red "tree not read: a descendant outlived
+  # the tier" names each process the tier's job still held (go-proc's Result.Held), so the red says what it was.
+  stress:
+    needs: moved
+    if: needs.moved.outputs.run == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    name: stress, Windows, run ${{ matrix.run }}
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The whole history and its tags: the api gate holds the breaks since the last v* tag, and is red on a shallow clone.
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # The tier's test member is hatch tests, red on any failed test, so a green tier is a pass of every
+      # row it holds, TestASleepingChildStaysUnderItsCPULimit among them (it never skips); a red tier
+      # prints the test stream, and the step names the row's result from it.
+      - name: task release
+        timeout-minutes: 45
+        run: |
+          log="$RUNNER_TEMP/release.log"
+          set +e
+          go tool -modfile=tools/task.mod task release 2>&1 | tee "$log"
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -eq 0 ]; then
+            row=pass
+          elif grep -q -- '--- FAIL: TestASleepingChildStaysUnderItsCPULimit' "$log"; then
+            row=fail
+          else
+            row="did not fail (the tier is red elsewhere)"
+          fi
+          grep -h 'tree not read' "$log" | tr -d '\r' || true
+          line="stress, Windows, run ${{ matrix.run }}: exit $status, TestASleepingChildStaysUnderItsCPULimit $row"
+          echo "$line"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+  # By hand alone: one test, many times, on one runner. The inputs reach the shell as variables, never as its text.
+  hunt:
+    if: ${{ inputs.run }}
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: flake hunt
+        timeout-minutes: 45
+        env:
+          RUN: ${{ inputs.run }}
+          PACKAGE: ${{ inputs.package }}
+          COUNT: ${{ inputs.count }}
+        run: go test -run "$RUN" -count="$COUNT" -timeout=40m "$PACKAGE"
