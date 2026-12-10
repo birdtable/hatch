@@ -906,7 +906,7 @@ func find(name string) (string, error) {
 // resolved with a file neither parent had still is. Read against the first
 // parent alone, a merge of a main that changed .gitleaks.toml was refused for
 // main's change. The text gitleaks reads stays mergeDiffs.
-const pathDiffs = "--diff-merges=combined"
+const pathDiffs = "--diff-merges=off"
 
 // mergeDiffs is the log option that shows a merge's own diff, against its
 // first parent: what the merge adds that main did not hold. A secret written
