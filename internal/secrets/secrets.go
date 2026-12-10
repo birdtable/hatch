@@ -114,7 +114,9 @@ caller's line cannot widen the scan.
 
 The attributes of the work tree and its branch are not read, so a .gitattributes cannot hide a file
 (git 2.42 or later is required: an older git is red by name). A merge is scanned by its own diff
-against its first parent, so a secret written only in a merge's resolution is read.
+against its first parent, so a secret written only in a merge's resolution is read. A merge's
+paths are those where its file differs from every parent's (git's combined diff): merging in a main
+that changed a path this scan refuses is not itself refused, and a resolution that writes one is.
 
 A file git calls binary is read as text, as is any other, so a secret in an image or after a NUL
 byte is found.
@@ -444,13 +446,14 @@ func scan(ctx context.Context, bin, config, top, attrs string, scope []string, t
 // ignoredPath is why a path of what scope names would silence gitleaks, or "":
 // a .gitleaksignore at any path, and a path holding gitleaks.toml, which
 // gitleaks's default allow-list skips unread. Every path a commit of scope
-// adds, changes or deletes is read, a merge's against its first parent. With
+// adds, changes or deletes is read, a merge's as git's combined diff gives it:
+// a path where the merge's file differs from every parent's. With
 // rules, the root .gitleaks.toml passes where leftRegular allows it with no
 // deletion; a root file in named passes where leftRegular allows it. A path
 // that is one of the frozen files on disk is refused unless it is only deleted.
 func ignoredPath(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, rules bool, named map[string]bool, frozen []fs.FileInfo) string {
 	g.MaxOutput = maxOutput
-	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", mergeDiffs, "--no-renames", "--name-only", "-z", "--format="}, scope...)
+	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", pathDiffs, "--no-renames", "--name-only", "-z", "--format="}, scope...)
 	res, err := g.Run(ctx, top, args...)
 	if err != nil {
 		return "git could not list the paths of what is scanned: " + gitrun.Bare(err).Error()
@@ -645,7 +648,7 @@ func sameAsAny(p string, held []fs.FileInfo) bool {
 // name is.
 func leftRegular(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, name string, mayDelete, frozen bool) string {
 	g.MaxOutput = maxOutput
-	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", mergeDiffs, "--no-renames", "--raw", "-z", "--format="}, scope...)
+	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", pathDiffs, "--no-renames", "--raw", "-z", "--format="}, scope...)
 	res, err := g.Run(ctx, top, args...)
 	if err != nil {
 		return fmt.Sprintf("git could not read what a commit leaves at %q: %v", name, gitrun.Bare(err))
@@ -653,11 +656,14 @@ func leftRegular(ctx context.Context, g gitrun.Git, top, attrs string, scope []s
 	if res.Code != 0 {
 		return fmt.Sprintf("git could not read what a commit leaves at %q", name)
 	}
-	// Each change is two fields: ":<old mode> <new mode> <old> <new> <status>", then the path.
+	// Each change is two fields, then the path. A commit's is ":<old mode> <new mode> <old> <new> <status>";
+	// a merge's, in git's combined form, has a colon, a mode, a blob and a status for each of its parents
+	// and then the merge's own mode and blob: "::<mode>... <mode> <blob>... <blob> <status>".
 	fields := strings.Split(string(res.Stdout), "\x00")
 	for i := 0; i+1 < len(fields); i++ {
 		meta := strings.Fields(strings.Trim(fields[i], "\n"))
-		if len(meta) != 5 || !strings.HasPrefix(meta[0], ":") {
+		parents := len(meta[0]) - len(strings.TrimLeft(meta[0], ":"))
+		if parents < 1 || len(meta) != 2*parents+3 {
 			continue
 		}
 		p := fields[i+1]
@@ -665,8 +671,9 @@ func leftRegular(ctx context.Context, g gitrun.Git, top, attrs string, scope []s
 		if strings.Trim(p, "\n") != name {
 			continue
 		}
-		regular := meta[1] == "100644" || meta[1] == "100755"
-		deleted := meta[1] == "000000"
+		mode := meta[parents] // what the commit leaves: its new mode, or a merge's own
+		regular := mode == "100644" || mode == "100755"
+		deleted := mode == "000000"
 		if frozen && !deleted {
 			return fmt.Sprintf("%q is named by --config, and what is scanned adds or changes it: a range or a staged change cannot bring the rules that scan it", name)
 		}
@@ -887,6 +894,14 @@ func find(name string) (string, error) {
 	}
 	return filepath.Abs(p)
 }
+
+// pathDiffs is the log option that lists the paths a merge adds of its own: a
+// path counts only where the merge's file differs from every parent's, so what
+// a merge of main brings from main's side is not the merge's, and a conflict
+// resolved with a file neither parent had still is. Read against the first
+// parent alone, a merge of a main that changed .gitleaks.toml was refused for
+// main's change. The text gitleaks reads stays mergeDiffs.
+const pathDiffs = "--diff-merges=combined"
 
 // mergeDiffs is the log option that shows a merge's own diff, against its
 // first parent: what the merge adds that main did not hold. A secret written
