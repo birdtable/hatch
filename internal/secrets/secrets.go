@@ -97,7 +97,8 @@ caller's line cannot widen the scan.
 --all       scan the whole history of every ref
 --range     scan only the commits of <base>..<head>, and be red unless gitleaks scanned as many commits as
             git counts in it (a commit that adds no text is in neither count; a merge is, by its diff
-            against its first parent)
+            against its first parent; the paths of a merge are those where its file differs from
+            every parent's, as git's combined diff gives them)
 --ref       scan only the commits reachable from <ref> (a ref or a sha), every root included, under the
             count of --range; a name git knows as no commit is red
 --staged    scan only the staged change, as a range of one temporary commit of the index on HEAD (an
@@ -662,6 +663,9 @@ func leftRegular(ctx context.Context, g gitrun.Git, top, attrs string, scope []s
 	fields := strings.Split(string(res.Stdout), "\x00")
 	for i := 0; i+1 < len(fields); i++ {
 		meta := strings.Fields(strings.Trim(fields[i], "\n"))
+		if len(meta) == 0 {
+			continue
+		}
 		parents := len(meta[0]) - len(strings.TrimLeft(meta[0], ":"))
 		if parents < 1 || len(meta) != 2*parents+3 {
 			continue
