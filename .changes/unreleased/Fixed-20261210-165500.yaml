@@ -1,3 +1,0 @@
-kind: Fixed
-body: hatch secrets --range reads the paths of a merge as git's combined diff gives them, a path where the merge's file differs from every parent's, so a branch that merges a main whose .gitleaks.toml changed is no longer refused for main's change. A change to the file by a commit of the branch, or in the resolution of a merge, is still refused, and a secret written only in a merge's resolution is still found; gitleaks reads a merge's text as before.
-time: 2026-12-10T16:55:00.000000+00:00
