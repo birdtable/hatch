@@ -173,3 +173,27 @@ tasks:
     internal: true
     desc: the release tier's members after verify, together
     deps: [fmt, vet, lint, build, test, taskfile, second-consumer, vuln, licenses, changelog, api]
+
+  # The jobs birdtable/ci tools/callers moved out of test.yml, each run by go-lib's extra-checks.
+  ci-lint:
+    desc: 'test.yml''s lint job, as birdtable/ci tools/callers moved it'
+    env:
+      GOFLAGS: '-mod=mod'
+      GOPROXY: 'https://proxy.golang.org'
+    cmds:
+      - go tool gates lint-others
+
+  ci-checks:
+    desc: 'test.yml''s checks job, as birdtable/ci tools/callers moved it'
+    env:
+      GOFLAGS: '-mod=mod'
+      GOPROXY: 'https://proxy.golang.org'
+    cmds:
+      - |
+        go tool gates fmt
+      - |
+        go tool -modfile=tools/task.mod task verify
+        go tool -modfile=tools/task.mod task --parallel build taskfile second-consumer licenses changelog
+      - |
+        go tool gates api
+      - go tool gates parity
