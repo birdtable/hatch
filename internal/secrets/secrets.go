@@ -118,6 +118,7 @@ The attributes of the work tree and its branch are not read, so a .gitattributes
 against its first parent, so a secret written only in a merge's resolution is read. A merge's
 paths are those where its file differs from every parent's (git's combined diff): merging in a main
 that changed a path this scan refuses is not itself refused, and a resolution that writes one is.
+What the base holds is not refused: a range is trusted as far as its base is.
 
 A file git calls binary is read as text, as is any other, so a secret in an image or after a NUL
 byte is found.
