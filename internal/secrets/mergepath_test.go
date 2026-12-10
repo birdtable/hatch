@@ -102,3 +102,70 @@ func TestASecretOnlyInAMergeResolutionIsFoundBesideAMovedRulesFile(t *testing.T)
 		t.Errorf("the token is in the output:\n%s%s", out, errb)
 	}
 }
+
+// namedSetup is a repository whose main holds a root .gitleaks.toml that a
+// --config names, as a library's hook names it, with a branch "feature" cut
+// from it. The file is a regular file in the work tree, so the scan reads it
+// as the rules it runs with and holds it frozen.
+func namedSetup(t *testing.T) (dir, named string) {
+	t.Helper()
+	dir = repo(t, map[string]string{"a.txt": "nothing here\n", ".gitleaks.toml": "[extend]\nuseDefault = true\n# one\n"})
+	gitT(t, dir, "checkout", "-q", "-b", "feature")
+	return dir, filepath.Join(dir, ".gitleaks.toml")
+}
+
+// mergeMain merges main into the branch with no commit, after the branch and
+// main each hold a commit of their own, and leaves the merge for the caller to
+// resolve and commit.
+func mergeMain(t *testing.T, dir string, mainFiles map[string]string) {
+	t.Helper()
+	commit(t, dir, "feature", map[string]string{"f.txt": "feature\n"})
+	gitT(t, dir, "checkout", "-q", "main")
+	commit(t, dir, "main", mainFiles)
+	gitT(t, dir, "checkout", "-q", "feature")
+	gitT(t, dir, "merge", "-q", "--no-ff", "--no-commit", "main")
+}
+
+// With --config naming the tracked root .gitleaks.toml, as a library's hook
+// does, a merge of a main that changed the file passes, a merge whose
+// resolution changes it is red by the name of the config, and a merge whose
+// resolution deletes it passes, as a commit's deletion does.
+//
+// What it costs when this fails: the repository the fix is for is red on a
+// merge of main, or an evil merge changes the rules the scan runs with and the
+// scan is green, since only this path reads a merge's raw line.
+func TestAMergeAndTheRulesFileANamedConfigHolds(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaks(t)
+	scan := func(dir, named string) (int, string) {
+		code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--config", named, "--range", "main..feature")
+		return code, out + errb
+	}
+
+	dir, named := namedSetup(t)
+	mergeMain(t, dir, map[string]string{".gitleaks.toml": "[extend]\nuseDefault = true\n# two\n"})
+	gitT(t, dir, "commit", "-q", "-m", "merge main")
+	if code, got := scan(dir, named); code != 0 {
+		t.Errorf("a merge of a main that changed the named file: exit %d, want 0:\n%s", code, got)
+	}
+
+	dir, named = namedSetup(t)
+	mergeMain(t, dir, map[string]string{"m.txt": "main\n"})
+	write(t, dir, ".gitleaks.toml", "[extend]\nuseDefault = true\n# loose, in the resolution\n")
+	gitT(t, dir, "add", ".gitleaks.toml")
+	gitT(t, dir, "commit", "-q", "-m", "merge main")
+	const want = `".gitleaks.toml" is named by --config, and what is scanned adds or changes it`
+	if code, got := scan(dir, named); code != 1 || !strings.Contains(got, want) {
+		t.Errorf("a merge whose resolution changes the named file: exit %d, want red by name:\n%s", code, got)
+	}
+
+	dir, named = namedSetup(t)
+	mergeMain(t, dir, map[string]string{"m.txt": "main\n"})
+	gitT(t, dir, "rm", "-q", ".gitleaks.toml")
+	gitT(t, dir, "commit", "-q", "-m", "merge main")
+	// The file --config names is on disk again, and no commit of the range adds it.
+	write(t, dir, ".gitleaks.toml", "[extend]\nuseDefault = true\n# one\n")
+	if code, got := scan(dir, named); code != 0 {
+		t.Errorf("a merge whose resolution deletes the named file: exit %d, want 0:\n%s", code, got)
+	}
+}
