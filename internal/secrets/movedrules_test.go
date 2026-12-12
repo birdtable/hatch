@@ -59,4 +59,15 @@ func TestAPathHoldingGitleaksTomlThatIsOnlyDeletedPasses(t *testing.T) {
 	if code, got := scan(dir, base); code != 1 || !strings.Contains(got, want) {
 		t.Errorf("a %s deleted and added back: exit %d, want red by name:\n%s", path, code, got)
 	}
+
+	// Added with content and deleted later in the same range: the adding
+	// commit's patch is what gitleaks skips, so the range stays red.
+	dir = repo(t, map[string]string{"a.txt": "one\n"})
+	base = strings.TrimSpace(testgit.Out(t, dir, "rev-parse", "HEAD"))
+	commit(t, dir, "add with content", map[string]string{path: "token = \"planted\"\n"})
+	gitT(t, dir, "rm", "-q", path)
+	gitT(t, dir, "commit", "-q", "-m", "delete later")
+	if code, got := scan(dir, base); code != 1 || !strings.Contains(got, want) {
+		t.Errorf("a %s added with content and deleted later in the range: exit %d, want red by name:\n%s", path, code, got)
+	}
 }
