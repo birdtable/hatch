@@ -22,22 +22,26 @@ func TestAPathHoldingGitleaksTomlThatIsOnlyDeletedPasses(t *testing.T) {
 		dir := repo(t, map[string]string{"a.txt": "one\n", path: "# rules\n"})
 		return dir, strings.TrimSpace(testgit.Out(t, dir, "rev-parse", "HEAD"))
 	}
-	scan := func(dir, base string) (int, string) {
-		code, out, errb := runSecrets(t, "--gitleaks", self(t), "--dir", dir, "--range", base+"..HEAD")
+	scan := func(dir, base string, extra ...string) (int, string) {
+		args := append([]string{"--gitleaks", self(t), "--dir", dir, "--range", base + "..HEAD"}, extra...)
+		code, out, errb := runSecrets(t, args...)
 		return code, out + errb
 	}
+	// A range that only deletes or renames adds no text, so git counts no commit
+	// and the stand-in must say it scanned none, as gitleaks does.
+	none := func() string { return config(t, "none") }
 
 	dir, base := setup()
 	gitT(t, dir, "rm", "-q", path)
 	gitT(t, dir, "commit", "-q", "-m", "delete")
-	if code, got := scan(dir, base); code != 0 {
+	if code, got := scan(dir, base, "--config", none()); code != 0 {
 		t.Errorf("a deleted %s: exit %d, want green:\n%s", path, code, got)
 	}
 
 	dir, base = setup()
 	gitT(t, dir, "mv", path, "gate/rules.toml")
 	gitT(t, dir, "commit", "-q", "-m", "rename away")
-	if code, got := scan(dir, base); code != 0 {
+	if code, got := scan(dir, base, "--config", none()); code != 0 {
 		t.Errorf("a %s renamed away: exit %d, want green:\n%s", path, code, got)
 	}
 
