@@ -1,0 +1,3 @@
+kind: Fixed
+body: hatch secrets no longer refuses a path holding gitleaks.toml that the scanned range only deletes, or renames away, with no commit of the range leaving anything at it, so a project's rules file can move; the message said "rename it" while the rename was refused on its deletion. An add or a change of such a path is refused as before, and so is one added in one commit and deleted in a later one.
+time: 2026-12-12T21:18:00.000000+00:00

@@ -32,7 +32,7 @@ hatch runs the checks around your Go code: tests, secrets, workflows, git hooks,
 go install github.com/birdtable/hatch/cmd/hatch@latest
 ```
 
-You need Go 1.27.4 or later. To pin hatch in a project instead, add it to a tool module and call it from there:
+You need Go 1.27.5 or later. To pin hatch in a project instead, add it to a tool module and call it from there:
 
 ```sh
 go tool -modfile=tools/hatch.mod hatch <command>

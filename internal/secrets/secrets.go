@@ -453,6 +453,8 @@ func scan(ctx context.Context, bin, config, top, attrs string, scope []string, t
 // rules, the root .gitleaks.toml passes where leftRegular allows it with no
 // deletion; a root file in named passes where leftRegular allows it. A path
 // that is one of the frozen files on disk is refused unless it is only deleted.
+// A path holding gitleaks.toml passes when the scope only deletes it, or renames
+// it away, and no commit of the scope leaves anything at it.
 func ignoredPath(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, rules bool, named map[string]bool, frozen []fs.FileInfo) string {
 	g.MaxOutput = maxOutput
 	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", pathDiffs, "--no-renames", "--name-only", "-z", "--format="}, scope...)
@@ -483,6 +485,9 @@ func ignoredPath(ctx context.Context, g gitrun.Git, top, attrs string, scope []s
 				return reason
 			}
 		case strings.Contains(p, "gitleaks.toml"):
+			if onlyDeleted(ctx, g, top, attrs, scope, p) {
+				continue
+			}
 			return fmt.Sprintf("%q holds gitleaks.toml, which gitleaks's default allow-list skips unread, and the scan refuses it: rename it", p)
 		}
 	}
@@ -649,18 +654,66 @@ func sameAsAny(p string, held []fs.FileInfo) bool {
 // line break are refused. With frozen, any commit that leaves something at
 // name is.
 func leftRegular(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, name string, mayDelete, frozen bool) string {
+	lefts, reason := leftAt(ctx, g, top, attrs, scope, name)
+	if reason != "" {
+		return reason
+	}
+	for _, l := range lefts {
+		regular := l.mode == "100644" || l.mode == "100755"
+		deleted := l.mode == "000000"
+		if frozen && !deleted {
+			return fmt.Sprintf("%q is named by --config, and what is scanned adds or changes it: a range or a staged change cannot bring the rules that scan it", name)
+		}
+		if !l.exact || (!regular && (!deleted || !mayDelete)) {
+			if mayDelete {
+				return fmt.Sprintf("%q is left as no regular file in what is scanned: only a regular file of that name, or its deletion, passes", name)
+			}
+			return fmt.Sprintf("%q is deleted, or left as no regular file, in what is scanned: only an added or changed regular file of that name passes", name)
+		}
+	}
+	return ""
+}
+
+// onlyDeleted is whether every commit of scope that lists name leaves nothing
+// at it, so that a path the scope only removes, or renames away, is no file of
+// the scope for gitleaks to skip. A commit that adds or changes it, a deletion
+// followed by an add, and a name that differs by a line break are not.
+func onlyDeleted(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, name string) bool {
+	lefts, reason := leftAt(ctx, g, top, attrs, scope, name)
+	if reason != "" || len(lefts) == 0 {
+		return false
+	}
+	for _, l := range lefts {
+		if !l.exact || l.mode != "000000" {
+			return false
+		}
+	}
+	return true
+}
+
+// left is what one commit of scope leaves at a path it lists: the mode, and
+// whether the path is exactly the name asked for.
+type left struct {
+	mode  string
+	exact bool
+}
+
+// leftAt is what each commit of scope that lists name leaves at it, or why
+// git could not say.
+func leftAt(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, name string) ([]left, string) {
 	g.MaxOutput = maxOutput
 	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", pathDiffs, "--no-renames", "--raw", "-z", "--format="}, scope...)
 	res, err := g.Run(ctx, top, args...)
 	if err != nil {
-		return fmt.Sprintf("git could not read what a commit leaves at %q: %v", name, gitrun.Bare(err))
+		return nil, fmt.Sprintf("git could not read what a commit leaves at %q: %v", name, gitrun.Bare(err))
 	}
 	if res.Code != 0 {
-		return fmt.Sprintf("git could not read what a commit leaves at %q", name)
+		return nil, fmt.Sprintf("git could not read what a commit leaves at %q", name)
 	}
 	// Each change is two fields, then the path. A commit's is ":<old mode> <new mode> <old> <new> <status>";
 	// a merge's, in git's combined form, has a colon, a mode, a blob and a status for each of its parents
 	// and then the merge's own mode and blob: "::<mode>... <mode> <blob>... <blob> <status>".
+	var lefts []left
 	fields := strings.Split(string(res.Stdout), "\x00")
 	for i := 0; i+1 < len(fields); i++ {
 		meta := strings.Fields(strings.Trim(fields[i], "\n"))
@@ -676,20 +729,10 @@ func leftRegular(ctx context.Context, g gitrun.Git, top, attrs string, scope []s
 		if strings.Trim(p, "\n") != name {
 			continue
 		}
-		mode := meta[parents] // what the commit leaves: its new mode, or a merge's own
-		regular := mode == "100644" || mode == "100755"
-		deleted := mode == "000000"
-		if frozen && !deleted {
-			return fmt.Sprintf("%q is named by --config, and what is scanned adds or changes it: a range or a staged change cannot bring the rules that scan it", name)
-		}
-		if p != name || (!regular && (!deleted || !mayDelete)) {
-			if mayDelete {
-				return fmt.Sprintf("%q is left as no regular file in what is scanned: only a regular file of that name, or its deletion, passes", name)
-			}
-			return fmt.Sprintf("%q is deleted, or left as no regular file, in what is scanned: only an added or changed regular file of that name passes", name)
-		}
+		// what the commit leaves: its new mode, or a merge's own
+		lefts = append(lefts, left{mode: meta[parents], exact: p == name})
 	}
-	return ""
+	return lefts, ""
 }
 
 // treeCommit is a root commit of the work tree's tracked files as they are on

@@ -1,0 +1,3 @@
+kind: Security
+body: Go 1.27.5, for GO-2026-7038 and GO-2026-7049: hatch's go.mod and each tools module now name go 1.27.5, which fixes both advisories in the standard library.
+time: 2026-12-12T21:19:00.000000+00:00
