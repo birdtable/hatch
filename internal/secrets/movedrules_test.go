@@ -3,6 +3,8 @@ package secrets
 import (
 	"strings"
 	"testing"
+
+	"github.com/birdtable/hatch/internal/testgit"
 )
 
 // A path holding gitleaks.toml that the scope only deletes, or renames away,
@@ -18,7 +20,7 @@ func TestAPathHoldingGitleaksTomlThatIsOnlyDeletedPasses(t *testing.T) {
 	const want = `"gate/gitleaks.toml" holds gitleaks.toml`
 	setup := func() (string, string) {
 		dir := repo(t, map[string]string{"a.txt": "one\n", path: "# rules\n"})
-		return dir, strings.TrimSpace(testgitOut(t, dir, "rev-parse", "HEAD"))
+		return dir, strings.TrimSpace(testgit.Out(t, dir, "rev-parse", "HEAD"))
 	}
 	scan := func(dir, base string) (int, string) {
 		code, out, errb := runSecrets(t, "--gitleaks", self(t), "--dir", dir, "--range", base+"..HEAD")
@@ -46,7 +48,7 @@ func TestAPathHoldingGitleaksTomlThatIsOnlyDeletedPasses(t *testing.T) {
 	}
 
 	dir = repo(t, map[string]string{"a.txt": "one\n"})
-	base = strings.TrimSpace(testgitOut(t, dir, "rev-parse", "HEAD"))
+	base = strings.TrimSpace(testgit.Out(t, dir, "rev-parse", "HEAD"))
 	commit(t, dir, "add", map[string]string{path: "# rules\n"})
 	if code, got := scan(dir, base); code != 1 || !strings.Contains(got, want) {
 		t.Errorf("an added %s: exit %d, want red by name:\n%s", path, code, got)
