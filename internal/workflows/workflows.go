@@ -396,7 +396,7 @@ func (r *read) permissions(p *yaml.Node, whose string, report bool) {
 	case p.Kind == yaml.ScalarNode && p.Value == "read-all":
 	case p.Kind == yaml.MappingNode:
 		for i := 0; i+1 < len(p.Content); i += 2 {
-			if v, k := p.Content[i+1], p.Content[i].Value; v.Value != "read" && v.Value != "none" && !(report && v.Value == "write" && (k == "issues" || k == "actions")) {
+			if v, k := p.Content[i+1], p.Content[i].Value; v.Value != "read" && v.Value != "none" && (!report || v.Value != "write" || (k != "issues" && k != "actions")) {
 				r.fail(v.Line, "permissions", "%s give %s: %q, not read or none", whose, p.Content[i].Value, v.Value)
 			}
 		}

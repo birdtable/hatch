@@ -208,6 +208,7 @@ func TestAMergedKeyWrittenAgainIsTheOneRead(t *testing.T) {
 //
 // What it costs when this fails: a night's report cannot be written, or any job can widen the token.
 func TestOnlyTheNightlyReportJobMayWriteIssuesAndActions(t *testing.T) {
+	t.Parallel()
 	const report = "birdtable/ci/actions/nightly-report@" + sha
 	job := func(uses, perms string) string {
 		return clean + "  report:\n    runs-on: ubuntu-latest\n    permissions:\n" + perms + "    steps:\n      - uses: " + uses + " # main\n"
@@ -225,6 +226,7 @@ func TestOnlyTheNightlyReportJobMayWriteIssuesAndActions(t *testing.T) {
 		"and a run step":  {report + " # main\n      - run: echo x #", both, "x.yml:16: permissions: job report "},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			code, out, errs := planted(t, map[string]string{"x.yml": job(c.uses, c.perms)})
 			if code != 1 || !strings.Contains(errs, c.want) {
 				t.Fatalf("exit %d, want 1 and %q:\n%s%s", code, c.want, out, errs)
