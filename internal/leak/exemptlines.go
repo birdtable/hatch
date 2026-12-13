@@ -114,7 +114,7 @@ func (r *runner) listAt(rev, where string) ([]lineEntry, error) {
 	}
 	text, err := r.git.Blob(r.ctx, r.top, id)
 	if err != nil {
-		return nil, fmt.Errorf("%s %s cannot be read: %v", lineFile, where, gitrun.Bare(err))
+		return nil, fmt.Errorf("%s %s cannot be read: %w", lineFile, where, gitrun.Bare(err))
 	}
 	list, err := parseLineEntries(text)
 	if err != nil {

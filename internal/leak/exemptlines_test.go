@@ -30,6 +30,7 @@ func licence(addr string) (text, line string) {
 //
 // What it costs when this fails: verbatim licence text with an author's address cannot be pushed at all.
 func TestAListedLineWithAnAddressPasses(t *testing.T) {
+	t.Parallel()
 	text, line := licence(anAddress())
 	base := map[string]string{emailLines: sumOf(line) + " NOTICES.md\n"}
 	dir, refs := exemptRepo(t, base, map[string]string{"NOTICES.md": text})
@@ -50,6 +51,7 @@ func TestAListedLineWithAnAddressPasses(t *testing.T) {
 //
 // What it costs when this fails: one allowed line allows its text anywhere in the repository.
 func TestAListedLineInAnotherFileIsRefused(t *testing.T) {
+	t.Parallel()
 	text, line := licence(anAddress())
 	base := map[string]string{emailLines: sumOf(line) + " NOTICES.md\n"}
 	dir, refs := exemptRepo(t, base, map[string]string{"NOTICES.md": text, "docs/other.md": text})
@@ -66,6 +68,7 @@ func TestAListedLineInAnotherFileIsRefused(t *testing.T) {
 //
 // What it costs when this fails: an allowed line stands for any text that starts like it.
 func TestAListedLineWithAByteChangedIsRefused(t *testing.T) {
+	t.Parallel()
 	_, line := licence(anAddress())
 	base := map[string]string{emailLines: sumOf(line) + " NOTICES.md\n"}
 	for name, changed := range map[string]string{
@@ -86,6 +89,7 @@ func TestAListedLineWithAByteChangedIsRefused(t *testing.T) {
 //
 // What it costs when this fails: an allowed address line is a hole through which a name or a decision id passes.
 func TestAListedLineKeepsEveryOtherCheck(t *testing.T) {
+	t.Parallel()
 	for name, extra := range map[string]string{
 		"a name on the list": " " + private,
 		"a decision id":      " " + decision,
@@ -115,13 +119,11 @@ func TestAListedLineKeepsEveryOtherCheck(t *testing.T) {
 //
 // What it costs when this fails: an allowed address line is a hole through which a key passes.
 func TestAListedLineWithASecretIsRefused(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds the real gitleaks")
-	}
+	t.Parallel()
 	line := "api_key = \"" + "q7Yt2LmX9vRb4KcN8pWz3HsD6fJg1AeU" + "\" # " + anAddress()
-	base := map[string]string{emailLines: sumOf(line) + " conf.txt\n"}
-	dir, refs := exemptRepo(t, base, map[string]string{"conf.txt": line + "\n"})
-	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
+	// A first push, whose gitleaks is hatch's own pin: the pushed list is what allows the line.
+	dir, refs := unpushed(t, map[string]*string{"conf.txt": holds(line + "\n"), emailLines: holds(sumOf(line) + " conf.txt\n")})
+	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+namesFile(t))
 	if code != 1 || !strings.Contains(out, "public-text ok") || !strings.Contains(out, "secrets refused") {
 		t.Errorf("a key on an allowed line must reach the secrets step and be refused: exit %d\nout %s\nerr %s", code, out, errb)
 	}
@@ -132,6 +134,7 @@ func TestAListedLineWithASecretIsRefused(t *testing.T) {
 //
 // What it costs when this fails: a list nobody can read is taken as allowing what it might name.
 func TestAMalformedLineEntryIsExit2(t *testing.T) {
+	t.Parallel()
 	good := strings.Repeat("0", 64)
 	text, line := licence(anAddress())
 	for name, list := range map[string]string{
@@ -165,6 +168,7 @@ func TestAMalformedLineEntryIsExit2(t *testing.T) {
 //
 // What it costs when this fails: a push allows its own address lines and the run says nothing of it.
 func TestAPushedLineEntryIsShownInItsOwnReport(t *testing.T) {
+	t.Parallel()
 	text, line := licence(anAddress())
 	dir, refs := exemptRepo(t, nil, map[string]string{"NOTICES.md": text, emailLines: sumOf(line) + " NOTICES.md\n"})
 	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
