@@ -274,15 +274,29 @@ func (d *diffScan) hunk(raw string) error {
 	if m == nil {
 		return errors.New("the diff has a hunk header this check cannot read")
 	}
-	d.olds, d.news = 1, 1
-	if m[1] != "" {
-		d.olds, _ = strconv.Atoi(m[1])
+	var err error
+	if d.olds, err = hunkCount(m[1]); err != nil {
+		return err
 	}
-	if m[3] != "" {
-		d.news, _ = strconv.Atoi(m[3])
+	if d.news, err = hunkCount(m[3]); err != nil {
+		return err
 	}
-	d.next, _ = strconv.Atoi(m[2])
+	if d.next, err = strconv.Atoi(m[2]); err != nil {
+		return fmt.Errorf("the diff has a hunk header this check cannot read: %w", err)
+	}
 	return nil
+}
+
+// hunkCount is the line count a hunk header gives, which is 1 when the header leaves it out.
+func hunkCount(s string) (int, error) {
+	if s == "" {
+		return 1, nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, fmt.Errorf("the diff has a hunk header this check cannot read: %w", err)
+	}
+	return n, nil
 }
 
 // header reads one line outside a hunk.
@@ -319,5 +333,8 @@ func scanDiffAllowing(classes []class, diff string, allow func(path, line string
 			return nil, nil, err
 		}
 	}
-	return d.files, d.hits, sc.Err()
+	if err := sc.Err(); err != nil {
+		return nil, nil, fmt.Errorf("reading the diff: %w", err)
+	}
+	return d.files, d.hits, nil
 }
