@@ -218,7 +218,7 @@ tasks:
     cmds:
       - cmd: go install ./cmd/hatch
         timeout: 18m
-      - cmd: go run ./cmd/hatch workflows
+      - cmd: go run ./cmd/hatch workflows --allow-secret PUBLIC_TEXT_NAMES
         timeout: 18m
 
   release-stress:
