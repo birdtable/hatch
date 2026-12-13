@@ -210,6 +210,19 @@ func scanDiff(classes []class, diff string) (files []string, hits []placed, err 
 	return scanDiffAllowing(classes, diff, nil)
 }
 
+// scanAdded is the hits in one added line of path, less its email-class hits when allow says true for it.
+func scanAdded(classes []class, path, line string, allow func(path, line string) bool) ([]hit, error) {
+	hs, err := scan(classes, line)
+	if err != nil {
+		return nil, err
+	}
+	isEmail := func(h hit) bool { return h.cls.name == emailClass }
+	if allow != nil && slices.ContainsFunc(hs, isEmail) && allow(path, line) {
+		hs = slices.DeleteFunc(hs, isEmail)
+	}
+	return hs, nil
+}
+
 // scanDiffAllowing is scanDiff, except that a line added to a file for which allow says true has its email-class
 // hits dropped: lineFile's entries, and no other class, no other line. The line allow is given is as scan reads it,
 // without its line ending.
@@ -234,13 +247,9 @@ func scanDiffAllowing(classes []class, diff string, allow func(path, line string
 		if olds+news > 0 {
 			switch {
 			case strings.HasPrefix(raw, "+") && news > 0:
-				hs, err := scan(classes, raw[1:])
+				hs, err := scanAdded(classes, files[file], raw[1:], allow)
 				if err != nil {
 					return nil, nil, err
-				}
-				isEmail := func(h hit) bool { return h.cls.name == emailClass }
-				if allow != nil && slices.ContainsFunc(hs, isEmail) && allow(files[file], raw[1:]) {
-					hs = slices.DeleteFunc(hs, isEmail)
 				}
 				for _, h := range hs {
 					hits = append(hits, placed{file, next, h.cls})
