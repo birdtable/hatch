@@ -1,7 +1,12 @@
 package leak
 
 import (
+	"bytes"
+	"compress/zlib"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -106,5 +111,68 @@ func TestAnExemptedBinaryIsLeftOut(t *testing.T) {
 	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
 	if !strings.Contains(out, "names ok") || !strings.Contains(out, "plugins/a/plugin.wasm at blob "+id) {
 		t.Errorf("an exempted binary must be left out and named: exit %d\nout %s\nerr %s", code, out, errb)
+	}
+}
+
+// A binary a push adds that is one byte past binaryCap is exit 2: refused by its path and size, never read, and
+// neither the names step nor the public-text step reports it clean.
+//
+// What it costs when this fails: a binary too large to read passes unread, or the cap is raised past what one read
+// of a blob may take.
+func TestABinaryPastTheReadCapIsExitTwo(t *testing.T) {
+	t.Parallel()
+	big := binaryOf(1, binaryCap+1, 0, "")
+	dir, refs := exemptRepo(t, nil, map[string]string{"plugins/a/plugin.wasm": big})
+	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
+	if code != 2 || !strings.Contains(errb, "plugins/a/plugin.wasm: its blob is "+strconv.Itoa(len(big))+" bytes, past the 60 MiB") {
+		t.Errorf("a binary past the cap must be exit 2 by path and size: exit %d\nout %s\nerr %s", code, out, errb)
+	}
+	if strings.Contains(out, "names ok") || strings.Contains(out, "public-text ok") {
+		t.Errorf("a binary past the cap passed unread:\n%s", out)
+	}
+}
+
+// A binary the object store holds other bytes under is a hit: hatch hashes what it reads, since BlobTo does not.
+//
+// What it costs when this fails: a store that answers an id with other bytes passes a binary nobody read.
+func TestABinaryTheStoreHoldsOtherBytesUnderIsRefused(t *testing.T) {
+	t.Parallel()
+	id := probeID(t, "\x00bytes\n")
+	dir, refs := exemptRepo(t, nil, map[string]string{"p.wasm": "\x00bytes\n"})
+	var z bytes.Buffer
+	w := zlib.NewWriter(&z)
+	if _, err := w.Write([]byte("blob 7\x00\x00other\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	obj := filepath.Join(dir, ".git", "objects", id[:2], id[2:])
+	if err := os.Chmod(obj, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(obj, z.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
+	if code != 1 || !strings.Contains(errb, "p.wasm: read as another blob than the file's") {
+		t.Errorf("a binary read as another blob must be refused by its place: exit %d\nout %s\nerr %s", code, out, errb)
+	}
+}
+
+// A binary whose path holds a name on the private list, and whose bytes hold one too, is named by its number among
+// the range's paths, and the path prints on neither stdout nor stderr.
+//
+// What it costs when this fails: the names step publishes a private name that it refuses.
+func TestABinaryWhosePathHoldsANameIsNamedByItsPlace(t *testing.T) {
+	t.Parallel()
+	path := "tools/" + private + ".wasm"
+	dir, refs := exemptRepo(t, nil, map[string]string{path: binaryOf(1, 5<<20, 2<<20, private)})
+	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
+	if code != 1 || !strings.Contains(errb, "file 1 of the range's paths, piece") {
+		t.Errorf("a binary whose path is a hit must be named by its number: exit %d\nout %s\nerr %s", code, out, errb)
+	}
+	if strings.Contains(out+errb, private) {
+		t.Errorf("the path printed:\nout %s\nerr %s", out, errb)
 	}
 }
