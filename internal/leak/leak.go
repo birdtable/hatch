@@ -139,6 +139,12 @@ type runner struct {
 		// file yet, and may itself be a hit of a step that has not run.
 		places map[exemption]string
 	} // the base ref's exemptFile, read once for public-text and names, and the pushed entries read clean
+	lines struct {
+		read bool
+		list []lineEntry
+		err  error
+		used map[lineSource]int // the lines each entry let pass the email check, since the step began
+	} // the base ref's lineFile, read once, and what it allowed
 }
 
 // Run runs hatch leak in dir with environ, as the pre-push task, and returns its exit code.
@@ -553,7 +559,8 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 			}
 		}
 	}
-	note := leftOutNote(left)
+	note := leftOutNote(left) + r.lineNote()
+	r.lines.used = nil
 	if len(found) > 0 {
 		return exitRefused, fmt.Sprintf("%d hits, none of them printed%s:\n  %s", len(found), note, strings.Join(found, "\n  "))
 	}
@@ -625,7 +632,11 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 	if err != nil {
 		return 0, nil, nil, fmt.Errorf("the range's diff cannot be read: %v", gitrun.Bare(err))
 	}
-	files, hits, err := scanDiff(classes, string(diff))
+	allow, err := r.lineAllow(classes, c)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	files, hits, err := scanDiffAllowing(classes, string(diff), allow.passes)
 	if err != nil {
 		return 0, nil, nil, err
 	}

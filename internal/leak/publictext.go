@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -206,6 +207,13 @@ func unquote(p string) string {
 // new file, and in the paths it adds, changes or renames to, as check.mjs's scanDiff is. files are the
 // paths in the diff's order.
 func scanDiff(classes []class, diff string) (files []string, hits []placed, err error) {
+	return scanDiffAllowing(classes, diff, nil)
+}
+
+// scanDiffAllowing is scanDiff, except that a line added to a file for which allow says true has its email-class
+// hits dropped: lineFile's entries, and no other class, no other line. The line allow is given is as scan reads it,
+// without its line ending.
+func scanDiffAllowing(classes []class, diff string, allow func(path, line string) bool) (files []string, hits []placed, err error) {
 	file, next, olds, news := -1, 0, 0, 0
 	begin := func(path string) error {
 		if file != -1 && files[file] == path {
@@ -229,6 +237,10 @@ func scanDiff(classes []class, diff string) (files []string, hits []placed, err 
 				hs, err := scan(classes, raw[1:])
 				if err != nil {
 					return nil, nil, err
+				}
+				isEmail := func(h hit) bool { return h.cls.name == emailClass }
+				if allow != nil && slices.ContainsFunc(hs, isEmail) && allow(files[file], raw[1:]) {
+					hs = slices.DeleteFunc(hs, isEmail)
 				}
 				for _, h := range hs {
 					hits = append(hits, placed{file, next, h.cls})
