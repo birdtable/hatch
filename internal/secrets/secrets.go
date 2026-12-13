@@ -125,8 +125,9 @@ byte is found.
 
 Nothing silences a finding: gitleaks runs with --ignore-gitleaks-allow, so a gitleaks:allow comment
 is read as any line, and the scan is red on a .gitleaksignore in the work tree's root (gitleaks reads
-it, tracked or not) or at any path of what is scanned, and on any path of what is scanned that holds
-gitleaks.toml (gitleaks's default allow-list skips it unread). With no --config it is red on a
+it, tracked or not) or at any path of what is scanned, and on any path that a commit of what is scanned adds or changes and that
+holds gitleaks.toml (gitleaks's default allow-list skips it unread; a deletion, or the old side of a rename, passes,
+and a rename is read as a deletion and an addition, so the renamed file is read whole). With no --config it is red on a
 .gitleaks.toml in the work tree's root, which gitleaks then takes as its config, tracked or not, and
 whose allow-list could drop any finding: delete it, or name a config. One path holding gitleaks.toml passes:
 a regular file in the work tree's root that a --config names, where every commit of what is scanned that adds
@@ -404,7 +405,7 @@ func scan(ctx context.Context, bin, config, top, attrs string, scope []string, t
 		}
 		args = append(args, "--config", abs)
 	}
-	opts := []string{noFilters, binaryAsText, mergeDiffs}
+	opts := []string{noFilters, binaryAsText, mergeDiffs, noRenames}
 	if strings.HasPrefix(scope[0], "-") {
 		// --all: the log options of v0.9.0's run with no mode, in its order.
 		opts = append(scope, opts...)
@@ -455,7 +456,7 @@ func scan(ctx context.Context, bin, config, top, attrs string, scope []string, t
 // that is one of the frozen files on disk is refused unless it is only deleted.
 func ignoredPath(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, rules bool, named map[string]bool, frozen []fs.FileInfo) string {
 	g.MaxOutput = maxOutput
-	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", pathDiffs, "--no-renames", "--name-only", "-z", "--format="}, scope...)
+	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", pathDiffs, "--no-renames", "--raw", "-z", "--format="}, scope...)
 	res, err := g.Run(ctx, top, args...)
 	if err != nil {
 		return "git could not list the paths of what is scanned: " + gitrun.Bare(err).Error()
@@ -463,8 +464,21 @@ func ignoredPath(ctx context.Context, g gitrun.Git, top, attrs string, scope []s
 	if res.Code != 0 {
 		return "git could not list the paths of what is scanned"
 	}
-	for _, p := range strings.Split(string(res.Stdout), "\x00") {
-		p = strings.Trim(p, "\n")
+	// Each change is a meta field and then the path (see leftRegular). A rename is read as a deletion of
+	// the old path and an addition of the new, so the old side of a rename is a deletion here.
+	fields := strings.Split(string(res.Stdout), "\x00")
+	for i := 0; i+1 < len(fields); i++ {
+		meta := strings.Fields(strings.Trim(fields[i], "\n"))
+		if len(meta) == 0 {
+			continue
+		}
+		parents := len(meta[0]) - len(strings.TrimLeft(meta[0], ":"))
+		if parents < 1 || len(meta) != 2*parents+3 {
+			continue
+		}
+		deleted := meta[parents] == "000000" // what the commit leaves: its new mode, or a merge's own
+		p := strings.Trim(fields[i+1], "\n")
+		i++
 		if p != "" && sameAsAny(filepath.Join(top, filepath.FromSlash(p)), frozen) {
 			if reason := leftRegular(ctx, g, top, attrs, scope, p, true, true); reason != "" {
 				return reason
@@ -482,7 +496,7 @@ func ignoredPath(ctx context.Context, g gitrun.Git, top, attrs string, scope []s
 			if reason := leftRegular(ctx, g, top, attrs, scope, p, true, false); reason != "" {
 				return reason
 			}
-		case strings.Contains(p, "gitleaks.toml"):
+		case strings.Contains(p, "gitleaks.toml") && !deleted:
 			return fmt.Sprintf("%q holds gitleaks.toml, which gitleaks's default allow-list skips unread, and the scan refuses it: rename it", p)
 		}
 	}
@@ -808,7 +822,8 @@ func callerIndex(ctx context.Context, g gitrun.Git, top string) string {
 
 // rangeCount is how many commits of the range gitleaks v8.30.1 will scan: the
 // commits that change the text of a file, a merge by its diff against its first parent. A commit that only
-// deletes a whole file, renames one, changes its mode or adds an empty file changes none, and gitleaks does not
+// deletes a whole file, changes its mode or adds an empty file changes none (a rename is a deletion and an
+// addition of the whole file, as the scan reads it, so it counts), and gitleaks does not
 // count it; one that only removes lines from a file it does count. The patch says it, as gitleaks reads it: a
 // commit with a hunk in a file that is not deleted, every file as text (--numstat prints - for
 // a binary file even under --text, so it cannot say), and the attributes are the
@@ -816,7 +831,7 @@ func callerIndex(ctx context.Context, g gitrun.Git, top string) string {
 // can move this set, and the real-gitleaks test shows it.
 func rangeCount(ctx context.Context, g gitrun.Git, top, tree, rng string, bound int) (int, error) {
 	g.MaxOutput = bound
-	res, err := g.Run(ctx, top, "--attr-source="+tree, "log", binaryAsText, mergeDiffs, "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--format=commit %H", rng)
+	res, err := g.Run(ctx, top, "--attr-source="+tree, "log", binaryAsText, mergeDiffs, noRenames, "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--format=commit %H", rng)
 	if err != nil {
 		return 0, fmt.Errorf("git could not count the commits of the range (read %d bytes of git's patch, of at most %d): %w", len(res.Stdout), bound, gitrun.Bare(err))
 	}
@@ -923,6 +938,12 @@ const noFilters = "--no-ext-diff --no-textconv"
 // byte does, as it would a text file's: without it gitleaks reads nothing of
 // the file and --numstat prints - for it.
 const binaryAsText = "--text"
+
+// noRenames makes git print a rename as a deletion of the old path and an addition of the new one, with the
+// whole content under the new name. Git's default pairs them, and a pure rename has no hunk, so gitleaks read
+// nothing of a file renamed in the range: not under the old name (the path rule skips a deletion) and not
+// under the new one. The path rules read a rename the same way.
+const noRenames = "--no-renames"
 
 // Git's empty trees: the attributes of a tree that holds no file.
 const (
