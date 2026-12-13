@@ -1,37 +1,29 @@
-# The release tier, by hand at a sha: the lander dispatches it at a tag's sha and reads it once, and its run id is the
-# Release tier item. It re-runs no tests. birdtable/ci's go-release-proof.yml checks that the sha is on main and that
-# a green test run of its tree is on record, runs go vet and go build for every system, and then runs this repository's
-# tasks at that sha: release-verify (module, changelog, licences and API) and install-smoke (hatch installs and runs, on
-# each hosted system). What each does and every setting: birdtable/ci docs/go-release-proof.md
-# The record is the release's pull request: label it ci:full before its last push, and its green run names its tree
-# (proved-tree-<tree>, from test.yml). A run without the label proves nothing here.
-# It is not run by a pull request, a push or a tag. It holds no secret and no publish step.
+# .github/workflows/release-tier.yml: the go-release-proof preset, written by birdtable/ci tools/callers from this file's
+# earlier jobs. What each job does and every setting: birdtable/ci docs/go-release-proof.md
 name: release-tier
 on:
   workflow_dispatch:
     inputs:
       sha:
-        description: the commit to run the release tier at, in full
+        description: 'the commit to run the release tier at, in full'
         required: true
         type: string
-# birdtable/ci's standard concurrency block: a pull request or a dispatch cancels this file's older run
-# on the same ref, and no other run is ever cancelled. What it reads: birdtable/ci docs/own-ci.md
+# birdtable/ci's standard concurrency block, skein's: a newer run of a drain's ready pull request, or of
+# a pull request labelled ci:full, cancels the older one; no other run is ever cancelled, and each
+# group starts with this file's name. What it reads: birdtable/ci docs/own-ci.md
 concurrency:
   group: >-
-    ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
-    && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/drain-')
-    && !startsWith(github.head_ref, 'drain-') && !startsWith(github.ref, 'refs/tags/')
-    && !(github.event.action == 'synchronize' && github.event.pull_request.draft)
-    && github.workflow_ref || github.run_id }}
-  cancel-in-progress: true
+    ${{ github.event_name != 'pull_request' && format('release-tier-{0}', github.run_id)
+    || startsWith(github.head_ref, 'drain-') && (github.event.pull_request.draft != true && github.event.action != 'synchronize' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && format('release-tier-{0}', github.ref)
+    || !startsWith(github.head_ref, 'drain-') && contains(github.event.pull_request.labels.*.name, 'ci:full') && format('release-tier-ci-full-{0}', github.ref)
+    || format('release-tier-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (startsWith(github.head_ref, 'drain-') || contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
 permissions:
   contents: read
+  actions: read
 jobs:
   proof:
-    permissions:
-      contents: read
-      actions: read
-    uses: birdtable/ci/.github/workflows/go-release-proof.yml@b785402286b74057835c3464420677028b938246 # main
+    uses: birdtable/ci/.github/workflows/go-release-proof.yml@545dbf5905d527874aa1a9726f3e738ed83c512a # main
     with:
       # An empty sha would fall back to the dispatch's own ref: 'none' is refused instead.
       tag-sha: ${{ inputs.sha || 'none' }}

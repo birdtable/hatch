@@ -27,23 +27,23 @@ on:
         type: choice
         default: ubuntu-latest
         options: [ubuntu-latest, windows-latest, macos-latest, ubuntu-24.04-arm, windows-11-arm, macos-26-intel]
-# birdtable/ci's standard concurrency block: a pull request or a dispatch cancels this file's older run
-# on the same ref, and no other run is ever cancelled. What it reads: birdtable/ci docs/own-ci.md
+# birdtable/ci's standard concurrency block, skein's: a newer run of a drain's ready pull request, or of
+# a pull request labelled ci:full, cancels the older one; no other run is ever cancelled, and each
+# group starts with this file's name. What it reads: birdtable/ci docs/own-ci.md
 concurrency:
   group: >-
-    ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
-    && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/drain-')
-    && !startsWith(github.head_ref, 'drain-') && !startsWith(github.ref, 'refs/tags/')
-    && !(github.event.action == 'synchronize' && github.event.pull_request.draft)
-    && github.workflow_ref || github.run_id }}
-  cancel-in-progress: true
+    ${{ github.event_name != 'pull_request' && format('daily-{0}', github.run_id)
+    || startsWith(github.head_ref, 'drain-') && (github.event.pull_request.draft != true && github.event.action != 'synchronize' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && format('daily-{0}', github.ref)
+    || !startsWith(github.head_ref, 'drain-') && contains(github.event.pull_request.labels.*.name, 'ci:full') && format('daily-ci-full-{0}', github.ref)
+    || format('daily-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (startsWith(github.head_ref, 'drain-') || contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
 permissions:
   contents: read
   actions: read
 jobs:
   nightly:
     if: ${{ !inputs.run }}
-    uses: birdtable/ci/.github/workflows/go-nightly.yml@b785402286b74057835c3464420677028b938246 # main
+    uses: birdtable/ci/.github/workflows/go-nightly.yml@545dbf5905d527874aa1a9726f3e738ed83c512a # main
     with:
       # The whole history and its tags: ci-checks' api gate holds the breaks since the last v* tag, and the task release tier reads them.
       fetch-depth: 0
@@ -55,7 +55,7 @@ jobs:
       extra-checks: '[{"task":"release-stress", "timeout":45, "systems":["windows-latest"], "repeat":10}]'
   hunt:
     if: ${{ inputs.run }}
-    uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@b785402286b74057835c3464420677028b938246 # main
+    uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@545dbf5905d527874aa1a9726f3e738ed83c512a # main
     with:
       test: ${{ inputs.run }}
       packages: ${{ inputs.package }}
@@ -67,7 +67,7 @@ jobs:
     needs: nightly
     runs-on: ubuntu-latest
     steps:
-      - uses: birdtable/ci/actions/verdict@b785402286b74057835c3464420677028b938246 # main
+      - uses: birdtable/ci/actions/verdict@545dbf5905d527874aa1a9726f3e738ed83c512a # main
         with:
           needs: ${{ toJSON(needs) }}
           proof: true
@@ -80,9 +80,9 @@ jobs:
       actions: write
     steps:
       # The report writes, so it runs at a full commit, passed again as ref.
-      - uses: birdtable/ci/actions/nightly-report@b785402286b74057835c3464420677028b938246 # main
+      - uses: birdtable/ci/actions/nightly-report@545dbf5905d527874aa1a9726f3e738ed83c512a # main
         with:
-          ref: b785402286b74057835c3464420677028b938246
+          ref: 545dbf5905d527874aa1a9726f3e738ed83c512a
           result: ${{ needs.nightly.result }}
           moved: ${{ needs.nightly.outputs.moved }}
           vuln: ${{ needs.nightly.outputs.vuln }}
