@@ -15,6 +15,10 @@
 //	             patterns.json (home path, email, decision id, session link, agent name, private tracker); a
 //	             file .hatch-exempt names at its exact blob id (the base ref's entry, or one exempt read clean)
 //	             has its content left out and named
+//	             Each binary file the range adds or changes (git's rule, attributes of the empty tree) is read raw by blob
+//	             id, in the same pieces, under 60 MiB, and kept out of the patch, whose 4 MiB cap a binary would meet; a
+//	             binary past 60 MiB is refused by place and size. A root commit of a first push keeps its binary files
+//	             in the patch, under the cap, which refuses them and never passes them unread
 //	names        the same reading against the private-names list the --names-list-env variable names, one
 //	             regular expression a line, read without case; a name never prints
 //	secrets      hatch secrets over the range, with the gitleaks that tools/gitleaks.mod pins and, when the
@@ -118,6 +122,8 @@ type runner struct {
 	git     gitrun.Git
 	top     string
 	environ []string
+	// onNames is set while the names step reads, so a binary file is read against the names list as well.
+	onNames bool
 	stdout  io.Writer
 	stderr  io.Writer
 	timeout time.Duration
@@ -595,14 +601,21 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 			return 0, nil, nil, err
 		}
 	}
+	// A binary file the change adds or changes, that no exemption leaves out, is read raw by its blob id and kept out
+	// of the patch, which a binary past its cap would refuse whole. A root commit has no path to leave out of its
+	// patch, so its binary files stay in it, under the cap, which refuses and never passes them unread.
+	raw, err := r.rawBinaries(c, ex)
+	if err != nil {
+		return 0, nil, nil, err
+	}
 	// Patch takes two commits; a root commit's patch is against the empty tree, which CommitPatch reads.
 	var diff []byte
 	switch {
 	case c.root:
 		diff, err = r.git.R.CommitPatch(r.ctx, r.top, c.head)
-	case len(ex) > 0:
+	case len(ex)+len(raw) > 0:
 		var skip []string
-		for _, e := range ex {
+		for _, e := range slices.Concat(ex, raw) {
 			skip = append(skip, e.path)
 		}
 		diff, err = r.patchWithout(c.base, c.head, skip)
@@ -648,6 +661,11 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 			found = append(found, fmt.Sprintf("%s%s, line %d: %s", c.where, files[h.file], h.line, h.cls.what))
 		}
 	}
+	_, rawHits, err := r.readBinaries(classes, r.onNames, raw, paths, c.where)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	found = append(found, rawHits...)
 	base, err := r.exemptions()
 	if err != nil {
 		return 0, nil, nil, err
@@ -674,6 +692,8 @@ func (r *runner) names(spans []span, _, list string) (int, string) {
 	if err != nil {
 		return exitError, err.Error()
 	}
+	r.onNames = true
+	defer func() { r.onNames = false }()
 	return r.scanRange(classes, spans)
 }
 
