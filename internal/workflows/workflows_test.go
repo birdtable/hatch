@@ -222,6 +222,7 @@ func TestOnlyTheNightlyReportJobMayWriteIssuesAndActions(t *testing.T) {
 		"a wider scope":   {report, both + "      contents: write\n", "x.yml:18: permissions: job report "},
 		"another scope":   {report, "      id-token: write\n", "x.yml:16: permissions: job report "},
 		"the other write": {report, "      pull-requests: write\n", "x.yml:16: permissions: job report "},
+		"and a run step":  {report + " # main\n      - run: echo x #", both, "x.yml:16: permissions: job report "},
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, out, errs := planted(t, map[string]string{"x.yml": job(c.uses, c.perms)})

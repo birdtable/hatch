@@ -354,15 +354,17 @@ func (r *read) job(id string, j *yaml.Node) {
 	for _, u := range values(j, "uses") {
 		r.uses(u)
 	}
-	report := false
+	var all []*yaml.Node
 	for _, steps := range values(j, "steps") {
+		all = append(all, steps.Content...)
 		for _, step := range steps.Content {
 			for _, u := range values(step, "uses") {
 				r.uses(u)
-				report = report || nightlyReport.MatchString(u.Value)
 			}
 		}
 	}
+	// Only a job that is nothing but the action: no job-level uses, and one step.
+	report := len(values(j, "uses")) == 0 && len(all) == 1 && len(values(all[0], "uses")) == 1 && nightlyReport.MatchString(values(all[0], "uses")[0].Value)
 	for _, p := range values(j, "permissions") {
 		r.permissions(p, "job "+id+" widens the token: its permissions", report)
 	}
@@ -373,7 +375,7 @@ func (r *read) job(id string, j *yaml.Node) {
 	}
 }
 
-// nightlyReport is birdtable/ci's nightly-report action at a full commit sha: the job that runs it opens and
+// nightlyReport is birdtable/ci's nightly-report action at a full commit sha: the job that is only that step opens and
 // closes the night's issue and cancels the runs it supersedes, so it may give issues and actions write, and
 // no other scope.
 var nightlyReport = regexp.MustCompile(`^birdtable/ci/actions/nightly-report@[0-9a-fA-F]{40}$`)
