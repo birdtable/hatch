@@ -137,7 +137,7 @@ func (r *runner) exemptRead(_ []span, head, list string) (int, string) {
 	bad := 0
 	// One entry at a time: each read holds up to about twice blobCap, and no two run at once.
 	for _, e := range pushed {
-		rd, err := r.readBlob(ctx, e, idLen, []*matcher{pm, nm}, places[e])
+		rd, err := r.readBlob(ctx, e, idLen, []*matcher{pm, nm}, places[e], blobCap)
 		if err != nil {
 			return exitError, err.Error()
 		}
@@ -186,21 +186,21 @@ type blobRead struct {
 	hits   []pieceHit
 }
 
-// readBlob streams the blob e names through go-gitrun's BlobTo, under blobCap, and reads it in pieces against
+// readBlob streams the blob e names through go-gitrun's BlobTo, under limit (blobCap for a pushed entry, binaryCap for a binary file), and reads it in pieces against
 // each list, hashing the bytes as git does a blob, since BlobTo does not. A blob past the cap, or a read that
 // fails, is an error; place names the entry in it.
-func (r *runner) readBlob(ctx context.Context, e exemption, idLen int, ms []*matcher, place string) (blobRead, error) {
+func (r *runner) readBlob(ctx context.Context, e exemption, idLen int, ms []*matcher, place string, limit int64) (blobRead, error) {
 	size, err := r.git.Size(ctx, r.top, e.blob)
 	if err != nil {
 		return blobRead{}, fmt.Errorf("%s: the size of its blob cannot be read: %v", place, gitrun.Bare(err))
 	}
-	if size > blobCap {
-		return blobRead{}, fmt.Errorf("%s: its blob is %d bytes, past the %d MiB a pushed %s entry's read may take, so it was not read", place, size, blobCap>>20, exemptFile)
+	if size > limit {
+		return blobRead{}, fmt.Errorf("%s: its blob is %d bytes, past the %d MiB a read of it may take, so it was not read", place, size, limit>>20)
 	}
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		err := r.git.R.BlobTo(ctx, r.top, e.blob, pw, blobCap)
+		err := r.git.R.BlobTo(ctx, r.top, e.blob, pw, limit)
 		_ = pw.CloseWithError(err)
 		done <- err
 	}()

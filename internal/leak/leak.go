@@ -15,6 +15,10 @@
 //	             patterns.json (home path, email, decision id, session link, agent name, private tracker); a
 //	             file .hatch-exempt names at its exact blob id (the base ref's entry, or one exempt read clean)
 //	             has its content left out and named
+//	             Each binary file the range adds or changes (git's rule, attributes of the empty tree) is read raw by blob
+//	             id, in the same pieces, under 60 MiB, and kept out of the patch, whose 4 MiB cap a binary would meet; a
+//	             binary past 60 MiB is refused by place and size. A root commit of a first push keeps its binary files
+//	             in the patch, under the cap, which refuses them and never passes them unread
 //	names        the same reading against the private-names list the --names-list-env variable names, one
 //	             regular expression a line, read without case; a name never prints
 //	secrets      hatch secrets over the range, with the gitleaks that tools/gitleaks.mod pins and, when the
@@ -474,12 +478,12 @@ func (r *runner) publicText(spans []span, _, _ string) (int, string) {
 	if err != nil {
 		return exitError, err.Error()
 	}
-	return r.scanRange(classes, spans)
+	return r.scanRange(classes, false, spans)
 }
 
 // scanRange reads what each range adds, its paths, lines, commit messages and identities, against classes,
 // and refuses on a hit. A hit prints its place and what it is, never the text.
-func (r *runner) scanRange(classes []class, spans []span) (int, string) {
+func (r *runner) scanRange(classes []class, names bool, spans []span) (int, string) {
 	var found []string
 	var left []leftOut
 	nfiles, ncommits := 0, 0
@@ -489,7 +493,7 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 			return exitError, err.Error()
 		}
 		for _, c := range changes {
-			n, hits, ex, err := r.scanChange(classes, c)
+			n, hits, ex, err := r.scanChange(classes, names, c)
 			if err != nil {
 				return exitError, err.Error()
 			}
@@ -582,7 +586,7 @@ func leftOutNote(left []leftOut) string {
 
 // scanChange reads the paths and lines one diff adds against classes, and returns how many files it read and its
 // hits, each by its place and what it is, and the files whose content an exemption left unread, each by its place.
-func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut, error) {
+func (r *runner) scanChange(classes []class, names bool, c change) (int, []string, []leftOut, error) {
 	paths, err := r.git.R.Names(r.ctx, r.top, c.base, c.head, gg.NewPaths)
 	if err != nil {
 		return 0, nil, nil, fmt.Errorf("the range's paths cannot be read: %v", gitrun.Bare(err))
@@ -595,14 +599,29 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 			return 0, nil, nil, err
 		}
 	}
+	// A binary file the change adds or changes, that no exemption leaves out, is read raw by its blob id and kept out
+	// of the patch, which a binary past its cap would refuse whole. A root commit has no path to leave out of its
+	// patch, so its binary files stay in it, under the cap, which refuses and never passes them unread.
+	var raw []exemption
+	if !c.root {
+		bins, err := r.binaries(c)
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		for _, b := range bins {
+			if !slices.ContainsFunc(ex, func(e exemption) bool { return e.path == b.path }) {
+				raw = append(raw, b)
+			}
+		}
+	}
 	// Patch takes two commits; a root commit's patch is against the empty tree, which CommitPatch reads.
 	var diff []byte
 	switch {
 	case c.root:
 		diff, err = r.git.R.CommitPatch(r.ctx, r.top, c.head)
-	case len(ex) > 0:
+	case len(ex)+len(raw) > 0:
 		var skip []string
-		for _, e := range ex {
+		for _, e := range slices.Concat(ex, raw) {
 			skip = append(skip, e.path)
 		}
 		diff, err = r.patchWithout(c.base, c.head, skip)
@@ -674,7 +693,7 @@ func (r *runner) names(spans []span, _, list string) (int, string) {
 	if err != nil {
 		return exitError, err.Error()
 	}
-	return r.scanRange(classes, spans)
+	return r.scanRange(classes, true, spans)
 }
 
 // secrets runs hatch secrets over each range, with the gitleaks tools/gitleaks.mod pins, built on first use. When the
