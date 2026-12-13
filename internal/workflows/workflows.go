@@ -192,7 +192,7 @@ func judge(file string, allowed []string) ([]failure, error) {
 		r.fail(root.Line, "permissions", "no top-level permissions: the token has the repository's default, which may write")
 	}
 	for _, p := range top {
-		r.permissions(p, "the top-level permissions")
+		r.permissions(p, "the top-level permissions", false)
 	}
 	for _, j := range jobs {
 		if j.Kind != yaml.MappingNode {
@@ -354,15 +354,17 @@ func (r *read) job(id string, j *yaml.Node) {
 	for _, u := range values(j, "uses") {
 		r.uses(u)
 	}
+	report := false
 	for _, steps := range values(j, "steps") {
 		for _, step := range steps.Content {
 			for _, u := range values(step, "uses") {
 				r.uses(u)
+				report = report || nightlyReport.MatchString(u.Value)
 			}
 		}
 	}
 	for _, p := range values(j, "permissions") {
-		r.permissions(p, "job "+id+" widens the token: its permissions")
+		r.permissions(p, "job "+id+" widens the token: its permissions", report)
 	}
 	for _, s := range values(j, "secrets") {
 		if s.Kind == yaml.ScalarNode && s.Value == "inherit" {
@@ -370,6 +372,11 @@ func (r *read) job(id string, j *yaml.Node) {
 		}
 	}
 }
+
+// nightlyReport is birdtable/ci's nightly-report action at a full commit sha: the job that runs it opens and
+// closes the night's issue and cancels the runs it supersedes, so it may give issues and actions write, and
+// no other scope.
+var nightlyReport = regexp.MustCompile(`^birdtable/ci/actions/nightly-report@[0-9a-fA-F]{40}$`)
 
 // pinned is an action or reusable workflow named at a full commit sha.
 var pinned = regexp.MustCompile(`^[^@]+@[0-9a-fA-F]{40}$`)
@@ -382,12 +389,12 @@ func (r *read) uses(u *yaml.Node) {
 
 // permissions holds one permissions value to read-only: read-all, or a mapping of read and none. A
 // job is held to the same, which leaves it free to read a scope the top does not name.
-func (r *read) permissions(p *yaml.Node, whose string) {
+func (r *read) permissions(p *yaml.Node, whose string, report bool) {
 	switch {
 	case p.Kind == yaml.ScalarNode && p.Value == "read-all":
 	case p.Kind == yaml.MappingNode:
 		for i := 0; i+1 < len(p.Content); i += 2 {
-			if v := p.Content[i+1]; v.Value != "read" && v.Value != "none" {
+			if v, k := p.Content[i+1], p.Content[i].Value; v.Value != "read" && v.Value != "none" && !(report && v.Value == "write" && (k == "issues" || k == "actions")) {
 				r.fail(v.Line, "permissions", "%s give %s: %q, not read or none", whose, p.Content[i].Value, v.Value)
 			}
 		}
