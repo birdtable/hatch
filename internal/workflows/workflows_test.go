@@ -136,10 +136,11 @@ func TestWhatCannotBeReadIsNotJudged(t *testing.T) {
 	}
 }
 
-// hatch's own workflows pass its gate.
+// hatch's own workflows pass its gate, with the one allow Taskfile.yml's workflows task gives:
+// --allow-secret PUBLIC_TEXT_NAMES, the secret public-text.yml passes as its names, and nothing wider.
 func TestHatchsOwnWorkflowsPass(t *testing.T) {
 	var out, errs bytes.Buffer
-	if code := Run(t.Context(), []string{"-C", filepath.Join("..", "..")}, &out, &errs); code != 0 || !strings.Contains(out.String(), "4 workflow files") {
+	if code := Run(t.Context(), []string{"--allow-secret", "PUBLIC_TEXT_NAMES", "-C", filepath.Join("..", "..")}, &out, &errs); code != 0 || !strings.Contains(out.String(), "4 workflow files") {
 		t.Fatalf("exit %d\n%s%s", code, &out, &errs)
 	}
 }
