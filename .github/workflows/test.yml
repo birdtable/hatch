@@ -47,7 +47,7 @@ jobs:
     timeout-minutes: 5
     steps:
       # A commit of birdtable/ci's main, which Dependabot moves on.
-      - uses: birdtable/ci/actions/verdict@e4c23e22d7999b6abb0f7abe73446f3263454941 # main
+      - uses: birdtable/ci/actions/verdict@a46dbc584e4c02468156a8cc0f14cd79fb9aaa85 # main
         with:
           needs: ${{ toJSON(needs) }}
           proof: true

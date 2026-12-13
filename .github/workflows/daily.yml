@@ -70,7 +70,7 @@ jobs:
     needs: nightly
     runs-on: ubuntu-latest
     steps:
-      - uses: birdtable/ci/actions/verdict@e4c23e22d7999b6abb0f7abe73446f3263454941 # main
+      - uses: birdtable/ci/actions/verdict@a46dbc584e4c02468156a8cc0f14cd79fb9aaa85 # main
         with:
           needs: ${{ toJSON(needs) }}
           proof: true
@@ -83,9 +83,9 @@ jobs:
       actions: write
     steps:
       # The report writes, so it runs at a full commit, passed again as ref.
-      - uses: birdtable/ci/actions/nightly-report@e4c23e22d7999b6abb0f7abe73446f3263454941 # main
+      - uses: birdtable/ci/actions/nightly-report@a46dbc584e4c02468156a8cc0f14cd79fb9aaa85 # main
         with:
-          ref: e4c23e22d7999b6abb0f7abe73446f3263454941
+          ref: a46dbc584e4c02468156a8cc0f14cd79fb9aaa85
           result: ${{ needs.nightly.result }}
           moved: ${{ needs.nightly.outputs.moved }}
           vuln: ${{ needs.nightly.outputs.vuln }}
