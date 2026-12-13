@@ -570,10 +570,10 @@ func TestCommitsThatAddNoTextAreInNeitherCount(t *testing.T) {
 			}
 			commit(t, dir, "mode", nil)
 		}, false},
-		{"a pure rename", func() {
+		{"a pure rename, read whole as a deletion and an addition", func() {
 			gitT(t, dir, "mv", "old.txt", "ren.txt")
 			commit(t, dir, "rename", nil)
-		}, false},
+		}, true},
 		{"a deleted file", func() {
 			gitT(t, dir, "rm", "-q", "del.txt")
 			commit(t, dir, "delete", nil)

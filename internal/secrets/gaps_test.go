@@ -296,7 +296,7 @@ func TestARunWithNoModeIsAUsageError(t *testing.T) {
 		}
 	}
 	code, errb, argv := recordRun(t, dir, "--all")
-	if want := "--full-history --all --no-ext-diff --no-textconv --text --diff-merges=first-parent"; code != 0 || logOpts(argv) != want {
+	if want := "--full-history --all --no-ext-diff --no-textconv --text --diff-merges=first-parent --no-renames"; code != 0 || logOpts(argv) != want {
 		t.Errorf("--all: exit %d, log options %q, want v0.9.0's %q:\n%s", code, logOpts(argv), want, errb)
 	}
 }

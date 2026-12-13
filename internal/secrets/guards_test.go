@@ -73,7 +73,7 @@ func stagedTree(t *testing.T, dir string, argv []string) string {
 // merge is not read, and a push tier on the stand-in is green.
 func TestTheLogOptionsKeepEachGuard(t *testing.T) {
 	t.Parallel()
-	guards := []string{"--no-ext-diff", "--no-textconv", "--text", "--diff-merges=first-parent"}
+	guards := []string{"--no-ext-diff", "--no-textconv", "--text", "--diff-merges=first-parent", "--no-renames"}
 	dir := repo(t, map[string]string{"a.txt": "one\n"})
 	commit(t, dir, "two", map[string]string{"b.txt": "two\n"})
 	write(t, dir, "c.txt", "three\n")
