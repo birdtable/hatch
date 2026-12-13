@@ -31,6 +31,7 @@ func binaryOf(seed, size, at int, needle string) string {
 // What it costs when this fails: a binary pushed to a public library carries a private name out unread, or its size
 // refuses the whole push.
 func TestANameInAnAddedBinaryIsFound(t *testing.T) {
+	t.Parallel()
 	dir, refs := exemptRepo(t, nil, map[string]string{"plugins/a/plugin.wasm": binaryOf(1, 5<<20, 1<<20+512<<10, private)})
 	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
 	if code != 1 || !strings.Contains(out, "names refused") || !strings.Contains(errb, "plugins/a/plugin.wasm") {
@@ -45,6 +46,7 @@ func TestANameInAnAddedBinaryIsFound(t *testing.T) {
 //
 // What it costs when this fails: a push that changes a binary past the cap is refused, or the name goes out unread.
 func TestANameInAChangedBinaryIsFound(t *testing.T) {
+	t.Parallel()
 	base := map[string]string{"plugins/a/plugin.wasm": binaryOf(1, 5<<20, 0, "")}
 	dir, refs := exemptRepo(t, base, map[string]string{"plugins/a/plugin.wasm": binaryOf(2, 5<<20, 2<<20, private)})
 	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
@@ -57,6 +59,7 @@ func TestANameInAChangedBinaryIsFound(t *testing.T) {
 //
 // What it costs when this fails: a decision id or a home path in a binary goes out unread.
 func TestAPatternInABinaryIsFound(t *testing.T) {
+	t.Parallel()
 	dir, refs := exemptRepo(t, nil, map[string]string{"plugins/a/plugin.wasm": binaryOf(1, 5<<20, 3<<20, " see "+decision+" ")})
 	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
 	if code != 1 || !strings.Contains(out, "public-text refused") || !strings.Contains(errb, "plugins/a/plugin.wasm") || !strings.Contains(errb, "a decision id") {
@@ -70,6 +73,7 @@ func TestAPatternInABinaryIsFound(t *testing.T) {
 // What it costs when this fails: a push of a few large binaries is refused whole, or a text diff past the cap passes
 // unread.
 func TestCleanBinariesPastTheCapPassAndAHugeTextStillRefuses(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{}
 	for i := range 7 {
 		files[fmt.Sprintf("plugins/p%d/plugin.wasm", i)] = binaryOf(i+1, 6_800_000, 0, "")
@@ -92,6 +96,7 @@ func TestCleanBinariesPastTheCapPassAndAHugeTextStillRefuses(t *testing.T) {
 //
 // What it costs when this fails: an exemption for a reviewed binary stops working, or stops being named.
 func TestAnExemptedBinaryIsLeftOut(t *testing.T) {
+	t.Parallel()
 	probe := t.TempDir()
 	gittest.Init(t, probe, "-b", "main")
 	reviewed := binaryOf(1, 5<<20, 2<<20, private)

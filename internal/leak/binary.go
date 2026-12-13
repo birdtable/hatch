@@ -25,13 +25,13 @@ func (r *runner) binaries(c change) ([]exemption, error) {
 	}
 	tree, err := secrets.EmptyTree(r.ctx, r.git, r.top)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%sthe empty tree cannot be read: %w", c.where, err)
 	}
 	g := r.git
 	g.MaxOutput = 16 << 20
 	res, err := g.Run(r.ctx, r.top, "--attr-source="+tree, "diff-tree", "-r", "-z", "--numstat", "--no-renames", "--no-ext-diff", "--no-textconv", c.base, c.head)
 	if err != nil {
-		return nil, fmt.Errorf("%sthe range's binary files cannot be listed: %v", c.where, err)
+		return nil, fmt.Errorf("%sthe range's binary files cannot be listed: %w", c.where, err)
 	}
 	if res.Code != 0 {
 		return nil, fmt.Errorf("%sgit could not list the range's binary files", c.where)
@@ -97,4 +97,24 @@ func (r *runner) readBinaries(classes []class, names bool, bins []exemption, pat
 		}
 	}
 	return len(bins), found, nil
+}
+
+// rawBinaries returns the binary files c adds or changes that ex, the exemptions already leaving files out, does
+// not name: the ones read raw. A root commit has no path to leave out of its patch, so it returns none, and its
+// binary files stay in the patch, under the cap, which refuses them and never passes them unread.
+func (r *runner) rawBinaries(c change, ex []exemption) ([]exemption, error) {
+	if c.root {
+		return nil, nil
+	}
+	bins, err := r.binaries(c)
+	if err != nil {
+		return nil, err
+	}
+	var raw []exemption
+	for _, b := range bins {
+		if !slices.ContainsFunc(ex, func(e exemption) bool { return e.path == b.path }) {
+			raw = append(raw, b)
+		}
+	}
+	return raw, nil
 }
