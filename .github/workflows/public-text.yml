@@ -22,7 +22,7 @@ permissions:
   contents: read
 jobs:
   public-text:
-    uses: birdtable/ci/.github/workflows/public-text.yml@a46dbc584e4c02468156a8cc0f14cd79fb9aaa85 # main
+    uses: birdtable/ci/.github/workflows/public-text.yml@27e84d60bf2d3e7150e82be7c9997fae58aeba2b # main
     with:
       names-required: true
     secrets:
