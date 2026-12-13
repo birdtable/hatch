@@ -202,3 +202,35 @@ func TestAMergedKeyWrittenAgainIsTheOneRead(t *testing.T) {
 		t.Fatalf("exit %d\n%s%s", code, out, errs)
 	}
 }
+
+// The job that runs birdtable/ci's nightly-report at a full sha may give issues and actions write, as the
+// action opens the night's issue and cancels the runs it supersedes; no other scope, and no other job.
+//
+// What it costs when this fails: a night's report cannot be written, or any job can widen the token.
+func TestOnlyTheNightlyReportJobMayWriteIssuesAndActions(t *testing.T) {
+	t.Parallel()
+	const report = "birdtable/ci/actions/nightly-report@" + sha
+	job := func(uses, perms string) string {
+		return clean + "  report:\n    runs-on: ubuntu-latest\n    permissions:\n" + perms + "    steps:\n      - uses: " + uses + " # main\n"
+	}
+	const both = "      issues: write\n      actions: write\n"
+	if code, out, errs := planted(t, map[string]string{"x.yml": job(report, both)}); code != 0 {
+		t.Fatalf("the report job: exit %d\n%s%s", code, out, errs)
+	}
+	for name, c := range map[string]struct{ uses, perms, want string }{
+		"another action":  {"actions/checkout@" + sha, both, "x.yml:16: permissions: job report "},
+		"a tag":           {"birdtable/ci/actions/nightly-report@v1", both, "x.yml:"},
+		"a wider scope":   {report, both + "      contents: write\n", "x.yml:18: permissions: job report "},
+		"another scope":   {report, "      id-token: write\n", "x.yml:16: permissions: job report "},
+		"the other write": {report, "      pull-requests: write\n", "x.yml:16: permissions: job report "},
+		"and a run step":  {report + " # main\n      - run: echo x #", both, "x.yml:16: permissions: job report "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			code, out, errs := planted(t, map[string]string{"x.yml": job(c.uses, c.perms)})
+			if code != 1 || !strings.Contains(errs, c.want) {
+				t.Fatalf("exit %d, want 1 and %q:\n%s%s", code, c.want, out, errs)
+			}
+		})
+	}
+}

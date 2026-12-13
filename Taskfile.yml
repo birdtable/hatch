@@ -197,3 +197,35 @@ tasks:
       - |
         go tool gates api
       - go tool gates parity
+
+  # The release tier's checks, run by go-release-proof's extra-checks at the tag's commit.
+  release-verify:
+    desc: 'release-tier.yml''s build job: verify first and alone, then the changelog, licences and API'
+    env:
+      GOFLAGS: '-mod=mod'
+      GOPROXY: 'https://proxy.golang.org'
+    cmds:
+      - cmd: go tool -modfile=tools/task.mod task verify
+        timeout: 18m
+      - cmd: go tool -modfile=tools/task.mod task changelog licenses api
+        timeout: 36m
+
+  install-smoke:
+    desc: 'release-tier.yml''s install job: hatch installs and runs its workflows command'
+    env:
+      GOFLAGS: '-mod=mod'
+      GOPROXY: 'https://proxy.golang.org'
+    cmds:
+      - cmd: go install ./cmd/hatch
+        timeout: 18m
+      - cmd: go run ./cmd/hatch workflows
+        timeout: 18m
+
+  release-stress:
+    desc: 'daily.yml''s stress: task release as the old daily ran it, with its module and proxy settings, for go-nightly''s extra-check'
+    env:
+      GOFLAGS: '-mod=mod'
+      GOPROXY: 'https://proxy.golang.org'
+    cmds:
+      - cmd: go tool -modfile=tools/task.mod task release
+        timeout: 44m
