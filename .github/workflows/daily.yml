@@ -52,7 +52,7 @@ jobs:
       count: '3'
       fuzztime: 1m
       no-test-packages: '["github.com/birdtable/hatch/internal/ending", "github.com/birdtable/hatch/internal/testgit"]'
-      extra-checks: '[{"task":"release", "timeout":45, "systems":["windows-latest"], "repeat":10}]'
+      extra-checks: '[{"task":"release-stress", "timeout":45, "systems":["windows-latest"], "repeat":10}]'
   hunt:
     if: ${{ inputs.run }}
     uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@b785402286b74057835c3464420677028b938246 # main
