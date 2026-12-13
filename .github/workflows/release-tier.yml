@@ -13,7 +13,10 @@ on:
 # group starts with this file's name. What it reads: birdtable/ci docs/own-ci.md
 concurrency:
   group: >-
-    ${{ github.event_name != 'pull_request' && format('release-tier-{0}', github.run_id)
+    ${{ github.event_name != 'pull_request' && github.ref_type == 'tag' && format('release-tier-release-{0}', github.ref_name)
+    || github.event_name != 'pull_request' && format('release-tier-{0}', github.run_id)
+    || github.event.action == 'labeled' && !contains(fromJSON('["ci:full","ci:os","ci:race-all"]'), github.event.label.name) && format('release-tier-label-{0}', github.run_id)
+    || github.event.action == 'edited' && !github.event.changes.title && !github.event.changes.body && format('release-tier-unread-{0}', github.run_id)
     || startsWith(github.head_ref, 'drain-') && (github.event.pull_request.draft != true && github.event.action != 'synchronize' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && format('release-tier-{0}', github.ref)
     || !startsWith(github.head_ref, 'drain-') && contains(github.event.pull_request.labels.*.name, 'ci:full') && format('release-tier-ci-full-{0}', github.ref)
     || format('release-tier-{0}', github.run_id) }}
@@ -23,7 +26,7 @@ permissions:
   actions: read
 jobs:
   proof:
-    uses: birdtable/ci/.github/workflows/go-release-proof.yml@e4c23e22d7999b6abb0f7abe73446f3263454941 # main
+    uses: birdtable/ci/.github/workflows/go-release-proof.yml@a46dbc584e4c02468156a8cc0f14cd79fb9aaa85 # main
     with:
       # An empty sha would fall back to the dispatch's own ref: 'none' is refused instead.
       tag-sha: ${{ inputs.sha || 'none' }}

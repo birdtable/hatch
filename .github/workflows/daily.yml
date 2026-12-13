@@ -32,7 +32,10 @@ on:
 # group starts with this file's name. What it reads: birdtable/ci docs/own-ci.md
 concurrency:
   group: >-
-    ${{ github.event_name != 'pull_request' && format('daily-{0}', github.run_id)
+    ${{ github.event_name != 'pull_request' && github.ref_type == 'tag' && format('daily-release-{0}', github.ref_name)
+    || github.event_name != 'pull_request' && format('daily-{0}', github.run_id)
+    || github.event.action == 'labeled' && !contains(fromJSON('["ci:full","ci:os","ci:race-all"]'), github.event.label.name) && format('daily-label-{0}', github.run_id)
+    || github.event.action == 'edited' && !github.event.changes.title && !github.event.changes.body && format('daily-unread-{0}', github.run_id)
     || startsWith(github.head_ref, 'drain-') && (github.event.pull_request.draft != true && github.event.action != 'synchronize' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && format('daily-{0}', github.ref)
     || !startsWith(github.head_ref, 'drain-') && contains(github.event.pull_request.labels.*.name, 'ci:full') && format('daily-ci-full-{0}', github.ref)
     || format('daily-{0}', github.run_id) }}
@@ -43,7 +46,7 @@ permissions:
 jobs:
   nightly:
     if: ${{ !inputs.run }}
-    uses: birdtable/ci/.github/workflows/go-nightly.yml@e4c23e22d7999b6abb0f7abe73446f3263454941 # main
+    uses: birdtable/ci/.github/workflows/go-nightly.yml@a46dbc584e4c02468156a8cc0f14cd79fb9aaa85 # main
     with:
       # The whole history and its tags: ci-checks' api gate holds the breaks since the last v* tag, and the task release tier reads them.
       fetch-depth: 0
@@ -55,7 +58,7 @@ jobs:
       extra-checks: '[{"task":"release-stress", "timeout":45, "systems":["windows-latest"], "repeat":10}]'
   hunt:
     if: ${{ inputs.run }}
-    uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@e4c23e22d7999b6abb0f7abe73446f3263454941 # main
+    uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@a46dbc584e4c02468156a8cc0f14cd79fb9aaa85 # main
     with:
       test: ${{ inputs.run }}
       packages: ${{ inputs.package }}

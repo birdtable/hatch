@@ -10,7 +10,10 @@ on:
 # group starts with this file's name. What it reads: birdtable/ci docs/own-ci.md
 concurrency:
   group: >-
-    ${{ github.event_name != 'pull_request' && format('public-text-{0}', github.run_id)
+    ${{ github.event_name != 'pull_request' && github.ref_type == 'tag' && format('public-text-release-{0}', github.ref_name)
+    || github.event_name != 'pull_request' && format('public-text-{0}', github.run_id)
+    || github.event.action == 'labeled' && !contains(fromJSON('["ci:full","ci:os","ci:race-all"]'), github.event.label.name) && format('public-text-label-{0}', github.run_id)
+    || github.event.action == 'edited' && !github.event.changes.title && !github.event.changes.body && format('public-text-unread-{0}', github.run_id)
     || startsWith(github.head_ref, 'drain-') && (github.event.pull_request.draft != true && github.event.action != 'synchronize' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && format('public-text-{0}', github.ref)
     || !startsWith(github.head_ref, 'drain-') && contains(github.event.pull_request.labels.*.name, 'ci:full') && format('public-text-ci-full-{0}', github.ref)
     || format('public-text-{0}', github.run_id) }}
@@ -19,4 +22,8 @@ permissions:
   contents: read
 jobs:
   public-text:
-    uses: birdtable/ci/.github/workflows/public-text.yml@e4c23e22d7999b6abb0f7abe73446f3263454941 # main
+    uses: birdtable/ci/.github/workflows/public-text.yml@a46dbc584e4c02468156a8cc0f14cd79fb9aaa85 # main
+    with:
+      names-required: true
+    secrets:
+      names: ${{ secrets.PUBLIC_TEXT_NAMES }}
