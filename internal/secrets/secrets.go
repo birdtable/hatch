@@ -457,7 +457,7 @@ func scan(ctx context.Context, bin, config, top, attrs string, scope []string, t
 // deletion; a root file in named passes where leftRegular allows it. A path
 // that is one of the frozen files on disk is refused unless it is only deleted. With explicit, the root rules file
 // passes where leftRegular allows it, and the blob of each change is returned for rulesScan.
-func ignoredPath(ctx context.Context, s pathScan) (string, []string) {
+func ignoredPath(ctx context.Context, s pathScan) (string, []rulesChange) {
 	g := s.g
 	g.MaxOutput = maxOutput
 	args := append([]string{"--attr-source=" + s.attrs, "log", "--no-show-signature", pathDiffs, "--no-renames", "--raw", "--no-abbrev", "-z", "--format="}, s.scope...)
@@ -468,7 +468,7 @@ func ignoredPath(ctx context.Context, s pathScan) (string, []string) {
 	if res.Code != 0 {
 		return "git could not list the paths of what is scanned", nil
 	}
-	var blobs []string
+	var blobs []rulesChange
 	// Each change is a meta field and then the path (see leftRegular). A rename is read as a deletion of
 	// the old path and an addition of the new, so the old side of a rename is a deletion here.
 	fields := strings.Split(string(res.Stdout), "\x00")
@@ -490,7 +490,7 @@ func ignoredPath(ctx context.Context, s pathScan) (string, []string) {
 		// A root rules file a push changes is read by the base's copy: its pushed text is scanned apart,
 		// under a name gitleaks's default allow-list does not skip.
 		if p == rulesFile && s.explicit && !deleted {
-			blobs = append(blobs, meta[2*parents+1])
+			blobs = append(blobs, rulesChange{blob: meta[2*parents+1], olds: meta[parents+1 : 2*parents+1]})
 		}
 	}
 	return "", blobs
