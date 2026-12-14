@@ -4,7 +4,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +72,7 @@ func TestTheShimRunsThePinnedToolAndRefusesWhatWouldStandInForIt(t *testing.T) {
 		git(dir, "add", "-A")
 		git(dir, "update-index", "--chmod=+x", Path)
 		git(dir, "commit", "-q", "-m", "base")
+		git(dir, "update-ref", "refs/remotes/origin/main", "HEAD")
 		git(dir, "config", "core.hooksPath", "hooks")
 		git(dir, "remote", "add", "origin", remote)
 		return dir
@@ -134,8 +134,8 @@ func TestTheShimRunsThePinnedToolAndRefusesWhatWouldStandInForIt(t *testing.T) {
 		"tool github.com/birdtable/hatch/cmd/hatch // the check\n\n" +
 		"require (\n\tgithub.com/birdtable/hatch v0.14.0\n\tgithub.com/birdtable/go-proc v0.24.0 // indirect\n" +
 		"\tgithub.com/power-devops/perfstat v0.0.0-20260805114148-88456608a4f6 // not birdtable/x main\n)\n"
-	// The person has granted the pin that is not main's, so the shim's own line is the only difference from a pin on main.
-	code, out = attemptIn(append(slices.Clone(env), "HATCH_ALLOW_HOOKS=1"), repo(Text, map[string]string{"go.mod": "module example.com/lib\n\ngo 1.24\n", PinPath: passes}), "push", "origin", "main")
+	// The pin is origin/main's own, so the shim's own lines are all that can refuse it.
+	code, out = attempt(repo(Text, map[string]string{"go.mod": "module example.com/lib\n\ngo 1.24\n", PinPath: passes}), "push", "origin", "main")
 	if code == 0 || strings.Contains(out, "pre-push: refused:") {
 		t.Errorf("a pin of releases with no replace: want go's own refusal with no sum, not the shim's (exit %d):\n%s", code, out)
 	}

@@ -71,7 +71,8 @@ hatch-hooks in the clone's git dir, with a hatch built from that ref's
 commit beside them (hatch, and hatch.sha, the commit it was built from; a library, which has no cmd/hatch, gets the hatch its tools/hatch.mod pins, built from that file and its .sum alone, recorded in hatch.pin, or else the hatch on PATH; --tool names another modfile, and with a cmd/hatch is a refusal),
 which the hooks run, so no branch's own hooks run. A library's pre-push shim, one of them, runs the hatch that the checkout's own
 tools/hatch.mod pins (a branch's pin, when the work tree is that branch's), and refuses the push when tools/hatch.mod or
-tools/hatch.sum is not origin/main's, unless the person sets HATCH_ALLOW_HOOKS=1 on that push. arm sets core.hooksPath there in the
+tools/hatch.sum is not origin/main's, unless it is an upgrade of the pinned hatch to a newer plain release whose checksums
+the public checksum database gives (HATCH_ALLOW_HOOKS does not pass a pin). arm sets core.hooksPath there in the
 clone's own config, so the clone and its worktrees run those hooks. It
 never reads the work tree, so checking out, merging or rebasing a branch
 runs none of that branch's hooks. Run it again after main moves. Before a
@@ -588,7 +589,7 @@ func (a *arming) arm(ctx context.Context, values []string, files []hookFile) int
 			return a.refuse("%v", err)
 		}
 	}
-	return say(a.stdout, "hatch hook arm: armed: %s/ of %s installed in %s, which this clone and its worktrees run; no branch's own hooks run, though a library's pre-push shim runs the hatch the checkout's tools/hatch.mod pins and refuses one that is not origin/main's (hatch hook armed proves it)\n", a.folder, a.from, filepath.ToSlash(a.installed))
+	return say(a.stdout, "hatch hook arm: armed: %s/ of %s installed in %s, which this clone and its worktrees run; no branch's own hooks run, though a library's pre-push shim runs the hatch the checkout's tools/hatch.mod pins and refuses one that is not origin/main's unless it upgrades hatch to a newer release the public checksum database vouches for (hatch hook armed proves it)\n", a.folder, a.from, filepath.ToSlash(a.installed))
 }
 
 // install writes files into a fresh folder beside the install and swaps it
@@ -753,7 +754,7 @@ func (a *arming) armed(values []string, files []hookFile) int {
 			return no("%s/%s is installed, and %s does not hold it: run hatch hook arm", at, n, a.from)
 		}
 	}
-	return say(a.stdout, "hatch hook armed: armed: %s/ of %s is what this clone runs, from %s; %s; a library's pre-push shim runs the hatch its tools/hatch.mod pins, and refuses a pin or sum that is not origin/main's\n", a.folder, a.from, at, a.named())
+	return say(a.stdout, "hatch hook armed: armed: %s/ of %s is what this clone runs, from %s; %s; a library's pre-push shim runs the hatch its tools/hatch.mod pins, and refuses a pin or sum that is not origin/main's unless it upgrades hatch to a newer release the public checksum database vouches for\n", a.folder, a.from, at, a.named())
 }
 
 // installedHatch is why the install's hatch is not the one the ref gives, or "", by the source: it holds the

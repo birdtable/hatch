@@ -7,7 +7,9 @@
 // that is quoted or not at a release. CheckPin holds the pin to releases again, for hatch hook pre-push and
 // hatch leak.
 // It then refuses a tools/hatch.mod or tools/hatch.sum that is not origin/main's, so a branch never picks its own
-// check (so does a push with no origin/main, or a main with no pin; the person's HATCH_ALLOW_HOOKS=1 passes one push).
+// check (so does a push with no origin/main, or a main with no pin). A pin or sum that differs passes only as an
+// upgrade: no replace, every version a plain release, hatch newer than main's, and its two sum lines the ones the public
+// checksum database gives, asked with the person's own GONOSUMDB and the like cleared. HATCH_ALLOW_HOOKS passes no pin.
 //
 // Built on: the standard library, and golang.org/x/mod's modfile, module and semver.
 // Adds: the shim's text and its SHA-256, and what a pin of hatch must be for the shim to be trusted.
@@ -33,7 +35,7 @@ var Text string
 
 const (
 	// SHA256 is the SHA-256 of Text, in hex, as a release's notes give it.
-	SHA256 = "2059f4c2a095312c0480113c975da62eb4ab767d23d4fb5fde6ee49a920e75bd"
+	SHA256 = "e1287bb94c01d25869a30ade17a96efe48baf5ed67462a7a66406576005664ca"
 	// Path is where a library commits the shim, from the top of its tree, and Mode the mode it is committed with.
 	Path = "hooks/pre-push"
 	Mode = "100755"

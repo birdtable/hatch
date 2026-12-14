@@ -1,6 +1,7 @@
 package shim
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,13 +15,15 @@ import (
 	"github.com/birdtable/hatch/internal/gittest"
 )
 
-// The shim refuses a pin or a sum that differs from origin/main's, so a branch never picks its own check: a pin
-// older than main's, a pin newer than main's and a changed sum are refused before go runs, the same files as main's
-// are not, a push with no origin/main, or a main that holds no pin, is too, and HATCH_ALLOW_HOOKS=1, the operator's grant, passes a
-// difference.
+// The shim runs a pin and sum that are origin/main's, and a different one only as an upgrade of the pinned hatch that
+// the public checksum database vouches for: an older hatch, a version that is no plain release, a replace, a prerelease,
+// a sum line altered for a newer version (with GONOSUMDB set or not), a sum or pin that is no upgrade, a push with
+// no origin/main and a main that holds no pin are refused before go runs, HATCH_ALLOW_HOOKS=1 passes none of them, and
+// a newer release whose sum lines are the database's passes.
 //
-// What it costs when this fails: a branch pins an older hatch that lacks a check, and the push is judged by it.
-func TestTheShimRefusesAPinOrSumThatDiffersFromOriginMains(t *testing.T) {
+// What it costs when this fails: a branch pins an older hatch that lacks a check, or a hatch the database never
+// vouched for, and the push is judged by it.
+func TestTheShimRunsAPinThatIsMainsOrAnUpgradeTheCheckSumDatabaseVouchesFor(t *testing.T) {
 	t.Parallel()
 	gitPath, err := exec.LookPath("git")
 	if err != nil {
@@ -30,9 +33,15 @@ func TestTheShimRefusesAPinOrSumThatDiffersFromOriginMains(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sh is not on PATH: %v", err)
 	}
+	goPath, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatalf("go is not on PATH: %v", err)
+	}
+	mod := func(v string) string {
+		return "module x\n\ngo 1.24\n\ntool github.com/birdtable/hatch/cmd/hatch\n\nrequire github.com/birdtable/hatch " + v + "\n"
+	}
 	const (
-		newer = "module x\n\ngo 1.24\n\ntool github.com/birdtable/hatch/cmd/hatch\n\nrequire github.com/birdtable/hatch v0.19.4\n"
-		older = "module x\n\ngo 1.24\n\ntool github.com/birdtable/hatch/cmd/hatch\n\nrequire github.com/birdtable/hatch v0.18.0\n"
+		old, upper = "v0.19.3", "v0.19.4"
 	)
 	run := func(dir, name string, extra []string, args ...string) (int, string) {
 		t.Helper()
@@ -44,6 +53,21 @@ func TestTheShimRefusesAPinOrSumThatDiffersFromOriginMains(t *testing.T) {
 			t.Fatalf("%s %v did not run: %v", name, args, err)
 		}
 		return res.Code, string(res.Stdout) + string(res.Stderr)
+	}
+	// sums are the two lines of tools/hatch.sum that the public database gives a hatch release.
+	sums := func(v string) string {
+		t.Helper()
+		res, err := proc.Run(t.Context(), proc.Cmd{Path: goPath, Args: []string{"mod", "download", "-json", "github.com/birdtable/hatch@" + v}, Dir: t.TempDir(),
+			Env:     append(os.Environ(), "GOENV=off", "GOFLAGS=", "GOSUMDB=sum.golang.org", "GOPROXY=https://proxy.golang.org", "GOWORK=off", "GONOSUMDB=", "GOPRIVATE="),
+			Timeout: 5 * time.Minute, MaxOutput: 1 << 20, Drain: proc.DefaultDrain})
+		if err != nil || res.Code != 0 {
+			t.Fatalf("go mod download %s: %v (exit %d): %s", v, err, res.Code, res.Stderr)
+		}
+		var got struct{ Sum, GoModSum string }
+		if err := json.Unmarshal(res.Stdout, &got); err != nil {
+			t.Fatal(err)
+		}
+		return "github.com/birdtable/hatch " + v + " " + got.Sum + "\ngithub.com/birdtable/hatch " + v + "/go.mod " + got.GoModSum + "\n"
 	}
 	write := func(dir, name, text string) {
 		t.Helper()
@@ -74,6 +98,7 @@ func TestTheShimRefusesAPinOrSumThatDiffersFromOriginMains(t *testing.T) {
 				t.Fatalf("git update-ref: %s", out)
 			}
 		}
+		write(dir, "go.mod", "module x\n")
 		write(dir, PinPath, pin)
 		write(dir, SumPath, sum)
 		write(dir, "pre-push", Text)
@@ -82,34 +107,54 @@ func TestTheShimRefusesAPinOrSumThatDiffersFromOriginMains(t *testing.T) {
 	shim := func(dir string, extra ...string) (int, string) {
 		return run(dir, shPath, extra, "pre-push", "origin", "https://example.invalid/r.git")
 	}
-	const refusal = "pre-push: refused: tools/hatch."
+	const refusal = "pre-push: refused: "
+	good := sums(upper)
+	bad := strings.Replace(good, "h1:", "h1:A", 1)
 
 	for name, c := range map[string]struct {
 		mainPin, mainSum, pin, sum string
 		withMain                   bool
+		extra                      string
+		want                       string
 	}{
-		"a pin older than main's":           {newer, "a\n", older, "a\n", true},
-		"a pin newer than main's":           {older, "a\n", newer, "a\n", true},
-		"a sum changed from main's":         {newer, "a\n", newer, "b\n", true},
-		"a first push, with no origin/main": {newer, "a\n", newer, "a\n", false},
-		"a main that holds no pin":          {"", "", newer, "a\n", true},
+		"a pin older than main's":           {mod(upper), "a\n", mod(old), "a\n", true, "", "not newer than origin/main's"},
+		"a sum changed from main's":         {mod(upper), "a\n", mod(upper), "b\n", true, "", "not newer than origin/main's"},
+		"a pseudo-version":                  {mod(old), "a\n", mod("v0.19.4-0.20261201000000-abcdefabcdef"), "a\n", true, "", "release"},
+		"a prerelease":                      {mod(old), "a\n", mod("v0.19.4-rc1"), "a\n", true, "", "release"},
+		"a replace":                         {mod(old), "a\n", mod(upper) + "replace github.com/birdtable/hatch => ../h\n", "a\n", true, "", "replace"},
+		"a sum altered for a newer version": {mod(old), "a\n", mod(upper), bad, true, "", "checksum the public database gives"},
+		"the same, with GONOSUMDB set":      {mod(old), "a\n", mod(upper), bad, true, "GONOSUMDB=*", "checksum the public database gives"},
+		"the same, with GOFLAGS=-insecure":  {mod(old), "a\n", mod(upper), bad, true, "GOFLAGS=-insecure", "checksum the public database gives"},
+		"a first push, with no origin/main": {mod(upper), "a\n", mod(upper), "a\n", false, "", "origin/main"},
+		"a main that holds no pin":          {"", "", mod(upper), "a\n", true, "", "origin/main"},
 	} {
-		code, out := shim(setup(c.mainPin, c.mainSum, c.pin, c.sum, c.withMain))
-		if code != 2 || !strings.Contains(out, refusal) || !strings.Contains(out, "origin/main") {
-			t.Errorf("%s: the shim did not refuse before go ran (exit %d):\n%s", name, code, out)
-		}
-		code, out = shim(setup(c.mainPin, c.mainSum, c.pin, c.sum, c.withMain), "HATCH_ALLOW_HOOKS=1")
-		if strings.Contains(out, refusal) {
-			t.Errorf("%s: HATCH_ALLOW_HOOKS=1 did not pass the difference (exit %d):\n%s", name, code, out)
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			code, out := shim(setup(c.mainPin, c.mainSum, c.pin, c.sum, c.withMain), c.extra)
+			if code != 2 || !strings.Contains(out, refusal) || !strings.Contains(out, c.want) {
+				t.Errorf("the shim did not refuse before go ran, naming %q (exit %d):\n%s", c.want, code, out)
+			}
+			code, out = shim(setup(c.mainPin, c.mainSum, c.pin, c.sum, c.withMain), "HATCH_ALLOW_HOOKS=1", c.extra)
+			if code != 2 || !strings.Contains(out, refusal) {
+				t.Errorf("HATCH_ALLOW_HOOKS=1 passed a pin (exit %d):\n%s", code, out)
+			}
+		})
 	}
-	for name, dir := range map[string]string{
-		"the pin and sum main holds":          setup(newer, "a\n", newer, "a\n", true),
-		"a CRLF checkout of main's LF files":  setup(newer, "a\n", strings.ReplaceAll(newer, "\n", "\r\n"), "a\r\n", true),
-		"an LF checkout of main's CRLF files": setup(strings.ReplaceAll(newer, "\n", "\r\n"), "a\r\n", newer, "a\n", true),
+	for name, dir := range map[string]func() string{
+		"the pin and sum main holds": func() string { return setup(mod(upper), "a\n", mod(upper), "a\n", true) },
+		"a CRLF checkout of main's LF files": func() string {
+			return setup(mod(upper), "a\n", strings.ReplaceAll(mod(upper), "\n", "\r\n"), "a\r\n", true)
+		},
+		"an LF checkout of main's CRLF files": func() string {
+			return setup(strings.ReplaceAll(mod(upper), "\n", "\r\n"), "a\r\n", mod(upper), "a\n", true)
+		},
+		"a newer release whose sums are the database": func() string { return setup(mod(old), "a\n", mod(upper), good, true) },
 	} {
-		if code, out := shim(dir); strings.Contains(out, refusal) {
-			t.Errorf("%s: the shim refused (exit %d):\n%s", name, code, out)
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if code, out := shim(dir()); strings.Contains(out, refusal) {
+				t.Errorf("the shim refused (exit %d):\n%s", code, out)
+			}
+		})
 	}
 }

@@ -18,7 +18,7 @@ func TestArmUsageSaysWhatTheShimRuns(t *testing.T) {
 	if strings.Contains(armUsage, "no branch's own code is the check") {
 		t.Errorf("arm's usage still says no branch's own code is the check:\n%s", armUsage)
 	}
-	for _, want := range []string{shim.PinPath, shim.SumPath, "origin/main", "HATCH_ALLOW_HOOKS"} {
+	for _, want := range []string{shim.PinPath, shim.SumPath, "origin/main", "checksum database"} {
 		if !strings.Contains(armUsage, want) {
 			t.Errorf("arm's usage does not name %q, which the shim's refusal of a differing pin turns on:\n%s", want, armUsage)
 		}

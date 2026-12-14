@@ -12,18 +12,51 @@ if LC_ALL=C grep -aq '["`]' tools/hatch.mod || LC_ALL=C sed 's|//.*||' tools/hat
 	echo 'pre-push: refused: tools/hatch.mod must name each github.com/birdtable module unquoted, at a release vX.Y.Z' >&2
 	exit 2
 fi
-# The pin and its sum are the check, and a branch never picks its own: a pin or a sum that is not origin/main's is
-# refused, unless the person has granted HATCH_ALLOW_HOOKS=1 on this push.
-if [ "$HATCH_ALLOW_HOOKS" != 1 ]; then
-	main=$(git rev-parse -q --verify refs/remotes/origin/main 2>/dev/null) || main=none
-	for f in tools/hatch.mod tools/hatch.sum; do
-		# Both sides lose their CRs before they are hashed: a Windows checkout's line ends are no change of the pin.
-		theirs=$(git cat-file blob "$main:$f" 2>/dev/null | LC_ALL=C tr -d '\r' | git hash-object --stdin 2>/dev/null) || theirs=none
-		ours=$(LC_ALL=C tr -d '\r' <"$f" 2>/dev/null | git hash-object --stdin 2>/dev/null) || ours=none
-		if [ ! -f "$f" ] || [ "$main" = none ] || ! git cat-file -e "$main:$f" 2>/dev/null || [ "$theirs" != "$ours" ]; then
-			echo "pre-push: refused: $f is not origin/main's: a branch never picks its own check; land the pin on main, or the person sets HATCH_ALLOW_HOOKS=1" >&2
-			exit 2
-		fi
-	done
+# The pin and its sum are the check, and a branch never picks its own: the same as origin/main's, they run as they are;
+# different, they run only as an upgrade of the pinned hatch that the public checksum database vouches for.
+# HATCH_ALLOW_HOOKS does not pass a pin.
+refuse() {
+	echo "pre-push: refused: $1" >&2
+	exit 2
+}
+main=$(git rev-parse -q --verify refs/remotes/origin/main 2>/dev/null) || main=none
+same=1
+for f in tools/hatch.mod tools/hatch.sum; do
+	if [ ! -f "$f" ] || [ "$main" = none ] || ! git cat-file -e "$main:$f" 2>/dev/null; then
+		refuse "$f is not origin/main's: there is no origin/main, or it holds no pin, or the file is missing; a branch never picks its own check"
+	fi
+	# Both sides lose their CRs before they are hashed: a Windows checkout's line ends are no change of the pin.
+	theirs=$(git cat-file blob "$main:$f" | LC_ALL=C tr -d '\r' | git hash-object --stdin)
+	ours=$(LC_ALL=C tr -d '\r' <"$f" | git hash-object --stdin)
+	[ "$theirs" = "$ours" ] || same=0
+done
+if [ "$same" = 0 ]; then
+	# A birdtable/hatch version is the field after the module's name, in a require line or a block's.
+	hatchv() { LC_ALL=C sed 's|//.*||' | LC_ALL=C awk '{ for (i = 1; i < NF; i++) if ($i == "github.com/birdtable/hatch") { print $(i + 1); exit } }'; }
+	# A require is a release vX.Y.Z and nothing after it: no pseudo-version, no prerelease, no build suffix.
+	if LC_ALL=C sed 's|//.*||' tools/hatch.mod | LC_ALL=C tr -d '\r' | LC_ALL=C awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^v[0-9]+\.[0-9]+\.[0-9]+/ && $i !~ /^v[0-9]+\.[0-9]+\.[0-9]+$/) bad = 1 } END { exit !bad }'; then
+		refuse "tools/hatch.mod differs from origin/main's and names a version that is not a plain release vX.Y.Z (a pseudo-version, a prerelease or a suffix)"
+	fi
+	new=$(tr -d '\r' <tools/hatch.mod | hatchv)
+	old=$(git cat-file blob "$main:tools/hatch.mod" | tr -d '\r' | hatchv)
+	case "$new" in v[0-9]*.[0-9]*.[0-9]*) ;; *) refuse "tools/hatch.mod differs from origin/main's and pins no release of github.com/birdtable/hatch" ;; esac
+	case "$old" in v[0-9]*.[0-9]*.[0-9]*) ;; *) refuse "origin/main's tools/hatch.mod pins no release of github.com/birdtable/hatch to upgrade from" ;; esac
+	if ! printf '%s.%s\n' "${new#v}" "${old#v}" | { IFS=. read -r a b c d e f; [ "$a" -gt "$d" ] || { [ "$a" -eq "$d" ] && { [ "$b" -gt "$e" ] || { [ "$b" -eq "$e" ] && [ "$c" -gt "$f" ]; }; }; }; }; then
+		refuse "tools/hatch.mod pins github.com/birdtable/hatch $new, which is not newer than origin/main's $old: a pin only goes up"
+	fi
+	# The checksum database vouches for the version, with the user's own settings that would turn it off cleared.
+	vouch() { env -u GONOSUMDB -u GONOSUMCHECK -u GOPRIVATE -u GOINSECURE -u GONOPROXY -u GOFLAGS GOENV=off GOFLAGS= GOSUMDB=sum.golang.org GOPROXY=https://proxy.golang.org GOWORK=off "$@"; }
+	tmp=$(mktemp -d) || refuse "no folder to check the pin in"
+	got=$(cd "$tmp" && vouch go mod download -json "github.com/birdtable/hatch@$new" 2>/dev/null)
+	rm -rf "$tmp"
+	zip=$(printf '%s\n' "$got" | LC_ALL=C sed -n 's/^[[:space:]]*"Sum": "\(h1:[^"]*\)".*/\1/p')
+	gomod=$(printf '%s\n' "$got" | LC_ALL=C sed -n 's/^[[:space:]]*"GoModSum": "\(h1:[^"]*\)".*/\1/p')
+	if [ -z "$zip" ] || [ -z "$gomod" ]; then
+		refuse "github.com/birdtable/hatch $new could not be downloaded and checked against the public checksum database"
+	fi
+	if ! tr -d '\r' <tools/hatch.sum | grep -Fxq "github.com/birdtable/hatch $new $zip" || ! tr -d '\r' <tools/hatch.sum | grep -Fxq "github.com/birdtable/hatch $new/go.mod $gomod"; then
+		refuse "tools/hatch.sum does not hold the checksum the public database gives github.com/birdtable/hatch $new"
+	fi
+	vouch env GOFLAGS=-modfile=tools/hatch.mod go mod verify >/dev/null 2>&1 || refuse "go mod verify fails for tools/hatch.mod"
 fi
 GOWORK=off exec go tool -modfile=tools/hatch.mod hatch hook pre-push --remote="$1" --url="$2"

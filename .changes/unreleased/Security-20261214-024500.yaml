@@ -1,0 +1,3 @@
+kind: Security
+body: "hatch secrets --range and --staged read the --config file from the base of what is scanned, never the pushed copy: a base with no regular file at that path, or a config or a folder of its path that is a link, is red. A push can no longer allow-list its own secret, or point the rules at another file of main."
+time: 2026-12-14T02:45:00.000000+00:00
