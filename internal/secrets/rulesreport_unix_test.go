@@ -29,7 +29,7 @@ func TestTheReportIsWrittenInAFolderOfItsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(target, dir+"-report.json"); err != nil {
-		t.Skipf("no symlink here: %v", err)
+		t.Fatalf("a link cannot be made at the old report name: %v", err)
 	}
 	config := filepath.Join(t.TempDir(), "gitleaks.toml")
 	if err := os.WriteFile(config, []byte("title = \"t\"\n"), 0o600); err != nil {
@@ -38,7 +38,7 @@ func TestTheReportIsWrittenInAFolderOfItsOwn(t *testing.T) {
 	seen := filepath.Join(t.TempDir(), "path")
 	fake := filepath.Join(t.TempDir(), "gitleaks")
 	script := "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --report-path ]; then\n    printf '%s' \"$2\" > '" + seen + "'\n    printf '[]' > \"$2\"\n  fi\n  shift\ndone\nexit 0\n"
-	if err := os.WriteFile(fake, []byte(script), 0o700); err != nil { //nolint:gosec // G306: a test script that must run
+	if err := os.WriteFile(fake, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	var out, errb bytes.Buffer
@@ -55,7 +55,7 @@ func TestTheReportIsWrittenInAFolderOfItsOwn(t *testing.T) {
 	if path == dir+"-report.json" || filepath.Dir(path) == filepath.Dir(dir) || strings.HasPrefix(path, dir+string(filepath.Separator)) {
 		t.Errorf("the report path is %q: want a folder of its own, outside the scan folder and not beside it", path)
 	}
-	if after, _ := os.ReadFile(target); string(after) != planted { //nolint:gosec // G304: the test's own file
+	if after, _ := os.ReadFile(target); string(after) != planted {
 		t.Errorf("the file behind the planted link was written through: %q", after)
 	}
 	if _, err := os.Stat(filepath.Dir(path)); err == nil {
