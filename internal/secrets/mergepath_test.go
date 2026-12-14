@@ -128,7 +128,7 @@ func mergeMain(t *testing.T, dir string, mainFiles map[string]string) {
 
 // With --config naming the tracked root .gitleaks.toml, as a library's hook
 // does, a merge of a main that changed the file passes, a merge whose
-// resolution changes it is red by the name of the config, and a merge whose
+// resolution changes it is scanned with main's copy, and a merge whose
 // resolution deletes it passes, as a commit's deletion does.
 //
 // What it costs when this fails: the repository the fix is for is red on a
@@ -154,9 +154,8 @@ func TestAMergeAndTheRulesFileANamedConfigHolds(t *testing.T) {
 	write(t, dir, ".gitleaks.toml", "[extend]\nuseDefault = true\n# loose, in the resolution\n")
 	gitT(t, dir, "add", ".gitleaks.toml")
 	gitT(t, dir, "commit", "-q", "-m", "merge main")
-	const want = `".gitleaks.toml" is named by --config, and what is scanned adds or changes it`
-	if code, got := scan(dir, named); code != 1 || !strings.Contains(got, want) {
-		t.Errorf("a merge whose resolution changes the named file: exit %d, want red by name:\n%s", code, got)
+	if code, got := scan(dir, named); code != 0 {
+		t.Errorf("a merge whose resolution changes the named file, scanned with main's copy: exit %d, want 0:\n%s", code, got)
 	}
 
 	dir, named = namedSetup(t)
