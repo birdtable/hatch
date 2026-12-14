@@ -137,8 +137,7 @@ func (r rulesScan) pass(ctx context.Context, dir, config string, added map[strin
 	if err != nil {
 		return "the config path cannot be resolved: " + gitrun.Bare(err).Error()
 	}
-	// The report lives in a folder of its own (0700, made by this run), not beside dir in the shared temp folder: a
-	// name another user can guess is a name they can swap or link. It is outside dir so gitleaks does not scan it.
+	// The report lives in a 0700 folder this run makes, outside dir so gitleaks does not scan it.
 	home, err := os.MkdirTemp("", "hatch-secrets-report-")
 	if err != nil {
 		return "a folder for the report of gitleaks cannot be made: " + gitrun.Bare(err).Error()
