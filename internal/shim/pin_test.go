@@ -104,7 +104,9 @@ func TestTheShimRefusesAPinOrSumThatDiffersFromOriginMains(t *testing.T) {
 		}
 	}
 	for name, dir := range map[string]string{
-		"the pin and sum main holds": setup(newer, "a\n", newer, "a\n", true),
+		"the pin and sum main holds":          setup(newer, "a\n", newer, "a\n", true),
+		"a CRLF checkout of main's LF files":  setup(newer, "a\n", strings.ReplaceAll(newer, "\n", "\r\n"), "a\r\n", true),
+		"an LF checkout of main's CRLF files": setup(strings.ReplaceAll(newer, "\n", "\r\n"), "a\r\n", newer, "a\n", true),
 	} {
 		if code, out := shim(dir); strings.Contains(out, refusal) {
 			t.Errorf("%s: the shim refused (exit %d):\n%s", name, code, out)
