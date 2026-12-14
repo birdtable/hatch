@@ -34,10 +34,10 @@ func TestAFindingInAnUnknownFileIsRed(t *testing.T) {
 	}
 }
 
-// The report is written inside a folder of its own, never at dir + "-report.json" beside the scan folder: a link or
-// a file planted at that old name is neither written through nor read.
+// The report is written inside a folder of its own: a file at the old dir + "-report.json" name is neither written
+// through nor read.
 //
-// What it costs when this fails: another local user on a shared temp folder swaps the report and a red push goes green.
+// What it costs when this fails: a report that is not this run's own decides the scan.
 func TestTheReportIsWrittenInAFolderOfItsOwn(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
