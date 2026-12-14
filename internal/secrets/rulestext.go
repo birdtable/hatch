@@ -3,8 +3,10 @@ package secrets
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -132,13 +134,17 @@ type finding struct {
 
 // pass is one gitleaks run over dir with config. A finding that lies wholly on lines already in the base's copy
 // (added says which lines each file adds) is no refusal; any other finding, or a report that cannot be read, is.
-func (r rulesScan) pass(ctx context.Context, dir, config string, added map[string]map[int]bool) string {
+func (r rulesScan) pass(ctx context.Context, dir, config string, added map[string]map[int]bool) (reason string) {
 	abs, err := filepath.Abs(config)
 	if err != nil {
 		return "the config path cannot be resolved: " + gitrun.Bare(err).Error()
 	}
 	report := dir + "-report.json"
-	defer os.Remove(report)
+	defer func() {
+		if err := os.Remove(report); err != nil && !errors.Is(err, fs.ErrNotExist) && reason == "" {
+			reason = "the report of gitleaks could not be removed: " + gitrun.Bare(err).Error()
+		}
+	}()
 	res, err := proc.Run(ctx, proc.Cmd{
 		Path:      r.bin,
 		Args:      []string{"dir", "--no-banner", "--no-color", "--redact", "--verbose", "--exit-code", "1", "--ignore-gitleaks-allow", "--report-format", "json", "--report-path", report, "--config", abs, dir},
@@ -163,22 +169,31 @@ func (r rulesScan) pass(ctx context.Context, dir, config string, added map[strin
 	if errLine.Match(res.Stderr) || errLine.Match(res.Stdout) {
 		return red("gitleaks logged an error over the pushed " + rulesFile + ", so what it read cannot be trusted")
 	}
-	raw, rerr := os.ReadFile(report)
-	var found []finding
-	if rerr != nil || json.Unmarshal(raw, &found) != nil {
-		return red("the report of gitleaks over the pushed " + rulesFile + " cannot be read, so what it found cannot be trusted")
+	if reason := reportReason(report, res.Code, added); reason != "" {
+		return red(reason)
 	}
-	if res.Code != 0 && len(found) == 0 {
-		return red(fmt.Sprintf("gitleaks exited %d over the pushed %s and reports no finding: it failed", res.Code, rulesFile))
+	return ""
+}
+
+// reportReason is why the JSON report at path (a file this run asked gitleaks to write, beside its own temp folder) is
+// red, or "": it cannot be read, gitleaks failed with no finding, or a finding touches a line the push adds.
+func reportReason(path string, code int, added map[string]map[int]bool) string {
+	raw, err := os.ReadFile(path) //nolint:gosec // G304: the path is the report this run named, in the temp folder it made
+	var found []finding
+	if err != nil || json.Unmarshal(raw, &found) != nil {
+		return "the report of gitleaks over the pushed " + rulesFile + " cannot be read, so what it found cannot be trusted"
+	}
+	if code != 0 && len(found) == 0 {
+		return fmt.Sprintf("gitleaks exited %d over the pushed %s and reports no finding: it failed", code, rulesFile)
 	}
 	for _, f := range found {
+		if f.StartLine < 1 || f.EndLine < f.StartLine {
+			return "gitleaks reported a finding in the pushed " + rulesFile + " with no line, so it cannot be told from an added one"
+		}
 		for n := f.StartLine; n <= f.EndLine; n++ {
 			if added[filepath.Base(f.File)][n] {
-				return red(fmt.Sprintf("gitleaks exited %d over the pushed %s: it found a secret in it, or failed", max(res.Code, 1), rulesFile))
+				return fmt.Sprintf("gitleaks exited %d over the pushed %s: it found a secret in it, or failed", max(code, 1), rulesFile)
 			}
-		}
-		if f.StartLine < 1 || f.EndLine < f.StartLine {
-			return red("gitleaks reported a finding in the pushed " + rulesFile + " with no line, so it cannot be told from an added one")
 		}
 	}
 	return ""
