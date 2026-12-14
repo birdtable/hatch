@@ -1,3 +1,0 @@
-kind: Security
-body: "An entry a push adds to .hatch-exempt or .hatch-exempt-email counts from the push after it lands on main, never in its own push; the pushed list is still read and refused if malformed. The entries' blob read and its timing tests are gone."
-time: 2026-12-14T02:46:00.000000+00:00
