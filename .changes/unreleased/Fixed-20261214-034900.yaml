@@ -1,0 +1,3 @@
+kind: Fixed
+body: hatch secrets --range counts the commits gitleaks will scan from git's list of changed files, one short line for each file a commit changes, and no longer reads the patch. A range whose patch was larger than 1 GiB was refused for its size alone and is now counted; the bound is on the list of files (256 MiB of lines, about 100 bytes a file) and not on their text. The count is the same as the patch gave it for a binary file, a rename, a mode change, a file added empty and a merge, which a test checks against the patch.
+time: 2026-12-14T03:49:00.000000+00:00

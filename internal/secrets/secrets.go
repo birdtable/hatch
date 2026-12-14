@@ -51,6 +51,7 @@
 package secrets
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -82,11 +83,13 @@ const (
 	exitNoGit  = 3
 	maxOutput  = 64 << 20
 	gitTimeout = 2 * time.Minute
-	// maxPatch is how many bytes of git's patch the count of a range reads. The
-	// patch holds every line the scope adds or removes, so a tree or a history is
-	// at least its own text's size here. The output is held in memory while it is
-	// counted, so it has a bound, and a patch past it is red.
-	maxPatch = 1 << 30
+	// maxRaw is how many bytes of git's raw file lines the count of a range reads: about 100 bytes for each file a
+	// commit changes, whatever the size of the file, so a range of millions of file changes is past it and red.
+	maxRaw = 256 << 20
+
+	// The blob of an empty file, in each hash git names objects with.
+	emptyBlobSHA1   = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+	emptyBlobSHA256 = "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"
 )
 
 const usage = `usage: hatch secrets (--all | --range <base>..<head> | --ref <ref> | --staged | --tree) [--gitleaks <path>] [--config <file>]... [--dir <folder>] [--timeout <duration>]
@@ -337,7 +340,7 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 	}
 	want := 0
 	if !all {
-		if want, err = rangeCount(ctx, g, top, attrs, rng, maxPatch); err != nil {
+		if want, err = rangeCount(ctx, g, top, attrs, rng); err != nil {
 			return red("%v", err)
 		}
 	}
@@ -855,41 +858,57 @@ func callerIndex(ctx context.Context, g gitrun.Git, top string) string {
 // commits that change the text of a file, a merge by its diff against its first parent. A commit that only
 // deletes a whole file, changes its mode or adds an empty file changes none (a rename is a deletion and an
 // addition of the whole file, as the scan reads it, so it counts), and gitleaks does not
-// count it; one that only removes lines from a file it does count. The patch says it, as gitleaks reads it: a
-// commit with a hunk in a file that is not deleted, every file as text (--numstat prints - for
-// a binary file even under --text, so it cannot say), and the attributes are the
-// empty tree's, so none turns a file's diff off. A gitleaks bump
-// can move this set, and the real-gitleaks test shows it.
-func rangeCount(ctx context.Context, g gitrun.Git, top, tree, rng string, bound int) (int, error) {
-	g.MaxOutput = bound
-	res, err := g.Run(ctx, top, "--attr-source="+tree, "log", binaryAsText, mergeDiffs, noRenames, "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--format=commit %H", rng)
+// count it; one that only removes lines from a file it does count.
+//
+// It is read from git's raw lines, one per changed file and none of its text, so what it reads grows with
+// the files a range changes and never with their size: a commit counts when a file it changes is not
+// deleted and has another blob after the change than before, which is what a hunk of a file is. Every file is
+// read as text (--text), so no binary file hides a change, and the attributes are the empty tree's, so none
+// turns a file's diff off. A gitleaks bump can move this set, and the real-gitleaks test shows it.
+func rangeCount(ctx context.Context, g gitrun.Git, top, tree, rng string) (int, error) {
+	g.MaxOutput = maxRaw
+	res, err := g.Run(ctx, top, "--attr-source="+tree, "log", binaryAsText, mergeDiffs, noRenames, "--raw", "--no-abbrev", "--no-color", "--no-ext-diff", "--no-textconv", "--format=commit %H", rng)
 	if err != nil {
-		return 0, fmt.Errorf("git could not count the commits of the range (read %d bytes of git's patch, of at most %d): %w", len(res.Stdout), bound, gitrun.Bare(err))
+		return 0, fmt.Errorf("git could not count the commits of the range (read %d bytes of git's file lines, of at most %d): %w", len(res.Stdout), maxRaw, gitrun.Bare(err))
 	}
 	if res.Code != 0 {
 		return 0, errors.New("git could not read the range: name <base>..<head> as git knows them")
 	}
-	// A line of a hunk starts with +, - or a space (-U0: no space); a header
-	// line, the format's commit line and a hunk's own @@ line start with none.
-	// A commit counts at its first hunk of a file that is not deleted: gitleaks reads a commit that only
-	// removes lines from a file, and one that deletes a whole file it does not.
-	n, counted, deleted := 0, false, false
-	// The lines are read where they are: a copy of the patch would double what
-	// the bound lets it hold.
-	for line := range bytes.SplitSeq(res.Stdout, []byte("\n")) {
+	n, counted := 0, false
+	sc := bufio.NewScanner(bytes.NewReader(res.Stdout))
+	sc.Buffer(make([]byte, 0, 64<<10), 8<<20)
+	for sc.Scan() {
+		line := sc.Bytes()
 		switch {
 		case bytes.HasPrefix(line, []byte("commit ")):
-			counted, deleted = false, false
-		case bytes.HasPrefix(line, []byte("diff --git ")):
-			deleted = false
-		case bytes.HasPrefix(line, []byte("deleted file mode ")):
-			deleted = true
-		case bytes.HasPrefix(line, []byte("@@")) && !deleted && !counted:
+			counted = false
+		case len(line) > 0 && line[0] == ':' && !counted && changesText(line):
 			counted = true
 			n++
 		}
 	}
+	if err := sc.Err(); err != nil {
+		return 0, fmt.Errorf("git's file lines of the range could not be read: %w", err)
+	}
 	return n, nil
+}
+
+// changesText is whether a raw line, ":<mode> <mode> <old> <new> <status>\t<path>", is a file whose text a
+// patch shows: not deleted, a blob that differs, and not a file added empty.
+func changesText(line []byte) bool {
+	head, _, _ := bytes.Cut(line, []byte("\t"))
+	f := bytes.Fields(head)
+	if len(f) != 5 {
+		return false
+	}
+	old, now, status := string(f[2]), string(f[3]), string(f[4])
+	switch {
+	case status[0] == 'D', old == now:
+		return false
+	case status[0] == 'A' && (now == emptyBlobSHA1 || now == emptyBlobSHA256):
+		return false
+	}
+	return true
 }
 
 // history is why the repository's history cannot be scanned, or "": git
