@@ -1,0 +1,3 @@
+kind: Security
+body: "hatch secrets --range and --staged, and hatch leak with them, no longer refuse a change to the root .gitleaks.toml when a --config names the rules: the push is scanned with the base's copy of the rules, so an allow-list entry can be added through the hook, and the pushed text of the file is scanned as text under another name, since gitleaks's default allow-list skips a path holding gitleaks.toml unread. A secret in the file, a NUL byte in it, or an [extend] path in it is red."
+time: 2026-12-14T02:50:00.000000+00:00
