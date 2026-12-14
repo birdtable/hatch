@@ -72,7 +72,7 @@ commit beside them (hatch, and hatch.sha, the commit it was built from; a librar
 which the hooks run, so no branch's own hooks run. A library's pre-push shim, one of them, runs the hatch that the checkout's own
 tools/hatch.mod pins (a branch's pin, when the work tree is that branch's), and refuses the push when tools/hatch.mod or
 tools/hatch.sum is not origin/main's, unless it is an upgrade of the pinned hatch to a newer plain release whose checksums
-the public checksum database gives (HATCH_ALLOW_HOOKS does not pass a pin). arm sets core.hooksPath there in the
+the public checksum database gives (HATCH_ALLOW_HOOKS=1 passes a pin that is no verified upgrade). arm sets core.hooksPath there in the
 clone's own config, so the clone and its worktrees run those hooks. It
 never reads the work tree, so checking out, merging or rebasing a branch
 runs none of that branch's hooks. Run it again after main moves. Before a
