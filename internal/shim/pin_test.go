@@ -18,7 +18,7 @@ import (
 // The shim runs a pin and sum that are origin/main's, and a different one only as an upgrade of the pinned hatch that
 // the public checksum database vouches for: an older hatch, a version that is no plain release, a replace, a prerelease,
 // a sum line altered for a newer version (with GONOSUMDB set or not), a sum or pin that is no upgrade, a push with
-// no origin/main and a main that holds no pin are refused before go runs, HATCH_ALLOW_HOOKS=1 passes none of them, and
+// no origin/main and a main that holds no pin are refused before go runs, HATCH_ALLOW_HOOKS=1 passes only those that are no verified upgrade (a replace, a pseudo-version and a prerelease stay refused), and
 // a newer release whose sum lines are the database's passes.
 //
 // It needs the network and proxy.golang.org: it plants real hatch releases and asks the public database, which the shim
@@ -114,6 +114,13 @@ func TestTheShimRunsAPinThatIsMainsOrAnUpgradeTheCheckSumDatabaseVouchesFor(t *t
 	good := sums(upper)
 	bad := strings.Replace(good, "h1:", "h1:A", 1)
 
+	// granted are the pins that HATCH_ALLOW_HOOKS=1 passes: a change that is no verified newer release. A replace, a
+	// pseudo-version and a prerelease stay refused under it.
+	granted := map[string]bool{
+		"a pin older than main's": true, "a sum changed from main's": true, "a sum altered for a newer version": true,
+		"the same, with GONOSUMDB set": true, "the same, with GOFLAGS=-insecure": true,
+		"a first push, with no origin/main": true, "a main that holds no pin": true,
+	}
 	for name, c := range map[string]struct {
 		mainPin, mainSum, pin, sum string
 		withMain                   bool
@@ -138,8 +145,12 @@ func TestTheShimRunsAPinThatIsMainsOrAnUpgradeTheCheckSumDatabaseVouchesFor(t *t
 				t.Errorf("the shim did not refuse before go ran, naming %q (exit %d):\n%s", c.want, code, out)
 			}
 			code, out = shim(setup(c.mainPin, c.mainSum, c.pin, c.sum, c.withMain), "HATCH_ALLOW_HOOKS=1", c.extra)
-			if code != 2 || !strings.Contains(out, refusal) {
-				t.Errorf("HATCH_ALLOW_HOOKS=1 passed a pin (exit %d):\n%s", code, out)
+			if granted[name] {
+				if strings.Contains(out, refusal) {
+					t.Errorf("HATCH_ALLOW_HOOKS=1 did not pass a pin that is no verified upgrade (exit %d):\n%s", code, out)
+				}
+			} else if code != 2 || !strings.Contains(out, refusal) {
+				t.Errorf("HATCH_ALLOW_HOOKS=1 passed a pin that is unsafe in itself (exit %d):\n%s", code, out)
 			}
 		})
 	}
