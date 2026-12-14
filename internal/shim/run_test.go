@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +32,7 @@ func TestTheShimRunsThePinnedToolAndRefusesWhatWouldStandInForIt(t *testing.T) {
 		"GOFLAGS=", "GOPROXY=off", "GOTOOLCHAIN=local",
 		// A UTF-8 locale, where a tool of the shim's may stop at a byte that is none.
 		"LC_ALL=en_US.UTF-8")
-	attempt := func(dir string, args ...string) (int, string) {
+	attemptIn := func(env []string, dir string, args ...string) (int, string) {
 		t.Helper()
 		res, err := proc.Run(t.Context(), proc.Cmd{
 			Path: gitPath, Args: append([]string{"-c", "commit.gpgsign=false"}, args...),
@@ -41,6 +42,10 @@ func TestTheShimRunsThePinnedToolAndRefusesWhatWouldStandInForIt(t *testing.T) {
 			t.Fatalf("git %v did not run: %v", args, err)
 		}
 		return res.Code, string(res.Stdout) + string(res.Stderr)
+	}
+	attempt := func(dir string, args ...string) (int, string) {
+		t.Helper()
+		return attemptIn(env, dir, args...)
 	}
 	git := func(dir string, args ...string) {
 		t.Helper()
@@ -129,7 +134,8 @@ func TestTheShimRunsThePinnedToolAndRefusesWhatWouldStandInForIt(t *testing.T) {
 		"tool github.com/birdtable/hatch/cmd/hatch // the check\n\n" +
 		"require (\n\tgithub.com/birdtable/hatch v0.14.0\n\tgithub.com/birdtable/go-proc v0.24.0 // indirect\n" +
 		"\tgithub.com/power-devops/perfstat v0.0.0-20260805114148-88456608a4f6 // not birdtable/x main\n)\n"
-	code, out = attempt(repo(Text, map[string]string{"go.mod": "module example.com/lib\n\ngo 1.24\n", PinPath: passes}), "push", "origin", "main")
+	// The person has granted the pin that is not main's, so the shim's own line is the only difference from a pin on main.
+	code, out = attemptIn(append(slices.Clone(env), "HATCH_ALLOW_HOOKS=1"), repo(Text, map[string]string{"go.mod": "module example.com/lib\n\ngo 1.24\n", PinPath: passes}), "push", "origin", "main")
 	if code == 0 || strings.Contains(out, "pre-push: refused:") {
 		t.Errorf("a pin of releases with no replace: want go's own refusal with no sum, not the shim's (exit %d):\n%s", code, out)
 	}

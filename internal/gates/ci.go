@@ -19,14 +19,6 @@ const (
 	rootPackage = "github.com/birdtable/hatch/internal/names"
 )
 
-// timed are the exempt step's time figures: run without -race, as a time under it says nothing of the
-// hook's, and gating nothing.
-var timed = []string{ //nolint:gochecknoglobals // a fixed list of test names
-	"TestTheExemptStepTimeOnSixteenMiB",
-	"TestTheExemptStepTimeOnOneBlobOf6Dot5MB",
-	"TestTheExemptStepTimeOnEighteenBlobsOf6Dot5MB",
-}
-
 // parity are the tests that read the shared public-text folder, which test.yml's checks job runs with it.
 var parity = []string{ //nolint:gochecknoglobals // a fixed list of test names
 	"TestThePatternsAreTheSharedFilesAtThePinnedCommit",
@@ -36,7 +28,7 @@ var parity = []string{ //nolint:gochecknoglobals // a fixed list of test names
 // ciRun is one test job of birdtable/ci's go-lib.yml, which test.yml names as `task: ci`: go test over
 // CI_PKGS with the race detector on Linux alone, shuffled and never from the cache, its events appended to
 // CI_TEST_JSON for the job's count step, which is red on any failure and any skip. On Linux the root-only
-// row then runs as root and must pass. The exempt step's times are printed last and gate nothing.
+// row then runs as root and must pass.
 func ciRun(ctx context.Context, stdout, stderr io.Writer) int {
 	events := os.Getenv("CI_TEST_JSON") //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
 	if events == "" {
@@ -61,17 +53,11 @@ func ciRun(ctx context.Context, stdout, stderr io.Writer) int {
 	if runner != "Windows" && !named(ctx, "./internal/names", rootTest, stderr) {
 		status = exitRed
 	}
-	for _, name := range timed {
-		if !named(ctx, "./internal/leak", name, stderr) {
-			status = exitRed
-		}
-	}
-
 	timeout := os.Getenv("CI_TEST_TIMEOUT") //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
 	if timeout == "" {
 		timeout = "10m"
 	}
-	skip := append(append([]string{rootTest}, timed...), parity...)
+	skip := append([]string{rootTest}, parity...)
 	args := []string{"test", "-json", "-shuffle=on", "-count=1", "-timeout=" + timeout,
 		"-skip=^(" + strings.Join(skip, "|") + ")$"}
 	var env []string
@@ -89,7 +75,6 @@ func ciRun(ctx context.Context, stdout, stderr io.Writer) int {
 	if runner == "Linux" {
 		status = max(status, asRoot(ctx, events, f, stdout, stderr))
 	}
-	exemptTimes(ctx, stdout, stderr)
 	return status
 }
 
@@ -183,32 +168,6 @@ func passes(path, name string) (int, error) {
 		return 0, fmt.Errorf("the test events: %w", err)
 	}
 	return n, nil
-}
-
-// exemptTimes prints the exempt step's time figures, for the pull request to state, and copies them to the
-// job summary. A failure of it is not the job's.
-func exemptTimes(ctx context.Context, stdout, stderr io.Writer) {
-	var out strings.Builder
-	code, err := start(ctx, "go", "", nil, 15*time.Minute, io.MultiWriter(stdout, &out), stderr,
-		"test", "-count=1", "-v", "-run", "^TestTheExemptStepTimeOn", "./internal/leak")
-	if err != nil || code != 0 {
-		say(stderr, "gates: ci: the exempt step's times did not run clean: exit %d: %v (gates nothing)", code, err)
-	}
-	summary := os.Getenv("GITHUB_STEP_SUMMARY") //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
-	if summary == "" {
-		return
-	}
-	f, err := os.OpenFile(filepath.Clean(summary), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // a file CI or this gate named
-	if err != nil {
-		say(stderr, "gates: ci: %v", err)
-		return
-	}
-	defer f.Close() //nolint:errcheck // every write was a whole line, already made
-	for line := range strings.Lines(out.String()) {
-		if strings.Contains(line, "hatch exempt timing") {
-			say(f, "%s", strings.TrimSuffix(line, "\n"))
-		}
-	}
 }
 
 // say writes one line of the gate's own report. A write to the job's log or summary that fails has nowhere

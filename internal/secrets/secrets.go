@@ -340,7 +340,11 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 	}
 	// A range and a staged change never bring the rules that scan them: an in-tree config is read from the base.
 	passes, frozen, cleanup, reason := scanConfigs(ctx, g, top, rng, cfgs, ranged || staged)
-	defer cleanup()
+	defer func() {
+		if err := cleanup(); err != nil {
+			red("a copy of the base's config could not be removed: %v", gitrun.Bare(err))
+		}
+	}()
 	if reason != "" {
 		return red("%s", reason)
 	}

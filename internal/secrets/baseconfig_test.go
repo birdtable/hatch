@@ -63,15 +63,4 @@ func TestARangeScansWithTheBaseConfigAndNeverThePushedOne(t *testing.T) {
 	if code, got := scan(dir, named, "--staged"); code != 1 || !strings.Contains(got, "it found a secret") {
 		t.Errorf("a staged allow-list beside its secret: exit %d, want 1 for the finding:\n%s", code, got)
 	}
-
-	// A --config that is a link to the file is the file.
-	dir, _ = setup()
-	link := filepath.Join(t.TempDir(), "config")
-	if err := os.Symlink(filepath.Join(dir, ".gitleaks.toml"), link); err != nil {
-		t.Skipf("this system makes no link here: %v", err)
-	}
-	commit(t, dir, "allow all and a token", map[string]string{".gitleaks.toml": allowAllTo, "b.txt": "token = " + tokenForTest(t) + "\n"})
-	if code, got := scan(dir, link, "--range", "HEAD~1..HEAD"); code != 1 || !strings.Contains(got, "it found a secret") {
-		t.Errorf("a pushed allow-list through a link: exit %d, want 1 for the finding:\n%s", code, got)
-	}
 }

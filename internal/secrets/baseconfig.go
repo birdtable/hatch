@@ -20,8 +20,8 @@ import (
 // a file of the work tree is replaced by a copy of the file as the base of rng
 // holds it, and a base with no such file is red. A file of the tree that an
 // outside --config extends is held, as it was before.
-func scanConfigs(ctx context.Context, g gitrun.Git, top, rng string, cfgs []string, fromBase bool) (passes []string, frozen []fs.FileInfo, cleanup func(), reason string) {
-	cleanup = func() {}
+func scanConfigs(ctx context.Context, g gitrun.Git, top, rng string, cfgs []string, fromBase bool) (passes []string, frozen []fs.FileInfo, cleanup func() error, reason string) {
+	cleanup = func() error { return nil }
 	passes = cfgs
 	if len(passes) == 0 {
 		passes = []string{""}
@@ -51,8 +51,8 @@ func scanConfigs(ctx context.Context, g gitrun.Git, top, rng string, cfgs []stri
 // copy of the file as the commit base holds it, kept in a folder of its own
 // that cleanup removes. A reason is why a copy cannot be made: the base holds
 // no such file, or one that extends another by path.
-func baseCopies(ctx context.Context, g gitrun.Git, top, base string, cfgs []string) (copies []string, cleanup func(), reason string) {
-	cleanup = func() {}
+func baseCopies(ctx context.Context, g gitrun.Git, top, base string, cfgs []string) (copies []string, cleanup func() error, reason string) {
+	cleanup = func() error { return nil }
 	root, err := os.Stat(top)
 	if err != nil {
 		return nil, cleanup, fmt.Sprintf("the work tree cannot be read: %v", gitrun.Bare(err))
@@ -74,7 +74,7 @@ func baseCopies(ctx context.Context, g gitrun.Git, top, base string, cfgs []stri
 			if folder, err = os.MkdirTemp("", "hatch-secrets-"); err != nil {
 				return nil, cleanup, "a copy of the base's config cannot be made: " + gitrun.Bare(err).Error()
 			}
-			cleanup = func() { _ = os.RemoveAll(folder) }
+			cleanup = func() error { return os.RemoveAll(folder) }
 		}
 		// Each copy has a folder of its own, so two configs of one name do not meet.
 		dir, err := os.MkdirTemp(folder, "c")

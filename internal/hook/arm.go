@@ -132,6 +132,14 @@ const (
 // case, and beside any other GIT_CONFIG* but globalVar and noSystemVar.
 var redirects = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"}
 
+// say writes one line of the answer, and is exit 2 when the writer cannot take it.
+func say(w io.Writer, format string, v ...any) int {
+	if _, err := fmt.Fprintf(w, format, v...); err != nil {
+		return exitRefused
+	}
+	return exitDone
+}
+
 // redirected is the first variable of environ that redirects git, or "".
 func redirected(environ []string) string {
 	for _, kv := range environ {
@@ -580,8 +588,7 @@ func (a *arming) arm(ctx context.Context, values []string, files []hookFile) int
 			return a.refuse("%v", err)
 		}
 	}
-	fmt.Fprintf(a.stdout, "hatch hook arm: armed: %s/ of %s installed in %s, which this clone and its worktrees run; no branch's own hooks run, though a library's pre-push shim runs the hatch the checkout's tools/hatch.mod pins and refuses one that is not origin/main's (hatch hook armed proves it)\n", a.folder, a.from, filepath.ToSlash(a.installed))
-	return exitDone
+	return say(a.stdout, "hatch hook arm: armed: %s/ of %s installed in %s, which this clone and its worktrees run; no branch's own hooks run, though a library's pre-push shim runs the hatch the checkout's tools/hatch.mod pins and refuses one that is not origin/main's (hatch hook armed proves it)\n", a.folder, a.from, filepath.ToSlash(a.installed))
 }
 
 // install writes files into a fresh folder beside the install and swaps it
@@ -746,8 +753,7 @@ func (a *arming) armed(values []string, files []hookFile) int {
 			return no("%s/%s is installed, and %s does not hold it: run hatch hook arm", at, n, a.from)
 		}
 	}
-	fmt.Fprintf(a.stdout, "hatch hook armed: armed: %s/ of %s is what this clone runs, from %s; %s; a library's pre-push shim runs the hatch its tools/hatch.mod pins, and refuses a pin or sum that is not origin/main's\n", a.folder, a.from, at, a.named())
-	return exitDone
+	return say(a.stdout, "hatch hook armed: armed: %s/ of %s is what this clone runs, from %s; %s; a library's pre-push shim runs the hatch its tools/hatch.mod pins, and refuses a pin or sum that is not origin/main's\n", a.folder, a.from, at, a.named())
 }
 
 // installedHatch is why the install's hatch is not the one the ref gives, or "", by the source: it holds the

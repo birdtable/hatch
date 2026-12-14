@@ -21,6 +21,7 @@ import (
 //
 // What it costs when this fails: a branch pins an older hatch that lacks a check, and the push is judged by it.
 func TestTheShimRefusesAPinOrSumThatDiffersFromOriginMains(t *testing.T) {
+	t.Parallel()
 	gitPath, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatalf("git is not on PATH: %v", err)

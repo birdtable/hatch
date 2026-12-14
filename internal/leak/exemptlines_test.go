@@ -121,8 +121,8 @@ func TestAListedLineKeepsEveryOtherCheck(t *testing.T) {
 func TestAListedLineWithASecretIsRefused(t *testing.T) {
 	t.Parallel()
 	line := "api_key = \"" + "q7Yt2LmX9vRb4KcN8pWz3HsD6fJg1AeU" + "\" # " + anAddress()
-	// A first push, whose gitleaks is hatch's own pin: the pushed list is what allows the line.
-	dir, refs := unpushed(t, map[string]*string{"conf.txt": new(line + "\n"), emailLines: new(sumOf(line) + " conf.txt\n")})
+	// The base's list allows the line, so it reaches the secrets step.
+	dir, refs := exemptRepo(t, map[string]string{emailLines: sumOf(line) + " conf.txt\n"}, map[string]string{"conf.txt": line + "\n"})
 	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+namesFile(t))
 	if code != 1 || !strings.Contains(out, "public-text ok") || !strings.Contains(out, "secrets refused") {
 		t.Errorf("a key on an allowed line must reach the secrets step and be refused: exit %d\nout %s\nerr %s", code, out, errb)
