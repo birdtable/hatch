@@ -69,7 +69,10 @@ func armedForFirstPush(ctx context.Context, git gitrun.Git, top, installed strin
 const armUsage = `arm installs the hooks folder of a ref, origin/main's by default, into
 hatch-hooks in the clone's git dir, with a hatch built from that ref's
 commit beside them (hatch, and hatch.sha, the commit it was built from; a library, which has no cmd/hatch, gets the hatch its tools/hatch.mod pins, built from that file and its .sum alone, recorded in hatch.pin, or else the hatch on PATH; --tool names another modfile, and with a cmd/hatch is a refusal),
-which the hooks run, so no branch's own code is the check on the branch, and sets core.hooksPath there in the
+which the hooks run, so no branch's own hooks run. A library's pre-push shim, one of them, runs the hatch that the checkout's own
+tools/hatch.mod pins (a branch's pin, when the work tree is that branch's), and refuses the push when tools/hatch.mod or
+tools/hatch.sum is not origin/main's, unless it is an upgrade of the pinned hatch to a newer plain release whose checksums
+the public checksum database gives (HATCH_ALLOW_HOOKS=1 passes a pin that is no verified upgrade). arm sets core.hooksPath there in the
 clone's own config, so the clone and its worktrees run those hooks. It
 never reads the work tree, so checking out, merging or rebasing a branch
 runs none of that branch's hooks. Run it again after main moves. Before a
@@ -129,6 +132,14 @@ const (
 // another config: arm and armed refuse to run beside them, matched in any
 // case, and beside any other GIT_CONFIG* but globalVar and noSystemVar.
 var redirects = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"}
+
+// say writes one line of the answer, and is exit 2 when the writer cannot take it.
+func say(w io.Writer, format string, v ...any) int {
+	if _, err := fmt.Fprintf(w, format, v...); err != nil {
+		return exitRefused
+	}
+	return exitDone
+}
 
 // redirected is the first variable of environ that redirects git, or "".
 func redirected(environ []string) string {
@@ -578,8 +589,7 @@ func (a *arming) arm(ctx context.Context, values []string, files []hookFile) int
 			return a.refuse("%v", err)
 		}
 	}
-	fmt.Fprintf(a.stdout, "hatch hook arm: armed: %s/ of %s installed in %s, which this clone and its worktrees run; no branch's own hooks run (hatch hook armed proves it)\n", a.folder, a.from, filepath.ToSlash(a.installed))
-	return exitDone
+	return say(a.stdout, "hatch hook arm: armed: %s/ of %s installed in %s, which this clone and its worktrees run; no branch's own hooks run, though a library's pre-push shim runs the hatch the checkout's tools/hatch.mod pins and refuses one that is not origin/main's unless it upgrades hatch to a newer release the public checksum database vouches for (hatch hook armed proves it)\n", a.folder, a.from, filepath.ToSlash(a.installed))
 }
 
 // install writes files into a fresh folder beside the install and swaps it
@@ -744,8 +754,7 @@ func (a *arming) armed(values []string, files []hookFile) int {
 			return no("%s/%s is installed, and %s does not hold it: run hatch hook arm", at, n, a.from)
 		}
 	}
-	fmt.Fprintf(a.stdout, "hatch hook armed: armed: %s/ of %s is what this clone runs, from %s; %s\n", a.folder, a.from, at, a.named())
-	return exitDone
+	return say(a.stdout, "hatch hook armed: armed: %s/ of %s is what this clone runs, from %s; %s; a library's pre-push shim runs the hatch its tools/hatch.mod pins, and refuses a pin or sum that is not origin/main's unless it upgrades hatch to a newer release the public checksum database vouches for\n", a.folder, a.from, at, a.named())
 }
 
 // installedHatch is why the install's hatch is not the one the ref gives, or "", by the source: it holds the

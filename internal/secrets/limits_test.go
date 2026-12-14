@@ -136,14 +136,15 @@ func TestANamedRulesFileThatWasASubmoduleIsRed(t *testing.T) {
 	}
 }
 
-// A range or a staged change that adds or changes the file --config names is
-// red, in any folder and whatever the file's name. The modes that read it as part of a whole
-// history or tree pass it (TestOnlyTheRootFileAConfigNamesPassesThePathRefusal),
+// A range or a staged change that adds the file --config names, which its base does not
+// hold, is red, in any folder and whatever the file's name. A change of a file the base holds
+// is scanned with the base's copy (TestARangeScansWithTheBaseConfigAndNeverThePushedOne). The modes
+// that read it as part of a whole history or tree pass it (TestOnlyTheRootFileAConfigNamesPassesThePathRefusal),
 // and so does its deletion (TestACommitThatDeletesTheNamedRulesFilePasses).
 //
 // What it costs when this fails: a pull request brings the rule that lets its
 // own secret through the scan of its range.
-func TestARangeOrStagedChangeOfTheNamedRulesFileIsRed(t *testing.T) {
+func TestARangeOrStagedAddOfTheNamedRulesFileIsRed(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{".gitleaks.toml", "rules.toml", "ci/rules.toml"} {
 		dir := repo(t, map[string]string{"a.txt": "one\n"})
@@ -151,39 +152,22 @@ func TestARangeOrStagedChangeOfTheNamedRulesFileIsRed(t *testing.T) {
 		red := func(row string, mode ...string) {
 			t.Helper()
 			code, out, errb := runSecrets(t, append([]string{"--gitleaks", self(t), "--dir", dir, "--config", named}, mode...)...)
-			if code != 1 || !strings.Contains(errb, `"`+name+`" is named by --config, and what is scanned adds or changes it`) {
-				t.Errorf("%s, %s: exit %d, want red for the change:\n%s%s", name, row, code, out, errb)
+			if code != 1 || !strings.Contains(errb, `"`+name+`" is in the work tree, and the base`) {
+				t.Errorf("%s, %s: exit %d, want red for a config the base does not hold:\n%s%s", name, row, code, out, errb)
 			}
 		}
 		commit(t, dir, "added", map[string]string{name: "under\n"})
 		red("a range that adds it", "--range", "HEAD~1..HEAD")
-		commit(t, dir, "changed", map[string]string{name: "under\n\n"})
-		red("a range that changes it", "--range", "HEAD~1..HEAD")
-		if err := os.WriteFile(named, []byte("under\n\n\n"), 0o600); err != nil {
+		dir = repo(t, map[string]string{"a.txt": "one\n"})
+		named = filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(named), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(named, []byte("under\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		gitT(t, dir, "add", name)
-		red("a staged change of it", "--staged")
-	}
-}
-
-// A --config that is a link to a tracked file is that file: a range that
-// changes it is red.
-//
-// What it costs when this fails: a link beside the rules lets a range change
-// them under a name --config never gave.
-func TestARangeThatChangesWhatTheConfigLinksToIsRed(t *testing.T) {
-	t.Parallel()
-	dir := repo(t, map[string]string{"a.txt": "one\n"})
-	commit(t, dir, "rules", map[string]string{"ci/real": "under\n"})
-	link := filepath.Join(t.TempDir(), "config")
-	if err := os.Symlink(filepath.Join(dir, "ci", "real"), link); err != nil {
-		t.Skipf("this system makes no link here: %v", err)
-	}
-	commit(t, dir, "changed", map[string]string{"ci/real": "under\n\n"})
-	code, out, errb := runSecrets(t, "--gitleaks", self(t), "--dir", dir, "--config", link, "--range", "HEAD~1..HEAD")
-	if code != 1 || !strings.Contains(errb, `"ci/real" is named by --config`) {
-		t.Errorf("a change of the link's file: exit %d, want red for it:\n%s%s", code, out, errb)
+		red("a staged add of it", "--staged")
 	}
 }
 

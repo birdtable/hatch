@@ -17,8 +17,9 @@ import (
 // any edit to the line, or the line in another file, is read as usual. It relaxes the email class and no other:
 // every other class of public-text, the names step and the secrets step read the line as they would without it.
 //
-// Like exemptFile it is read from the base ref. The entries a push adds or changes in it count in that push, and
-// that push's report names each by its number in the pushed list, so a push cannot allow its own lines silently.
+// Like exemptFile it is read from the base ref alone. An entry a push adds or changes in it allows nothing in that push:
+// the push's text is checked as if the entry were not there, and the entry counts from the push after. The pushed list
+// is still read, so one that cannot be read is refused before it can become the base ref's.
 const lineFile = ".hatch-exempt-email"
 
 // emailClass is the name, in patterns.json, of the class lineFile relaxes.
@@ -31,14 +32,10 @@ type lineEntry struct {
 
 // lineSource says where an entry the run allowed a line by came from: its place in a report, never its path.
 type lineSource struct {
-	entry  int
-	pushed bool
+	entry int
 }
 
 func (s lineSource) String() string {
-	if s.pushed {
-		return fmt.Sprintf("entry %d of the pushed %s", s.entry, lineFile)
-	}
 	return fmt.Sprintf("entry %d of %s at the base ref", s.entry, lineFile)
 }
 
@@ -129,8 +126,7 @@ type lineAllowed struct {
 	r    *runner
 }
 
-// lineAllow is the lines the lists let pass the email check at the change c: the base ref's entries and the ones its
-// head holds, the head's own among them shown in the report by their number in the pushed list. It is nil when no
+// lineAllow is the lines the lists let pass the email check at the change c: the base ref's entries alone. It is nil when no
 // class of classes is the email class, so only the step that reads it reads the lists.
 func (r *runner) lineAllow(classes []class, c change) (*lineAllowed, error) {
 	if !slices.ContainsFunc(classes, func(k class) bool { return k.name == emailClass }) {
@@ -140,16 +136,13 @@ func (r *runner) lineAllow(classes []class, c change) (*lineAllowed, error) {
 	if err != nil {
 		return nil, err
 	}
-	pushed, err := r.listAt(c.head, "in the pushed head")
-	if err != nil {
+	// The pushed list is read to refuse one that cannot be read, never to allow a line by it.
+	if _, err := r.listAt(c.head, "in the pushed head"); err != nil {
 		return nil, err
 	}
 	a := &lineAllowed{sums: map[lineEntry]lineSource{}, r: r}
-	for i, e := range pushed {
-		a.sums[e] = lineSource{i + 1, true}
-	}
 	for i, e := range base {
-		a.sums[e] = lineSource{i + 1, false}
+		a.sums[e] = lineSource{i + 1}
 	}
 	return a, nil
 }

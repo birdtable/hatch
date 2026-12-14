@@ -40,25 +40,31 @@ func TestAMergeOfMainThatChangedTheRulesFileIsNotRefusedForIt(t *testing.T) {
 	}
 }
 
-// A branch that changes .gitleaks.toml itself is refused, by a commit of its
-// own and in the resolution of a merge, where the merge's file differs from
-// both parents'.
+// A branch that adds another path holding gitleaks.toml is refused. A change of the root .gitleaks.toml, by a commit of
+// its own or in the resolution of a merge, passes when a --config names the rules: it is read with the base's copy and
+// its text is scanned apart.
 //
 // What it costs when this fails: a branch loosens the rules that scan it, in a
 // merge commit that no commit of its own shows.
-func TestABranchThatChangesTheRulesFileIsRefusedByCommitAndInAMerge(t *testing.T) {
+func TestABranchThatAddsAnotherRulesFileIsRefusedAndTheRootFileChangePasses(t *testing.T) {
 	t.Parallel()
 	bin := realGitleaks(t)
 	scan := func(dir, config string) (int, string) {
 		code, out, errb := runSecrets(t, "--gitleaks", bin, "--config", config, "--dir", dir, "--range", "main..feature")
 		return code, out + errb
 	}
-	const want = `".gitleaks.toml" holds gitleaks.toml`
+	const want = `"sub/gitleaks.toml" holds gitleaks.toml`
 
 	dir, config := mergeSetup(t)
 	commit(t, dir, "feature loosens the rules", map[string]string{".gitleaks.toml": "# loose\n"})
+	if code, got := scan(dir, config); code != 0 {
+		t.Errorf("a commit that changes .gitleaks.toml, as the base's rules read it: exit %d, want 0:\n%s", code, got)
+	}
+
+	dir, config = mergeSetup(t)
+	commit(t, dir, "feature adds a rules file elsewhere", map[string]string{"sub/gitleaks.toml": "# loose\n"})
 	if code, got := scan(dir, config); code != 1 || !strings.Contains(got, want) {
-		t.Errorf("a commit that changes .gitleaks.toml: exit %d, want red by name:\n%s", code, got)
+		t.Errorf("a commit that adds sub/gitleaks.toml: exit %d, want red by name:\n%s", code, got)
 	}
 
 	dir, config = mergeSetup(t)
@@ -70,8 +76,8 @@ func TestABranchThatChangesTheRulesFileIsRefusedByCommitAndInAMerge(t *testing.T
 	write(t, dir, ".gitleaks.toml", "# loose, in the resolution\n")
 	gitT(t, dir, "add", "-A")
 	gitT(t, dir, "commit", "-q", "-m", "merge main")
-	if code, got := scan(dir, config); code != 1 || !strings.Contains(got, want) {
-		t.Errorf("a merge whose resolution changes .gitleaks.toml: exit %d, want red by name:\n%s", code, got)
+	if code, got := scan(dir, config); code != 0 {
+		t.Errorf("a merge whose resolution changes .gitleaks.toml: exit %d, want 0:\n%s", code, got)
 	}
 }
 
@@ -128,7 +134,7 @@ func mergeMain(t *testing.T, dir string, mainFiles map[string]string) {
 
 // With --config naming the tracked root .gitleaks.toml, as a library's hook
 // does, a merge of a main that changed the file passes, a merge whose
-// resolution changes it is red by the name of the config, and a merge whose
+// resolution changes it is scanned with main's copy, and a merge whose
 // resolution deletes it passes, as a commit's deletion does.
 //
 // What it costs when this fails: the repository the fix is for is red on a
@@ -154,9 +160,8 @@ func TestAMergeAndTheRulesFileANamedConfigHolds(t *testing.T) {
 	write(t, dir, ".gitleaks.toml", "[extend]\nuseDefault = true\n# loose, in the resolution\n")
 	gitT(t, dir, "add", ".gitleaks.toml")
 	gitT(t, dir, "commit", "-q", "-m", "merge main")
-	const want = `".gitleaks.toml" is named by --config, and what is scanned adds or changes it`
-	if code, got := scan(dir, named); code != 1 || !strings.Contains(got, want) {
-		t.Errorf("a merge whose resolution changes the named file: exit %d, want red by name:\n%s", code, got)
+	if code, got := scan(dir, named); code != 0 {
+		t.Errorf("a merge whose resolution changes the named file, scanned with main's copy: exit %d, want 0:\n%s", code, got)
 	}
 
 	dir, named = namedSetup(t)
