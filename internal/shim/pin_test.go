@@ -16,7 +16,7 @@ import (
 
 // The shim refuses a pin or a sum that differs from origin/main's, so a branch never picks its own check: a pin
 // older than main's, a pin newer than main's and a changed sum are refused before go runs, the same files as main's
-// are not, a first push with no origin/main is not, and HATCH_ALLOW_HOOKS=1, the operator's grant, passes a
+// are not, a push with no origin/main, or a main that holds no pin, is too, and HATCH_ALLOW_HOOKS=1, the operator's grant, passes a
 // difference.
 //
 // What it costs when this fails: a branch pins an older hatch that lacks a check, and the push is judged by it.
@@ -58,12 +58,14 @@ func TestTheShimRefusesAPinOrSumThatDiffersFromOriginMains(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(dir, "tools"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		write(dir, PinPath, mainPin)
-		write(dir, SumPath, mainSum)
+		if mainPin != "" {
+			write(dir, PinPath, mainPin)
+			write(dir, SumPath, mainSum)
+		}
 		if code, out := run(dir, gitPath, nil, "add", "-A"); code != 0 {
 			t.Fatalf("git add: %s", out)
 		}
-		if code, out := run(dir, gitPath, nil, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "main"); code != 0 {
+		if code, out := run(dir, gitPath, nil, "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "main"); code != 0 {
 			t.Fatalf("git commit: %s", out)
 		}
 		if withMain {
@@ -81,23 +83,27 @@ func TestTheShimRefusesAPinOrSumThatDiffersFromOriginMains(t *testing.T) {
 	}
 	const refusal = "pre-push: refused: tools/hatch."
 
-	for name, c := range map[string]struct{ mainPin, mainSum, pin, sum string }{
-		"a pin older than main's":   {newer, "a\n", older, "a\n"},
-		"a pin newer than main's":   {older, "a\n", newer, "a\n"},
-		"a sum changed from main's": {newer, "a\n", newer, "b\n"},
+	for name, c := range map[string]struct {
+		mainPin, mainSum, pin, sum string
+		withMain                   bool
+	}{
+		"a pin older than main's":           {newer, "a\n", older, "a\n", true},
+		"a pin newer than main's":           {older, "a\n", newer, "a\n", true},
+		"a sum changed from main's":         {newer, "a\n", newer, "b\n", true},
+		"a first push, with no origin/main": {newer, "a\n", newer, "a\n", false},
+		"a main that holds no pin":          {"", "", newer, "a\n", true},
 	} {
-		code, out := shim(setup(c.mainPin, c.mainSum, c.pin, c.sum, true))
+		code, out := shim(setup(c.mainPin, c.mainSum, c.pin, c.sum, c.withMain))
 		if code != 2 || !strings.Contains(out, refusal) || !strings.Contains(out, "origin/main") {
 			t.Errorf("%s: the shim did not refuse before go ran (exit %d):\n%s", name, code, out)
 		}
-		code, out = shim(setup(c.mainPin, c.mainSum, c.pin, c.sum, true), "HATCH_ALLOW_HOOKS=1")
+		code, out = shim(setup(c.mainPin, c.mainSum, c.pin, c.sum, c.withMain), "HATCH_ALLOW_HOOKS=1")
 		if strings.Contains(out, refusal) {
 			t.Errorf("%s: HATCH_ALLOW_HOOKS=1 did not pass the difference (exit %d):\n%s", name, code, out)
 		}
 	}
 	for name, dir := range map[string]string{
-		"the pin and sum main holds":     setup(newer, "a\n", newer, "a\n", true),
-		"a first push, with no main yet": setup(newer, "a\n", older, "b\n", false),
+		"the pin and sum main holds": setup(newer, "a\n", newer, "a\n", true),
 	} {
 		if code, out := shim(dir); strings.Contains(out, refusal) {
 			t.Errorf("%s: the shim refused (exit %d):\n%s", name, code, out)
