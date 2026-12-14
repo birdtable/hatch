@@ -71,14 +71,14 @@ func (r rulesScan) added(ctx context.Context, body string, olds []string) (strin
 		}
 		old, err := r.g.Blob(ctx, r.top, oid)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("read blob %s: %w", oid, err)
 		}
-		for _, line := range strings.Split(old, "\n") {
+		for line := range strings.SplitSeq(old, "\n") {
 			have[line] = true
 		}
 	}
 	var out strings.Builder
-	for _, line := range strings.Split(body, "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		if !have[line] {
 			out.WriteString(line)
 			out.WriteByte('\n')
