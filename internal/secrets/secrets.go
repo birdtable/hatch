@@ -146,7 +146,7 @@ gitleaks reads it: a file of the tree it leads to is held as an in-tree config i
 path is not a plain quoted string on one line, or that spells a key with an escape, is red.
 gitleaks's default allow-list still skips that file's own text, so a secret written in it is not found.
 Any mode but --all reads at most 256 MiB of git's file lines (about 100 bytes for each file a commit
-changes, whatever the size of the file) to count commits, and is red past that, naming the bound and what it read. A shallow clone and a grafts file are
+changes, whatever the size of the file) to count commits, held in memory, and is red past that, naming the bound and what it read. A shallow clone and a grafts file are
 red, since git then shows a history other than the one it holds.
 
 It runs gitleaks, with --redact, over what the mode names, and is green only when gitleaks ran,
@@ -895,7 +895,7 @@ func rangeCount(ctx context.Context, g gitrun.Git, top, tree, rng string, limit 
 
 // changesText is whether a raw line, ":<mode> <mode> <old> <new> <status>\t<path>", is a file whose text a
 // patch shows: not deleted, a blob that differs, and not a file added empty. A type change (a file made
-// a link) is a blob that differs, and counts, as the patch does.
+// a link, with the blob kept) is a deletion and a creation in the patch, and counts when the new blob is not empty.
 func changesText(line []byte) bool {
 	head, _, _ := bytes.Cut(line, []byte("\t"))
 	f := bytes.Fields(head)
@@ -904,9 +904,9 @@ func changesText(line []byte) bool {
 	}
 	old, now, status := string(f[2]), string(f[3]), string(f[4])
 	switch {
-	case status[0] == 'D', old == now:
+	case status[0] == 'D', status[0] != 'T' && old == now:
 		return false
-	case status[0] == 'A' && (now == emptyBlobSHA1 || now == emptyBlobSHA256):
+	case (status[0] == 'A' || status[0] == 'T') && (now == emptyBlobSHA1 || now == emptyBlobSHA256):
 		return false
 	}
 	return true
