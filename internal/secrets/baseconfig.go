@@ -122,7 +122,7 @@ func baseBlob(ctx context.Context, g gitrun.Git, top, base, config string) (body
 		return "", fmt.Sprintf("--config %q is in the work tree, and what is scanned has no base that holds it: a range or a staged change reads the rules of its base alone", filepath.ToSlash(rel))
 	}
 	listing, err := g.Tree(ctx, top, base, filepath.ToSlash(rel), false)
-	if err != nil || !(strings.HasPrefix(listing, "100644 blob ") || strings.HasPrefix(listing, "100755 blob ")) {
+	if err != nil || (!strings.HasPrefix(listing, "100644 blob ") && !strings.HasPrefix(listing, "100755 blob ")) {
 		return "", fmt.Sprintf("--config %q is in the work tree, and the base %s holds no regular file there: a range or a staged change reads the rules of its base alone, so a config it adds, or turns into a link, is not read", filepath.ToSlash(rel), base)
 	}
 	body, err = g.Blob(ctx, top, base+":"+filepath.ToSlash(rel))
