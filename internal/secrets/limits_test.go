@@ -11,25 +11,19 @@ import (
 	"github.com/birdtable/hatch/internal/testgit"
 )
 
-// A patch past the count's bound is red, naming the bound and what was read,
-// and one inside it is counted.
+// A range the count reads from git's file lines is counted as one commit.
 //
-// What it costs when this fails: a count of part of a patch is taken for the
-// whole, or a refusal does not say which limit a repository met.
-func TestAPatchPastTheCountsBoundIsRedByName(t *testing.T) {
+// What it costs when this fails: the count of a range is wrong at its simplest case.
+func TestARangeOfOneTextCommitIsCountedFromTheFileLines(t *testing.T) {
 	t.Parallel()
 	dir := repo(t, map[string]string{"a.txt": strings.Repeat("a line of text\n", 100)})
 	g, err := gitrun.Open(gitTimeout, 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := rangeCount(context.Background(), g, dir, emptyTreeSHA1, "HEAD", maxPatch)
+	n, err := rangeCount(context.Background(), g, dir, emptyTreeSHA1, "HEAD")
 	if err != nil || n != 1 {
-		t.Fatalf("inside the bound: %d commits, %v, want 1", n, err)
-	}
-	n, err = rangeCount(context.Background(), g, dir, emptyTreeSHA1, "HEAD", 200)
-	if err == nil || n != 0 || !strings.Contains(err.Error(), "read 200 bytes of git's patch, of at most 200") {
-		t.Fatalf("past the bound: %d commits, %v, want an error naming the bound", n, err)
+		t.Fatalf("%d commits, %v, want 1", n, err)
 	}
 }
 
