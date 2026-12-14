@@ -338,17 +338,11 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 			return red("%v", err)
 		}
 	}
-	// A range and a staged change never bring the rules that scan them.
-	var frozen []fs.FileInfo
-	if ranged || staged {
-		held, reason := heldConfigs(top, cfgs)
-		if reason == "" {
-			reason = extendsAPath(top, held)
-		}
-		if reason != "" {
-			return red("%s", reason)
-		}
-		frozen = configFiles(held)
+	// A range and a staged change never bring the rules that scan them: an in-tree config is read from the base.
+	passes, frozen, cleanup, reason := scanConfigs(ctx, g, top, rng, cfgs, ranged || staged)
+	defer cleanup()
+	if reason != "" {
+		return red("%s", reason)
 	}
 	if reason := ignoredPath(ctx, g, top, attrs, scope, rules, rootConfigs(top, cfgs), frozen); reason != "" {
 		return red("%s", reason)
@@ -357,16 +351,12 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 	if err != nil {
 		return red("%v", err)
 	}
-	passes := []string(cfgs)
-	if len(passes) == 0 {
-		passes = []string{""}
-	}
 	n := 0
-	for _, config := range passes {
+	for i, config := range passes {
 		pass := red
 		if len(passes) > 1 {
 			pass = func(format string, a ...any) int {
-				return red("with --config %s: "+format, append([]any{config}, a...)...)
+				return red("with --config %s: "+format, append([]any{cfgs[i]}, a...)...)
 			}
 		}
 		var reason string
