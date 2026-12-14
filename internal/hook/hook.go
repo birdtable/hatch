@@ -80,7 +80,7 @@ const usage = `usage: hatch hook pre-commit [--keep <names>] [--tools <folder>] 
        hatch hook pre-push --remote=<name> --url=<url> --sources <paths> [--keep <names>] [--tools <folder>]
                            [--full-when <ref>] [--isolated] [--merges-into <ref>] [--prepare <arg>]
                            [--timeout <duration>] -- <task> [args]
-       hatch hook pre-push [--remote=<name> --url=<url>]
+       hatch hook pre-push [<remote> <url>] [--remote=<name> --url=<url>]
        hatch hook arm [--hooks <folder>] [--from <ref>] [--tool <modfile>]
        hatch hook armed [--hooks <folder>] [--from <ref>] [--tool <modfile>]
        hatch hook shim
@@ -89,9 +89,10 @@ A hook is one committed line:
 exec <hatch> hook pre-push --remote="$1" --url="$2" --sources ... -- <task> [args].
 The task runs at the top of the work tree, with no stdin.
 
-git's remote name and url are taken only as the values of --remote and --url, each in one argument
-with =, and a value that starts with - is refused. A remote may be named like a flag, so a line that
-passes them bare, as "$@" does, is refused.
+git's remote name and url are the values of --remote and --url, each in one argument with =. A pre-push line also takes
+them as its first two arguments, bare and in git's order, as "$@" passes them, with no flags for them beside
+them or with both flags, which must agree, and then the line may carry a task and its flags. A third bare argument, one bare argument, one of the
+flags beside the bare pair, a flag that disagrees, and a value that starts with - are exit 2.
 
 pre-push with no other flag and no -- is the built-in push check, as the shim hatch hook shim prints runs
 it. It holds each pushed commit to the checkout's tools/hatch.mod, tools/hatch.sum and hook file,
@@ -200,9 +201,9 @@ type call struct {
 }
 
 // parse reads the hook line: the hook's name and its flags, then -- and the
-// task. git passes pre-push the remote's name and url, which hatch takes only
-// as the values of --remote and --url and does not otherwise read: a remote may
-// be named like a flag, so no argument of git's stands bare. A pre-push line
+// task. git passes pre-push the remote's name and url: the flags --remote and --url
+// carry them, and so do two bare leading arguments, on any pre-push line.
+// A value that starts with - is never taken as a bare one. A pre-push line
 // with no task and no other flag is the shim's.
 func parse(args []string) (call, error) {
 	var c call
@@ -214,6 +215,13 @@ func parse(args []string) (call, error) {
 	sep := slices.Index(line, "--")
 	if sep >= 0 {
 		line, c.task = line[:sep], line[sep+1:]
+	}
+	// git's own call, which a hook forwarding "$@" repeats: the remote's name and the url, bare, ahead of any flag.
+	// Only the first two arguments and only when neither starts with -, so a remote named like a flag stays a flag
+	// to the parser and is refused with the rest below.
+	var bare []string
+	for c.name == "pre-push" && len(bare) < 2 && len(line) > 0 && !strings.HasPrefix(line[0], "-") {
+		bare, line = append(bare, line[0]), line[1:]
 	}
 	fl := flag.NewFlagSet("hook", flag.ContinueOnError)
 	fl.SetOutput(io.Discard)
@@ -236,15 +244,20 @@ func parse(args []string) (call, error) {
 	switch {
 	case c.name == "pre-commit" && fl.NArg() > 0:
 		return c, errors.New("pre-commit takes no argument")
-	case fl.NArg() > 0:
-		return c, errors.New(`pre-push takes no bare argument: git's remote and url are given as --remote="$1" --url="$2"`)
+	case fl.NArg() > 0 || len(bare) == 1:
+		return c, errors.New(`pre-push takes git's remote and url, both or neither: as its first two arguments, or as --remote="$1" --url="$2"`)
 	case strings.HasPrefix(remote, "-") || strings.HasPrefix(url, "-"):
 		return c, errors.New("--remote and --url are git's remote name and url, and one that starts with - is refused: rename the remote")
+	case len(bare) == 2 && (given["remote"] && remote != bare[0] || given["url"] && url != bare[1]):
+		return c, errors.New("--remote and --url differ from git's remote and url given as the first two arguments")
 	}
-	// The shim's line: nothing but git's two values, each in one argument, or nothing at all.
+	// The shim's line: nothing but git's two values, each in one argument or bare, or nothing at all.
 	if sep < 0 && c.name == "pre-push" && len(line) == len(given) &&
-		(len(given) == 0 || len(given) == 2 && given["remote"] && given["url"]) {
+		(len(given) == 0 && len(bare) != 1 || len(given) == 2 && given["remote"] && given["url"]) {
 		return shimCall(), nil
+	}
+	if len(bare) == 2 {
+		given["remote"], given["url"] = true, true
 	}
 	switch {
 	case len(c.task) == 0:
