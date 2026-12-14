@@ -121,8 +121,8 @@ func TestAListedLineKeepsEveryOtherCheck(t *testing.T) {
 func TestAListedLineWithASecretIsRefused(t *testing.T) {
 	t.Parallel()
 	line := "api_key = \"" + "q7Yt2LmX9vRb4KcN8pWz3HsD6fJg1AeU" + "\" # " + anAddress()
-	// The base's list allows the line, so it reaches the secrets step.
-	dir, refs := exemptRepo(t, map[string]string{emailLines: sumOf(line) + " conf.txt\n"}, map[string]string{"conf.txt": line + "\n"})
+	// The base's list allows the line, so it reaches the secrets step, which builds the gitleaks the base pins.
+	dir, refs := exemptRepo(t, map[string]string{emailLines: sumOf(line) + " conf.txt\n", "tools/gitleaks.mod": string(ownMod), "tools/gitleaks.sum": string(ownSum)}, map[string]string{"conf.txt": line + "\n"})
 	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+namesFile(t))
 	if code != 1 || !strings.Contains(out, "public-text ok") || !strings.Contains(out, "secrets refused") {
 		t.Errorf("a key on an allowed line must reach the secrets step and be refused: exit %d\nout %s\nerr %s", code, out, errb)
