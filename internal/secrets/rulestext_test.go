@@ -76,3 +76,40 @@ func TestAKeyShapedLineAlreadyInTheRulesFileIsNotScannedAgain(t *testing.T) {
 		t.Errorf("a secret added beside a key-shaped line already on main: exit %d, want 1 for the finding:\n%s", code, got)
 	}
 }
+
+// A match that starts on a line already in the base's copy and ends on a line the push adds is refused: the whole
+// pushed text is read, and a finding is dropped only when it lies wholly on lines the base already holds. Two
+// matches that span lines are tried: a TOML multi-line string and a PEM block, each opened and closed on main.
+//
+// What it costs when this fails: two pushes get a secret into the rules file, the first an opener with nothing in it
+// and the second the value.
+func TestAMatchThatSpansOldAndAddedLinesIsRefused(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaksInPush(t)
+	pem := strings.Repeat("MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj", 4)
+	for name, c := range map[string]struct{ open, body, shut string }{
+		"a toml multi-line string": {open: "api_key = '''", body: tokenForTest(t), shut: "'''"},
+		"a pem block":              {open: "# -----BEGIN RSA " + "PRIVATE KEY-----", body: "# " + pem, shut: "# -----END RSA " + "PRIVATE KEY-----"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := repo(t, map[string]string{"a.txt": "nothing here\n", ".gitleaks.toml": baseRules + c.open + "\n" + c.shut + "\n"})
+			config := filepath.Join(t.TempDir(), "gitleaks.toml")
+			if err := os.WriteFile(config, []byte(baseRules), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			scan := func() (int, string) {
+				code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--config", config, "--range", "HEAD~1..HEAD")
+				return code, out + errb
+			}
+			commit(t, dir, "a note", map[string]string{".gitleaks.toml": baseRules + c.open + "\n" + c.shut + "\n# a note\n"})
+			if code, got := scan(); code != 0 {
+				t.Errorf("a note added after an empty opener and closer: exit %d, want 0:\n%s", code, got)
+			}
+			commit(t, dir, "a value", map[string]string{".gitleaks.toml": baseRules + c.open + "\n" + c.body + "\n" + c.shut + "\n# a note\n"})
+			if code, got := scan(); code != 1 || !strings.Contains(got, "found a secret") {
+				t.Errorf("a value added between an opener and a closer already on main: exit %d, want 1 for the finding:\n%s", code, got)
+			}
+		})
+	}
+}

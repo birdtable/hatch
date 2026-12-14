@@ -2,6 +2,7 @@ package secrets
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -39,11 +40,12 @@ func (r rulesScan) run(ctx context.Context, passes []string, blobs []rulesChange
 			reason = "a copy of the pushed rules could not be removed: " + gitrun.Bare(err).Error()
 		}
 	}()
-	if reason := r.write(ctx, dir, blobs); reason != "" {
+	added, reason := r.write(ctx, dir, blobs)
+	if reason != "" {
 		return reason
 	}
 	for _, config := range passes {
-		if reason := r.pass(ctx, dir, config); reason != "" {
+		if reason := r.pass(ctx, dir, config, added); reason != "" {
 			return reason
 		}
 	}
@@ -60,10 +62,10 @@ type rulesChange struct {
 // zeroOID is the blob git names for a side that has no file.
 func zeroOID(oid string) bool { return strings.Trim(oid, "0") == "" }
 
-// added is the lines of body that no blob of olds holds. A line already in the base was accepted there, and
-// scanning it again would refuse a config for a key-shaped line it already names; a line a
-// push adds or changes is read whole.
-func (r rulesScan) added(ctx context.Context, body string, olds []string) (string, error) {
+// added is the numbers (from 1) of the lines of body that no blob of olds holds. A line already in the base was
+// accepted there, so a finding that lies wholly on such lines is no refusal; a line a push adds or changes is read
+// with the whole text around it, so a match that starts on an old line and ends on a new one is still found.
+func (r rulesScan) added(ctx context.Context, body string, olds []string) (map[int]bool, error) {
 	have := map[string]bool{}
 	for _, oid := range olds {
 		if zeroOID(oid) {
@@ -71,26 +73,28 @@ func (r rulesScan) added(ctx context.Context, body string, olds []string) (strin
 		}
 		old, err := r.g.Blob(ctx, r.top, oid)
 		if err != nil {
-			return "", fmt.Errorf("read blob %s: %w", oid, err)
+			return nil, fmt.Errorf("read blob %s: %w", oid, err)
 		}
 		for line := range strings.SplitSeq(old, "\n") {
 			have[line] = true
 		}
 	}
-	var out strings.Builder
+	out := map[int]bool{}
+	n := 0
 	for line := range strings.SplitSeq(body, "\n") {
+		n++
 		if !have[line] {
-			out.WriteString(line)
-			out.WriteByte('\n')
+			out[n] = true
 		}
 	}
-	return out.String(), nil
+	return out, nil
 }
 
-// write puts the added lines of each distinct change of blobs in dir as rules-N.txt, or says why it cannot be
-// scanned. The whole blob is still checked for a NUL byte and a loosened [extend].
-func (r rulesScan) write(ctx context.Context, dir string, blobs []rulesChange) string {
+// write puts the whole text of each distinct change of blobs in dir as rules-N.txt, and returns the added lines of
+// each file by its name, or says why it cannot be scanned. The blob is checked for a NUL byte and a loosened [extend].
+func (r rulesScan) write(ctx context.Context, dir string, blobs []rulesChange) (map[string]map[int]bool, string) {
 	seen := map[string]bool{}
+	lines := map[string]map[int]bool{}
 	for _, change := range blobs {
 		key := change.blob + " " + strings.Join(change.olds, " ")
 		if seen[key] {
@@ -99,54 +103,83 @@ func (r rulesScan) write(ctx context.Context, dir string, blobs []rulesChange) s
 		seen[key] = true
 		body, err := r.g.Blob(ctx, r.top, change.blob)
 		if err != nil {
-			return fmt.Sprintf("the pushed %s cannot be read: %v", rulesFile, gitrun.Bare(err))
+			return nil, fmt.Sprintf("the pushed %s cannot be read: %v", rulesFile, gitrun.Bare(err))
 		}
 		if strings.ContainsRune(body, 0) {
-			return fmt.Sprintf("the pushed %s holds a NUL byte, which gitleaks reads as a binary file and skips", rulesFile)
+			return nil, fmt.Sprintf("the pushed %s holds a NUL byte, which gitleaks reads as a binary file and skips", rulesFile)
 		}
 		if err := NoExtendPath([]byte(body)); err != nil {
-			return fmt.Sprintf("the pushed %s would loosen the rules of the push after it: %v", rulesFile, err)
+			return nil, fmt.Sprintf("the pushed %s would loosen the rules of the push after it: %v", rulesFile, err)
 		}
-		lines, err := r.added(ctx, body, change.olds)
+		add, err := r.added(ctx, body, change.olds)
 		if err != nil {
-			return fmt.Sprintf("the base's %s cannot be read: %v", rulesFile, gitrun.Bare(err))
+			return nil, fmt.Sprintf("the base's %s cannot be read: %v", rulesFile, gitrun.Bare(err))
 		}
-		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("rules-%d.txt", len(seen))), []byte(lines), 0o600); err != nil {
-			return "a copy of the pushed rules cannot be made: " + gitrun.Bare(err).Error()
+		name := fmt.Sprintf("rules-%d.txt", len(seen))
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			return nil, "a copy of the pushed rules cannot be made: " + gitrun.Bare(err).Error()
 		}
+		lines[name] = add
 	}
-	return ""
+	return lines, ""
 }
 
-// pass is one gitleaks run over dir with config.
-func (r rulesScan) pass(ctx context.Context, dir, config string) string {
+// finding is the part of a gitleaks JSON report that says where a match lies.
+type finding struct {
+	File               string
+	StartLine, EndLine int
+}
+
+// pass is one gitleaks run over dir with config. A finding that lies wholly on lines already in the base's copy
+// (added says which lines each file adds) is no refusal; any other finding, or a report that cannot be read, is.
+func (r rulesScan) pass(ctx context.Context, dir, config string, added map[string]map[int]bool) string {
 	abs, err := filepath.Abs(config)
 	if err != nil {
 		return "the config path cannot be resolved: " + gitrun.Bare(err).Error()
 	}
+	report := dir + "-report.json"
+	defer os.Remove(report)
 	res, err := proc.Run(ctx, proc.Cmd{
 		Path:      r.bin,
-		Args:      []string{"dir", "--no-banner", "--no-color", "--redact", "--verbose", "--exit-code", "1", "--ignore-gitleaks-allow", "--config", abs, dir},
+		Args:      []string{"dir", "--no-banner", "--no-color", "--redact", "--verbose", "--exit-code", "1", "--ignore-gitleaks-allow", "--report-format", "json", "--report-path", report, "--config", abs, dir},
 		Dir:       dir,
 		Env:       gitenv.Env(proc.Bare()),
 		Timeout:   r.timeout,
 		MaxOutput: maxOutput,
 		Drain:     2 * time.Second,
 	})
-	if _, werr := r.stdout.Write(res.Stdout); werr != nil {
-		return "the output of gitleaks cannot be written: " + werr.Error()
-	}
-	if _, werr := r.stderr.Write(res.Stderr); werr != nil {
-		return "the output of gitleaks cannot be written: " + werr.Error()
+	red := func(reason string) string {
+		if _, werr := r.stdout.Write(res.Stdout); werr != nil {
+			return "the output of gitleaks cannot be written: " + werr.Error()
+		}
+		if _, werr := r.stderr.Write(res.Stderr); werr != nil {
+			return "the output of gitleaks cannot be written: " + werr.Error()
+		}
+		return reason
 	}
 	if err != nil {
-		return "gitleaks did not run to its end over the pushed " + rulesFile + ": " + gitrun.Bare(err).Error()
-	}
-	if res.Code != 0 {
-		return fmt.Sprintf("gitleaks exited %d over the pushed %s: it found a secret in it, or failed", res.Code, rulesFile)
+		return red("gitleaks did not run to its end over the pushed " + rulesFile + ": " + gitrun.Bare(err).Error())
 	}
 	if errLine.Match(res.Stderr) || errLine.Match(res.Stdout) {
-		return "gitleaks logged an error and exited 0 over the pushed " + rulesFile + ", so what it read cannot be trusted"
+		return red("gitleaks logged an error over the pushed " + rulesFile + ", so what it read cannot be trusted")
+	}
+	raw, rerr := os.ReadFile(report)
+	var found []finding
+	if rerr != nil || json.Unmarshal(raw, &found) != nil {
+		return red("the report of gitleaks over the pushed " + rulesFile + " cannot be read, so what it found cannot be trusted")
+	}
+	if res.Code != 0 && len(found) == 0 {
+		return red(fmt.Sprintf("gitleaks exited %d over the pushed %s and reports no finding: it failed", res.Code, rulesFile))
+	}
+	for _, f := range found {
+		for n := f.StartLine; n <= f.EndLine; n++ {
+			if added[filepath.Base(f.File)][n] {
+				return red(fmt.Sprintf("gitleaks exited %d over the pushed %s: it found a secret in it, or failed", max(res.Code, 1), rulesFile))
+			}
+		}
+		if f.StartLine < 1 || f.EndLine < f.StartLine {
+			return red("gitleaks reported a finding in the pushed " + rulesFile + " with no line, so it cannot be told from an added one")
+		}
 	}
 	return ""
 }
