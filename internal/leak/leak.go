@@ -79,10 +79,11 @@ const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--se
        hatch leak --warm [--base-ref <ref>] [--timeout <duration>]
   --warm            check nothing: build the pinned gitleaks the secrets step would run, when go's cache lacks it
   --secrets-config  a file of the work tree, a slash path below its top, that the secrets step reads as its rules in
-                    place of the root .gitleaks.toml. As with hatch secrets --config, the file is read from the base
-                    ref, never the pushed copy: one that is a link, or under a link, or that the base ref holds as no
-                    regular file, is red, and so is one whose [extend] holds more than useDefault. A first push
-                    has no base ref and obeys no config of the push, so the flag does not change it.
+                    place of the root .gitleaks.toml. The file is read from the --base-ref
+                    ref for every range (never the pushed copy, nor the range's own base): one that is a link, or under a link,
+                    or that the ref holds as no regular file, or whose [extend] holds more than useDefault, or whose name holds
+                    gitleaks.toml, is exit 2. A first push has no base ref and obeys no config of the push, so the flag does not
+                    change it.
   --names-list-env  the variable that holds the absolute path of the private-names list. Required: a
                     variable that is unset, or a list that cannot be read, is exit 2. Nothing of the list prints.
   --base-ref        the ref a new branch is measured from (refs/remotes/origin/main by default)

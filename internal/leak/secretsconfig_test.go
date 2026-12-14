@@ -51,15 +51,15 @@ func TestTheSecretsConfigIsTheNamedFileOfTheTree(t *testing.T) {
 	t.Parallel()
 	dir, _ := secretsConfigRepo(t, map[string]*string{"gate/leaks.toml": new("[extend]\nuseDefault = true\n")}, map[string]*string{"a.txt": new("a\n")})
 	got, err := namedRunner(t, dir, "gate/leaks.toml").scanConfig(t.TempDir())
-	if want := filepath.Join(dir, "gate", "leaks.toml"); err != nil || got != want {
-		t.Errorf("the config is %q, %v; want %q", got, err, want)
+	if want := "named-secrets.toml"; err != nil || filepath.Base(got) != want {
+		t.Errorf("the config is %q, %v; want a file named %q", got, err, want)
 	}
 	first := namedRunner(t, dir, "gate/leaks.toml")
 	first.first = true
 	if got, err := first.scanConfig(t.TempDir()); err != nil || filepath.Base(got) != "gitleaks.toml" {
 		t.Errorf("a first push is read by its own rules, got %q, %v", got, err)
 	}
-	for _, bad := range []string{"/etc/x.toml", "../x.toml", "a/../x.toml", "./x.toml", "a//x.toml", "a\\x.toml", ".", ".."} {
+	for _, bad := range []string{"gitleaks.toml", "gate/Gitleaks.TOML", "a/my-gitleaks.toml", ".gitleaks.toml", "/etc/x.toml", "../x.toml", "a/../x.toml", "./x.toml", "a//x.toml", "a\\x.toml", ".", ".."} {
 		if secretsConfigProblem(bad) == "" {
 			t.Errorf("%q is taken as a path of the tree", bad)
 		}
@@ -72,7 +72,7 @@ func TestTheSecretsConfigIsTheNamedFileOfTheTree(t *testing.T) {
 }
 
 // A named file that the base holds none of, one that is a link or under one, and one whose base copy extends a path
-// are each red before gitleaks runs, as for hatch secrets --config.
+// are each an error before gitleaks runs (exit 2, as for the root file of a base that cannot be read), as for hatch secrets --config.
 //
 // What it costs when this fails: a push brings the rules of its own scan, or the scan reads another file.
 func TestANamedSecretsConfigThatIsALinkMissingOrExtendingIsRefused(t *testing.T) {
@@ -84,7 +84,7 @@ func TestANamedSecretsConfigThatIsALinkMissingOrExtendingIsRefused(t *testing.T)
 		want         string
 	}{
 		"not at the base":     {base: map[string]*string{"a.txt": new("a\n")}, pushed: map[string]*string{"gate/leaks.toml": new(good)}, want: "holds no regular file there"},
-		"extends a path":      {base: map[string]*string{"gate/leaks.toml": new("[extend]\npath = \"other.toml\"\n")}, pushed: map[string]*string{"a.txt": new("a\n")}, want: "extends a path"},
+		"extends a path":      {base: map[string]*string{"gate/leaks.toml": new("[extend]\npath = \"other.toml\"\n")}, pushed: map[string]*string{"a.txt": new("a\n")}, want: "is refused"},
 		"a link in the tree":  {base: map[string]*string{"gate/leaks.toml": new(good), "real.toml": new(good)}, pushed: map[string]*string{"a.txt": new("a\n")}, link: "gate/leaks.toml", target: "../real.toml", want: "is, or is under, a link"},
 		"a folder that links": {base: map[string]*string{"gate/leaks.toml": new(good), "elsewhere/leaks.toml": new(good)}, pushed: map[string]*string{"a.txt": new("a\n")}, link: "gate", target: "elsewhere", want: "is, or is under, a link"},
 	} {
@@ -98,7 +98,7 @@ func TestANamedSecretsConfigThatIsALinkMissingOrExtendingIsRefused(t *testing.T)
 			}
 		}
 		code, msg := namedRunner(t, dir, "gate/leaks.toml").scan(spans, filepath.Join(t.TempDir(), "gitleaks"))
-		if code != exitRefused || !strings.Contains(msg, c.want) {
+		if code != exitError || !strings.Contains(msg, c.want) {
 			t.Errorf("%s: exit %d, reason %q; want red naming %q", name, code, msg, c.want)
 		}
 	}
@@ -127,22 +127,54 @@ func TestTheSecretsConfigAppliesTheNamedRulesFromTheBase(t *testing.T) {
 		}
 		base[name] = new(string(pin))
 	}
-	run := func(pushed map[string]*string, args ...string) (int, string, string) {
-		dir, spans := secretsConfigRepo(t, base, pushed)
+	// run pushes the last of pushes on a branch, the earlier ones having been pushed before it: its range starts at the
+	// branch tip they leave, as for a branch already on the remote, while origin/main stays at base.
+	run := func(pushes []map[string]*string, args ...string) (int, string, string) {
+		dir, spans := secretsConfigRepo(t, base, pushes[0])
+		for _, files := range pushes[1:] {
+			for name, body := range files {
+				p := filepath.Join(dir, filepath.FromSlash(name))
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(*body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				git(t, dir, "add", "--", name)
+			}
+			git(t, dir, "commit", "-q", "-m", "push")
+			spans = []span{{base: spans[0].head, head: git(t, dir, "rev-parse", "HEAD")}}
+		}
 		var out, errb strings.Builder
 		environ := append(os.Environ(), RefsVar+"="+spans[0].head+":"+spans[0].base+":"+topic, "NAMES_FILE="+privateList(t, "zzqx-no-such-name"))
 		code := Run(context.Background(), dir, environ, append([]string{"--names-list-env", "NAMES_FILE"}, args...), &out, &errb)
 		return code, out.String(), errb.String()
 	}
+	refused := func(what string, pushes []map[string]*string, args ...string) {
+		t.Helper()
+		code, out, errb := run(pushes, args...)
+		if code != exitRefused || !strings.Contains(out, "secrets refused") {
+			t.Errorf("%s: exit %d, want the secrets step to refuse the key in src/key.txt\nout %s\nerr %s", what, code, out, errb)
+		}
+	}
+	const flag = "--secrets-config"
 	allowed := map[string]*string{"docs/key.txt": new(key)}
-	if code, out, errb := run(allowed, "--secrets-config", "gate/leaks.toml"); code != exitOK || !strings.Contains(out, "secrets ok") {
+	if code, out, errb := run([]map[string]*string{allowed}, flag, "gate/leaks.toml"); code != exitOK || !strings.Contains(out, "secrets ok") {
 		t.Errorf("a key the named rules allow: exit %d\nout %s\nerr %s", code, out, errb)
 	}
-	if code, out, errb := run(allowed); code != exitRefused || !strings.Contains(out+errb, "secrets") {
-		t.Errorf("the same push with no flag: exit %d, want a refusal\nout %s\nerr %s", code, out, errb)
+	if code, out, errb := run([]map[string]*string{allowed}); code != exitRefused || !strings.Contains(out, "secrets refused") {
+		t.Errorf("the same push with no flag: exit %d, want the secrets step to refuse\nout %s\nerr %s", code, out, errb)
 	}
-	widened := map[string]*string{"gate/leaks.toml": rules(".*"), "src/key.txt": new(key)}
-	if code, out, errb := run(widened, "--secrets-config", "gate/leaks.toml"); code != exitRefused || !strings.Contains(out+errb, "secrets") {
-		t.Errorf("a push that widens the named rules for its own key: exit %d, want a refusal\nout %s\nerr %s", code, out, errb)
+	// A change to the named file with nothing else in it is a push the base's rules pass: it is read from the base.
+	if code, out, errb := run([]map[string]*string{{"gate/leaks.toml": rules(".*")}}, flag, "gate/leaks.toml"); code != exitOK || !strings.Contains(out, "secrets ok") {
+		t.Errorf("a push that changes only the named file: exit %d\nout %s\nerr %s", code, out, errb)
 	}
+	secret := map[string]*string{"src/key.txt": new(key)}
+	// The named file is a file of the push like any other once the rules are a copy outside the tree: a key added to it is red.
+	if code, out, errb := run([]map[string]*string{{"gate/leaks.toml": new(*rules("docs/.*") + key)}}, flag, "gate/leaks.toml"); code != exitRefused || !strings.Contains(out, "secrets refused") {
+		t.Errorf("a key added to the named file: exit %d, want the secrets step to refuse\nout %s\nerr %s", code, out, errb)
+	}
+	refused("a push that widens the named rules for its own key", []map[string]*string{{"gate/leaks.toml": rules(".*"), "src/key.txt": new(key)}}, flag, "gate/leaks.toml")
+	// The branch's tip already holds a widened copy and origin/main's is not: the next push's key is still refused.
+	refused("a push after one that widened the named rules", []map[string]*string{{"gate/leaks.toml": rules(".*")}, secret}, flag, "gate/leaks.toml")
 }
