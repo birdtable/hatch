@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/birdtable/hatch/internal/gitrun"
 	"github.com/birdtable/hatch/internal/secrets"
@@ -111,10 +114,28 @@ const defaultsConfig = `[extend]
 useDefault = true
 `
 
+// secretsConfigProblem is why path is no value for --secrets-config, or "" for none named or a slash path of the
+// tree: not absolute, no .. or . part, no backslash or NUL byte.
+func secretsConfigProblem(p string) string {
+	if p == "" {
+		return ""
+	}
+	if strings.Contains(strings.ToLower(p), "gitleaks.toml") {
+		return "--secrets-config names a file whose name holds gitleaks.toml, which gitleaks's default allow-list skips unread: name it another way: " + strconv.Quote(p)
+	}
+	if strings.ContainsAny(p, "\\\x00") || strings.HasPrefix(p, "/") || path.Clean(p) != p || p == "." || p == ".." || strings.HasPrefix(p, "../") {
+		return "--secrets-config names a slash path below the work tree's top (no leading /, no . or .. part, no backslash): " + strconv.Quote(p)
+	}
+	return ""
+}
+
 // scanConfig writes the scan's config into dir and returns its path: the first-push rules, or the base ref's, or,
 // under AllowRulesVar with a base ref that holds none, the defaults.
 func (r *runner) scanConfig(dir string) (string, error) {
 	text := firstConfig
+	if !r.first && r.secretsConfig != "" {
+		return r.namedConfig(dir)
+	}
 	if !r.first {
 		p, err := r.baseConfig(dir)
 		if err != nil || p != "" || !r.rules {
@@ -125,6 +146,38 @@ func (r *runner) scanConfig(dir string) (string, error) {
 	p := filepath.Join(dir, "gitleaks.toml")
 	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
 		return "", err
+	}
+	return p, nil
+}
+
+// namedConfig writes the base ref's copy of the file --secrets-config names into dir and returns its path. As
+// baseConfig does for the root file, it is read from the ref's objects as a blob, whatever the span's own base is,
+// so a branch already on the remote cannot widen it in one push for the next to be scanned by. A name that is a link
+// or under one in the work tree, a ref that holds no regular file there, and an [extend] path are red.
+func (r *runner) namedConfig(dir string) (string, error) {
+	walk := r.top
+	for part := range strings.SplitSeq(r.secretsConfig, "/") {
+		walk = filepath.Join(walk, part)
+		if info, err := os.Lstat(walk); err != nil {
+			return "", fmt.Errorf("--secrets-config %s cannot be read: %w", r.secretsConfig, err)
+		} else if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("--secrets-config %s is, or is under, a link (%s): the rules are the base ref's own copy, and a link is never followed to another file", r.secretsConfig, part)
+		}
+	}
+	listing, err := r.git.Tree(r.ctx, r.top, r.baseRef, r.secretsConfig, false)
+	if err != nil || (!strings.HasPrefix(listing, "100644 blob ") && !strings.HasPrefix(listing, "100755 blob ")) {
+		return "", fmt.Errorf("--secrets-config %s: %s holds no regular file there, and the rules are the base ref's own copy, so a file a push adds, or turns into a link, is not read", r.secretsConfig, r.baseRef)
+	}
+	text, err := r.git.Blob(r.ctx, r.top, r.baseRef+":"+r.secretsConfig)
+	if err != nil {
+		return "", fmt.Errorf("--secrets-config %s: %s has a file there that cannot be read", r.secretsConfig, r.baseRef)
+	}
+	if err := secrets.NoExtendPath([]byte(text)); err != nil {
+		return "", fmt.Errorf("--secrets-config %s: %s has a file there that is refused: %w", r.secretsConfig, r.baseRef, err)
+	}
+	p := filepath.Join(dir, "named-secrets.toml")
+	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+		return "", fmt.Errorf("--secrets-config %s cannot be written: %w", r.secretsConfig, err)
 	}
 	return p, nil
 }

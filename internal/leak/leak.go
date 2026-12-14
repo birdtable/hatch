@@ -75,9 +75,15 @@ const AllowHooksVar = "HATCH_ALLOW_HOOKS"
 // AllowHooksVar, and neither stands for the other.
 const AllowRulesVar = "HATCH_ALLOW_LEAK_RULES"
 
-const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--timeout <duration>]
+const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--secrets-config <path>] [--timeout <duration>]
        hatch leak --warm [--base-ref <ref>] [--timeout <duration>]
   --warm            check nothing: build the pinned gitleaks the secrets step would run, when go's cache lacks it
+  --secrets-config  a file of the work tree, a slash path below its top, that the secrets step reads as its rules in
+                    place of the root .gitleaks.toml. The file is read from the --base-ref
+                    ref for every range (never the pushed copy, nor the range's own base): one that is a link, or under a link,
+                    or that the ref holds as no regular file, or whose [extend] holds more than useDefault, or whose name holds
+                    gitleaks.toml, is exit 2. A first push has no base ref and obeys no config of the push, so the flag does not
+                    change it.
   --names-list-env  the variable that holds the absolute path of the private-names list. Required: a
                     variable that is unset, or a list that cannot be read, is exit 2. Nothing of the list prints.
   --base-ref        the ref a new branch is measured from (refs/remotes/origin/main by default)
@@ -123,14 +129,15 @@ type runner struct {
 	top     string
 	environ []string
 	// onNames is set while the names step reads, so a binary file is read against the names list as well.
-	onNames bool
-	stdout  io.Writer
-	stderr  io.Writer
-	timeout time.Duration
-	baseRef string // the ref the gitleaks pin is read from: the armed one, never the pushed tree
-	first   bool   // a first push to an empty origin: no base ref, and the whole history is read
-	rules   bool   // AllowRulesVar is 1: the push may add or change the root .gitleaks.toml
-	exempt  struct {
+	onNames       bool
+	stdout        io.Writer
+	stderr        io.Writer
+	timeout       time.Duration
+	baseRef       string // the ref the gitleaks pin is read from: the armed one, never the pushed tree
+	secretsConfig string // --secrets-config: a file of the tree (slash path) the secrets step reads as its rules, from the base ref
+	first         bool   // a first push to an empty origin: no base ref, and the whole history is read
+	rules         bool   // AllowRulesVar is 1: the push may add or change the root .gitleaks.toml
+	exempt        struct {
 		read bool
 		list []exemption
 		err  error
@@ -147,14 +154,19 @@ type runner struct {
 func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr io.Writer) int {
 	fl := flag.NewFlagSet("leak", flag.ContinueOnError)
 	fl.SetOutput(io.Discard)
-	var listVar, baseRef string
+	var listVar, baseRef, secretsConfig string
 	timeout := 30 * time.Minute
 	fl.StringVar(&listVar, "names-list-env", "", "")
+	fl.StringVar(&secretsConfig, "secrets-config", "", "")
 	var warm bool
 	fl.BoolVar(&warm, "warm", false, "")
 	fl.StringVar(&baseRef, "base-ref", "refs/remotes/origin/main", "")
 	fl.DurationVar(&timeout, "timeout", timeout, "")
-	if err := fl.Parse(args); err != nil || fl.NArg() != 0 || (listVar == "" && !warm) || timeout <= 0 {
+	err := fl.Parse(args)
+	if reason := secretsConfigProblem(secretsConfig); err == nil && reason != "" {
+		err = errors.New(reason)
+	}
+	if err != nil || fl.NArg() != 0 || (listVar == "" && !warm) || timeout <= 0 {
 		if err == nil {
 			err = errors.New("--names-list-env is required, and --timeout more than zero, and no argument follows")
 		}
@@ -171,6 +183,7 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 		return fail("%v", err)
 	}
 	r := &runner{ctx: ctx, git: g, environ: environ, stdout: stdout, stderr: stderr, timeout: timeout, baseRef: baseRef, rules: value(environ, AllowRulesVar) == "1"}
+	r.secretsConfig = secretsConfig
 	if r.top, err = r.git.Top(ctx, dir); err != nil {
 		return fail("the work tree's top cannot be read: %v", gitrun.Bare(err))
 	}
