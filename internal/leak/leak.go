@@ -131,14 +131,10 @@ type runner struct {
 	first   bool   // a first push to an empty origin: no base ref, and the whole history is read
 	rules   bool   // AllowRulesVar is 1: the push may add or change the root .gitleaks.toml
 	exempt  struct {
-		read   bool
-		list   []exemption
-		err    error
-		pushed []exemption // the entries the push adds or changes whose blob exemptRead read clean
-		// places names each of pushed by its number in the pushed list, never its path: the path is in no public
-		// file yet, and may itself be a hit of a step that has not run.
-		places map[exemption]string
-	} // the base ref's exemptFile, read once for public-text and names, and the pushed entries read clean
+		read bool
+		list []exemption
+		err  error
+	} // the base ref's exemptFile, read once for public-text and names
 	lines struct {
 		read bool
 		list []lineEntry
@@ -568,12 +564,10 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 }
 
 // leftOut is a file whose content an exemption left unread: the exemption, and the place the note gives it,
-// its path, or its number in the diff when the path is itself a hit, as a hit's place is. An entry the push adds
-// or changes is named by its number in the pushed list alone, since its path is in no public file yet.
+// its path, or its number in the diff when the path is itself a hit, as a hit's place is.
 type leftOut struct {
-	e      exemption
-	place  string
-	pushed bool // the entry is the push's own, read clean by exemptRead, not the base ref's
+	e     exemption
+	place string
 }
 
 // leftOutNote names each file whose content an exemption left unread, by its place, with its blob id, or is ""
@@ -585,9 +579,6 @@ func leftOutNote(left []leftOut) string {
 	var parts []string
 	for _, l := range left {
 		part := l.place + " at blob " + l.e.blob
-		if l.pushed {
-			part += ", read clean in this push"
-		}
 		parts = append(parts, part)
 	}
 	return "; content left out by " + exemptFile + ": " + strings.Join(parts, ", ")
@@ -677,21 +668,13 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 		return 0, nil, nil, err
 	}
 	found = append(found, rawHits...)
-	base, err := r.exemptions()
-	if err != nil {
-		return 0, nil, nil, err
-	}
 	var left []leftOut
 	for _, e := range ex {
-		pushed := !slices.Contains(base, e)
 		place := c.where + e.path
-		switch i := slices.Index(files, e.path); {
-		case pushed:
-			place = c.where + r.exempt.places[e]
-		case i >= 0 && named[i]:
+		if i := slices.Index(files, e.path); i >= 0 && named[i] {
 			place = fmt.Sprintf("%sfile %d of the diff", c.where, i+1)
 		}
-		left = append(left, leftOut{e, place, pushed})
+		left = append(left, leftOut{e, place})
 	}
 	return len(files), found, left, nil
 }

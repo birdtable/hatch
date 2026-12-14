@@ -11,7 +11,6 @@ import (
 	"hash"
 	"io"
 	"slices"
-	"strings"
 
 	"github.com/birdtable/hatch/internal/gitrun"
 )
@@ -39,14 +38,12 @@ type pieceHit struct {
 	what         string
 }
 
-// exemptRead reads, before any other step, the blob of each entry of the pushed head's exemptFile that the base ref's
-// list does not hold as it is (a new path, or a path at another blob id), against patterns.json and the names list.
-// An entry whose blob reads clean, and whose blob id is the id its pushed file has, exempts that file in this push;
-// an entry already on the base ref is not read again. Anything else refuses the push, so the entry and its file land
-// only through a push whose hook read the file.
-func (r *runner) exemptRead(_ []span, head, list string) (int, string) {
-	base, err := r.exemptions()
-	if err != nil {
+// exemptRead reads, before any other step, the pushed head's exemptFile and refuses a push whose list is no regular
+// file or does not parse: once it lands it is the base ref's list, and one that cannot be read would stop every push
+// after it. What it lists counts only from the base ref: an entry the push adds or changes exempts nothing in that
+// push, so the file it names is read as usual, and the entry and its file land in the push after.
+func (r *runner) exemptRead(_ []span, head, _ string) (int, string) {
+	if _, err := r.exemptions(); err != nil {
 		return exitError, err.Error()
 	}
 	meta, err := r.entry(head, exemptFile)
@@ -68,102 +65,10 @@ func (r *runner) exemptRead(_ []span, head, list string) (int, string) {
 	if err != nil {
 		return exitError, fmt.Sprintf("the pushed %s cannot be read: %v", exemptFile, gitrun.Bare(err))
 	}
-	pushedList, err := parseExemptions(text, idLen)
-	if err != nil {
+	if _, err := parseExemptions(text, idLen); err != nil {
 		return exitRefused, fmt.Sprintf("the pushed %s is refused, as it would be as the base ref's, and every push after it: %v", exemptFile, err)
 	}
-	var pushed []exemption
-	for _, e := range pushedList {
-		if !slices.Contains(base, e) {
-			pushed = append(pushed, e)
-		}
-	}
-	if len(pushed) == 0 {
-		return exitOK, ", no entry of " + exemptFile + " is added or changed"
-	}
-	patterns, err := loadClasses(patternsJSON)
-	if err != nil {
-		return exitError, err.Error()
-	}
-	names, err := loadNames(list, r.top)
-	if err != nil {
-		return exitError, err.Error()
-	}
-	if err := overlapHolds(patterns, names); err != nil {
-		return exitError, err.Error()
-	}
-	// Each entry's place: its path, or its number in the pushed list when the path is itself a hit, which would
-	// print what the step refuses to print.
-	places := map[exemption]string{}
-	for _, e := range pushed {
-		n := slices.Index(pushedList, e) + 1
-		places[e] = e.path
-		for _, cs := range [][]class{patterns, names} {
-			hs, err := scan(cs, e.path)
-			if err != nil {
-				return exitError, err.Error()
-			}
-			if len(hs) > 0 {
-				places[e] = fmt.Sprintf("entry %d of the pushed %s", n, exemptFile)
-			}
-		}
-	}
-	var found []string
-	for _, e := range pushed {
-		meta, err := r.entry(head, e.path)
-		if err != nil {
-			return exitError, err.Error()
-		}
-		mode, kind, got, ok := splitEntry(meta)
-		if !ok || kind != "blob" || (mode != "100644" && mode != "100755") || got != e.blob {
-			found = append(found, places[e]+": the pushed file is not a regular file at the blob id its entry names")
-		}
-	}
-	if len(found) > 0 {
-		return exitRefused, fmt.Sprintf("%d entries name no pushed file at their blob id, so they exempt nothing:\n  %s", len(found), strings.Join(found, "\n  "))
-	}
-	pm, err := newMatcher(patterns, false)
-	if err != nil {
-		return exitError, err.Error()
-	}
-	nm, err := newMatcher(names, true)
-	if err != nil {
-		return exitError, err.Error()
-	}
-	// The whole read is bounded by --timeout, the hook's deadline: a read that passes it is exit 2, never a pass.
-	ctx, cancel := context.WithTimeoutCause(r.ctx, r.timeout, fmt.Errorf("--timeout %v passed", r.timeout))
-	defer cancel()
-	var notes []string
-	bad := 0
-	// One entry at a time: each read holds up to about twice blobCap, and no two run at once.
-	for _, e := range pushed {
-		rd, err := r.readBlob(ctx, e, idLen, []*matcher{pm, nm}, places[e], blobCap)
-		if err != nil {
-			return exitError, err.Error()
-		}
-		switch {
-		case rd.id != e.blob:
-			bad++
-			found = append(found, places[e]+": read as another blob than its entry names (the object store holds other bytes under its id)")
-		case len(rd.hits) > 0:
-			bad++
-			for _, h := range rd.hits {
-				found = append(found, fmt.Sprintf("%s, piece %d of %d: %d hits of %s", places[e], h.piece, rd.pieces, h.count, h.what))
-			}
-		default:
-			r.exempt.pushed = append(r.exempt.pushed, e)
-			if r.exempt.places == nil {
-				r.exempt.places = map[exemption]string{}
-			}
-			r.exempt.places[e] = fmt.Sprintf("entry %d of the pushed %s", slices.Index(pushedList, e)+1, exemptFile)
-			notes = append(notes, fmt.Sprintf("%s at blob %s read in %d pieces", places[e], e.blob, rd.pieces))
-		}
-	}
-	if len(found) > 0 {
-		r.exempt.pushed, r.exempt.places = nil, nil
-		return exitRefused, fmt.Sprintf("%d entries not read clean, none of their text printed, so they exempt nothing:\n  %s", bad, strings.Join(found, "\n  "))
-	}
-	return exitOK, ", " + strings.Join(notes, ", ")
+	return exitOK, fmt.Sprintf(", the pushed %s is well formed, and counts from the base ref alone", exemptFile)
 }
 
 // overlapHolds is an error when a pattern of either list, or a name, is not at least one byte shorter than

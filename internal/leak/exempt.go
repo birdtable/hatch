@@ -157,14 +157,13 @@ func badPath(p string) string {
 }
 
 // exempted is the exemptions whose path the change writes with exactly the exempted blob, at the change's head: the
-// base ref's, and the pushed entries exemptRead read clean. changed is the paths the change adds, changes or renames
+// base ref's alone. changed is the paths the change adds, changes or renames
 // to. A path whose file at head is any other blob, or no regular file, is read as usual.
 func (r *runner) exempted(c change, changed []string) ([]exemption, error) {
 	list, err := r.exemptions()
 	if err != nil {
 		return nil, err
 	}
-	list = append(slices.Clone(list), r.exempt.pushed...)
 	var out []exemption
 	for _, e := range list {
 		if !slices.Contains(changed, e.path) {
