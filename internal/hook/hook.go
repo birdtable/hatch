@@ -215,6 +215,13 @@ func parse(args []string) (call, error) {
 	if sep >= 0 {
 		line, c.task = line[:sep], line[sep+1:]
 	}
+	// git's own call, which a hook forwarding "$@" repeats: the remote's name and the url, bare, ahead of any flag.
+	// Only the first two arguments and only when neither starts with -, so a remote named like a flag stays a flag
+	// to the parser and is refused with the rest below.
+	var bare []string
+	for c.name == "pre-push" && len(bare) < 2 && len(line) > 0 && !strings.HasPrefix(line[0], "-") {
+		bare, line = append(bare, line[0]), line[1:]
+	}
 	fl := flag.NewFlagSet("hook", flag.ContinueOnError)
 	fl.SetOutput(io.Discard)
 	var remote, url, sources, keep string
@@ -236,15 +243,20 @@ func parse(args []string) (call, error) {
 	switch {
 	case c.name == "pre-commit" && fl.NArg() > 0:
 		return c, errors.New("pre-commit takes no argument")
-	case fl.NArg() > 0:
-		return c, errors.New(`pre-push takes no bare argument: git's remote and url are given as --remote="$1" --url="$2"`)
+	case fl.NArg() > 0 || len(bare) == 1:
+		return c, errors.New(`pre-push takes git's remote and url, both or neither: as its first two arguments, or as --remote="$1" --url="$2"`)
 	case strings.HasPrefix(remote, "-") || strings.HasPrefix(url, "-"):
 		return c, errors.New("--remote and --url are git's remote name and url, and one that starts with - is refused: rename the remote")
+	case len(bare) == 2 && (given["remote"] && remote != bare[0] || given["url"] && url != bare[1]):
+		return c, errors.New("--remote and --url differ from git's remote and url given as the first two arguments")
 	}
-	// The shim's line: nothing but git's two values, each in one argument, or nothing at all.
+	// The shim's line: nothing but git's two values, each in one argument or bare, or nothing at all.
 	if sep < 0 && c.name == "pre-push" && len(line) == len(given) &&
-		(len(given) == 0 || len(given) == 2 && given["remote"] && given["url"]) {
+		(len(given) == 0 && len(bare) != 1 || len(given) == 2 && given["remote"] && given["url"]) {
 		return shimCall(), nil
+	}
+	if len(bare) == 2 {
+		given["remote"], given["url"] = true, true
 	}
 	switch {
 	case len(c.task) == 0:
