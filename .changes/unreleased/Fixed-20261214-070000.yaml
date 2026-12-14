@@ -1,0 +1,3 @@
+kind: Fixed
+body: hatch secrets writes the report of gitleaks over a pushed root .gitleaks.toml in a private folder of its own, and a finding in a file that is not one of hatch's own copies of the rules is red.
+time: 2026-12-14T07:00:00.000000+00:00
