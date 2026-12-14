@@ -63,8 +63,8 @@ var (
 	private  = "zork" + "mid"
 )
 
-// An entry the push itself adds or changes, whose blob was not read clean, exempts nothing: the push is refused
-// and no step names the file as left out.
+// An entry the push itself adds or changes exempts nothing in that push: the list is read at the base ref alone,
+// so public-text refuses the file as it would with no entry, and no step names it as left out.
 //
 // What it costs when this fails: any push writes its own exemption and publishes what public-text refuses.
 func TestAPushedExemptionExemptsNothing(t *testing.T) {
@@ -81,8 +81,8 @@ func TestAPushedExemptionExemptsNothing(t *testing.T) {
 			t.Fatalf("%s: the blob id moved between repositories: %s, %s", name, id, got)
 		}
 		code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
-		if code != 1 || !strings.Contains(out, "exempt refused") || !strings.Contains(errb, "notes.txt, piece 1 of 1: 1 hits of a decision id") {
-			t.Errorf("%s: a pushed exemption not read clean must exempt nothing: exit %d\nout %s\nerr %s", name, code, out, errb)
+		if code != 1 || strings.Contains(out, "exempt refused") {
+			t.Errorf("%s: a pushed exemption must exempt nothing and leave the refusal to public-text: exit %d\nout %s\nerr %s", name, code, out, errb)
 		}
 		if strings.Contains(out, "public-text ok") {
 			t.Errorf("%s: public-text passed a file whose entry was not read clean:\n%s", name, out)
