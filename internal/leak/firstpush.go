@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/birdtable/hatch/internal/gitrun"
 	"github.com/birdtable/hatch/internal/secrets"
@@ -111,10 +114,27 @@ const defaultsConfig = `[extend]
 useDefault = true
 `
 
+// secretsConfigProblem is why path is no value for --secrets-config, or "" for none named or a slash path of the
+// tree: not absolute, no .. or . part, no backslash or NUL byte.
+func secretsConfigProblem(p string) string {
+	if p == "" {
+		return ""
+	}
+	if strings.ContainsAny(p, "\\\x00") || strings.HasPrefix(p, "/") || path.Clean(p) != p || p == "." || p == ".." || strings.HasPrefix(p, "../") {
+		return "--secrets-config names a slash path below the work tree's top (no leading /, no . or .. part, no backslash): " + strconv.Quote(p)
+	}
+	return ""
+}
+
 // scanConfig writes the scan's config into dir and returns its path: the first-push rules, or the base ref's, or,
 // under AllowRulesVar with a base ref that holds none, the defaults.
 func (r *runner) scanConfig(dir string) (string, error) {
 	text := firstConfig
+	if !r.first && r.secretsConfig != "" {
+		// Named in the tree: hatch secrets reads it from the base of each range, refusing a link, a base with no
+		// regular file there, and an [extend] path, as it does for its own --config.
+		return filepath.Join(r.top, filepath.FromSlash(r.secretsConfig)), nil
+	}
 	if !r.first {
 		p, err := r.baseConfig(dir)
 		if err != nil || p != "" || !r.rules {
