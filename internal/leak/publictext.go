@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -206,70 +207,134 @@ func unquote(p string) string {
 // new file, and in the paths it adds, changes or renames to, as check.mjs's scanDiff is. files are the
 // paths in the diff's order.
 func scanDiff(classes []class, diff string) (files []string, hits []placed, err error) {
-	file, next, olds, news := -1, 0, 0, 0
-	begin := func(path string) error {
-		if file != -1 && files[file] == path {
-			return nil
+	return scanDiffAllowing(classes, diff, nil)
+}
+
+// scanAdded is the hits in one added line of path, less its email-class hits when allow says true for it.
+func scanAdded(classes []class, path, line string, allow func(path, line string) bool) ([]hit, error) {
+	hs, err := scan(classes, line)
+	if err != nil {
+		return nil, err
+	}
+	isEmail := func(h hit) bool { return h.cls.name == emailClass }
+	if allow != nil && slices.ContainsFunc(hs, isEmail) && allow(path, line) {
+		hs = slices.DeleteFunc(hs, isEmail)
+	}
+	return hs, nil
+}
+
+// diffScan is the state of one pass over a diff written with --unified=0.
+type diffScan struct {
+	classes    []class
+	allow      func(path, line string) bool
+	files      []string
+	hits       []placed
+	file, next int
+	olds, news int
+}
+
+// begin starts a file: its path is scanned as a name, once for each run of lines under one path.
+func (d *diffScan) begin(path string) error {
+	if d.file != -1 && d.files[d.file] == path {
+		return nil
+	}
+	d.files = append(d.files, path)
+	d.file = len(d.files) - 1
+	hs, err := scan(d.classes, path)
+	for _, h := range hs {
+		d.hits = append(d.hits, placed{d.file, 0, h.cls})
+	}
+	return err
+}
+
+// body reads one line inside a hunk.
+func (d *diffScan) body(raw string) error {
+	switch {
+	case strings.HasPrefix(raw, "+") && d.news > 0:
+		hs, err := scanAdded(d.classes, d.files[d.file], raw[1:], d.allow)
+		if err != nil {
+			return err
 		}
-		files = append(files, path)
-		file = len(files) - 1
-		hs, err := scan(classes, path)
 		for _, h := range hs {
-			hits = append(hits, placed{file, 0, h.cls})
+			d.hits = append(d.hits, placed{d.file, d.next, h.cls})
 		}
+		d.next++
+		d.news--
+	case strings.HasPrefix(raw, "-") && d.olds > 0:
+		d.olds--
+	case !strings.HasPrefix(raw, `\`):
+		return errors.New("the diff has a hunk shorter than its header says")
+	}
+	return nil
+}
+
+// hunk reads a hunk header.
+func (d *diffScan) hunk(raw string) error {
+	m := hunkRe.FindStringSubmatch(raw)
+	if m == nil {
+		return errors.New("the diff has a hunk header this check cannot read")
+	}
+	var err error
+	if d.olds, err = hunkCount(m[1]); err != nil {
 		return err
 	}
+	if d.news, err = hunkCount(m[3]); err != nil {
+		return err
+	}
+	if d.next, err = strconv.Atoi(m[2]); err != nil {
+		return fmt.Errorf("the diff has a hunk header this check cannot read: %w", err)
+	}
+	return nil
+}
+
+// hunkCount is the line count a hunk header gives, which is 1 when the header leaves it out.
+func hunkCount(s string) (int, error) {
+	if s == "" {
+		return 1, nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, fmt.Errorf("the diff has a hunk header this check cannot read: %w", err)
+	}
+	return n, nil
+}
+
+// header reads one line outside a hunk.
+func (d *diffScan) header(raw string) error {
+	switch {
+	case strings.HasPrefix(raw, "diff --git "):
+		d.file = -1
+	case strings.HasPrefix(raw, "rename to "):
+		return d.begin(unquote(strings.TrimPrefix(raw, "rename to ")))
+	case strings.HasPrefix(raw, "+++ "):
+		if p := unquote(raw[4:]); p != "/dev/null" {
+			return d.begin(strings.TrimPrefix(p, "b/"))
+		}
+	case strings.HasPrefix(raw, "@@ "):
+		return d.hunk(raw)
+	}
+	return nil
+}
+
+// scanDiffAllowing is scanDiff, except that a line added to a file for which allow says true has its email-class
+// hits dropped: lineFile's entries, and no other class, no other line. The line allow is given is as scan reads it,
+// without its line ending.
+func scanDiffAllowing(classes []class, diff string, allow func(path, line string) bool) (files []string, hits []placed, err error) {
+	d := &diffScan{classes: classes, allow: allow, file: -1}
 	sc := bufio.NewScanner(strings.NewReader(diff))
 	sc.Buffer(nil, 1<<30)
 	for sc.Scan() {
-		raw := sc.Text()
-		if olds+news > 0 {
-			switch {
-			case strings.HasPrefix(raw, "+") && news > 0:
-				hs, err := scan(classes, raw[1:])
-				if err != nil {
-					return nil, nil, err
-				}
-				for _, h := range hs {
-					hits = append(hits, placed{file, next, h.cls})
-				}
-				next++
-				news--
-			case strings.HasPrefix(raw, "-") && olds > 0:
-				olds--
-			case !strings.HasPrefix(raw, `\`):
-				return nil, nil, errors.New("the diff has a hunk shorter than its header says")
-			}
-			continue
+		if d.olds+d.news > 0 {
+			err = d.body(sc.Text())
+		} else {
+			err = d.header(sc.Text())
 		}
-		switch {
-		case strings.HasPrefix(raw, "diff --git "):
-			file = -1
-		case strings.HasPrefix(raw, "rename to "):
-			if err := begin(unquote(strings.TrimPrefix(raw, "rename to "))); err != nil {
-				return nil, nil, err
-			}
-		case strings.HasPrefix(raw, "+++ "):
-			p := unquote(raw[4:])
-			if p != "/dev/null" {
-				if err := begin(strings.TrimPrefix(p, "b/")); err != nil {
-					return nil, nil, err
-				}
-			}
-		case strings.HasPrefix(raw, "@@ "):
-			m := hunkRe.FindStringSubmatch(raw)
-			if m == nil {
-				return nil, nil, errors.New("the diff has a hunk header this check cannot read")
-			}
-			olds, news = 1, 1
-			if m[1] != "" {
-				olds, _ = strconv.Atoi(m[1])
-			}
-			if m[3] != "" {
-				news, _ = strconv.Atoi(m[3])
-			}
-			next, _ = strconv.Atoi(m[2])
+		if err != nil {
+			return nil, nil, err
 		}
 	}
-	return files, hits, sc.Err()
+	if err := sc.Err(); err != nil {
+		return nil, nil, fmt.Errorf("reading the diff: %w", err)
+	}
+	return d.files, d.hits, nil
 }
