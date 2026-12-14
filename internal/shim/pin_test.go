@@ -119,6 +119,7 @@ func TestTheShimRunsAPinThatIsMainsOrAnUpgradeTheCheckSumDatabaseVouchesFor(t *t
 	granted := map[string]bool{
 		"a pin older than main's": true, "a sum changed from main's": true, "a sum altered for a newer version": true,
 		"the same, with GONOSUMDB set": true, "the same, with GOFLAGS=-insecure": true,
+		"an exclude above an older require": true, "a toolchain line": true, "hatch required twice": true,
 		"a first push, with no origin/main": true, "a main that holds no pin": true,
 	}
 	for name, c := range map[string]struct {
@@ -135,6 +136,9 @@ func TestTheShimRunsAPinThatIsMainsOrAnUpgradeTheCheckSumDatabaseVouchesFor(t *t
 		"a sum altered for a newer version": {mod(old), "a\n", mod(upper), bad, true, "", "checksum the public database gives"},
 		"the same, with GONOSUMDB set":      {mod(old), "a\n", mod(upper), bad, true, "GONOSUMDB=*", "checksum the public database gives"},
 		"the same, with GOFLAGS=-insecure":  {mod(old), "a\n", mod(upper), bad, true, "GOFLAGS=-insecure", "checksum the public database gives"},
+		"an exclude above an older require": {mod(upper), "a\n", "exclude github.com/birdtable/hatch v0.19.5\n" + mod(old), "a\n", true, "", "directive"},
+		"a toolchain line":                  {mod(old), "a\n", mod(upper) + "toolchain go1.99.0\n", "a\n", true, "", "directive"},
+		"hatch required twice":              {mod(old), "a\n", mod(upper) + "require github.com/birdtable/hatch " + old + "\n", "a\n", true, "", "more than once"},
 		"a first push, with no origin/main": {mod(upper), "a\n", mod(upper), "a\n", false, "", "origin/main"},
 		"a main that holds no pin":          {"", "", mod(upper), "a\n", true, "", "origin/main"},
 	} {
