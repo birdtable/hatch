@@ -141,6 +141,7 @@ func TestTheShimsPushRunsTheChecksAtTheTop(t *testing.T) {
 //
 // What it costs when this fails: a library whose hook forwards "$@", as each library's old hook did, cannot push.
 func TestAPositionalRemoteAndUrlRunThePushCheckAsTheFlagsDo(t *testing.T) {
+	t.Parallel()
 	const url = "https://example.invalid/r.git"
 	for name, git := range map[string][]string{
 		"bare":                      {"origin", url},
@@ -164,6 +165,7 @@ func TestAPositionalRemoteAndUrlRunThePushCheckAsTheFlagsDo(t *testing.T) {
 //
 // What it costs when this fails: a remote named like a flag, or a url the flags did not give, reaches the check.
 func TestABareRemoteAndUrlThatAreWrongRunNothing(t *testing.T) {
+	t.Parallel()
 	for name, git := range map[string][]string{
 		"one":          {"origin"},
 		"three":        {"origin", "u", "v"},
