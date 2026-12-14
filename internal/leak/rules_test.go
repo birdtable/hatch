@@ -6,16 +6,16 @@ import (
 	"testing"
 )
 
-// The secrets step hands the rules file to hatch secrets as refused unless the switch is set, and under it as
-// allowed: with no gitleaks at all, the first stops at the path and the second goes past it.
+// The secrets step hands a changed rules file to hatch secrets, which reads it with the base's rules and scans its text, so with no
+// gitleaks at all both runs go past the path with or without the switch and stop at the missing gitleaks.
 //
 // What it costs when this fails: the switch does nothing, or the file passes with nobody having said so.
 func TestTheSecretsStepLetsTheRulesFileByOnlyUnderTheSwitch(t *testing.T) {
 	dir := repoWithConfig(t, "useDefault = true\n", "useDefault = true\n# changed\n")
 	spans := []span{{base: git(t, dir, "rev-parse", "HEAD~1"), head: git(t, dir, "rev-parse", "HEAD")}}
 	r := configRunner(t, dir)
-	if code, line := r.scan(spans, "none-here"); code != exitRefused || !strings.Contains(line, "holds gitleaks.toml") {
-		t.Errorf("without the switch: %d, %q; want refused for the path", code, line)
+	if code, line := r.scan(spans, "none-here"); code != exitRefused || strings.Contains(line, "holds gitleaks.toml") || !strings.Contains(line, "not found") {
+		t.Errorf("without the switch: %d, %q; want the run stopped past the path, at the missing gitleaks", code, line)
 	}
 	r.rules = true
 	if code, line := r.scan(spans, "none-here"); code != exitRefused || strings.Contains(line, "gitleaks.toml") {

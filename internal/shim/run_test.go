@@ -135,7 +135,7 @@ func TestTheShimRunsThePinnedToolAndRefusesWhatWouldStandInForIt(t *testing.T) {
 		"require (\n\tgithub.com/birdtable/hatch v0.14.0\n\tgithub.com/birdtable/go-proc v0.24.0 // indirect\n" +
 		"\tgithub.com/power-devops/perfstat v0.0.0-20260805114148-88456608a4f6 // not birdtable/x main\n)\n"
 	// The pin is origin/main's own, so the shim's own lines are all that can refuse it.
-	code, out = attempt(repo(Text, map[string]string{"go.mod": "module example.com/lib\n\ngo 1.24\n", PinPath: passes}), "push", "origin", "main")
+	code, out = attempt(repo(Text, map[string]string{"go.mod": "module example.com/lib\n\ngo 1.24\n", PinPath: passes, "tools/hatch.sum": ""}), "push", "origin", "main")
 	if code == 0 || strings.Contains(out, "pre-push: refused:") {
 		t.Errorf("a pin of releases with no replace: want go's own refusal with no sum, not the shim's (exit %d):\n%s", code, out)
 	}

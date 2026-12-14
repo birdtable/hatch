@@ -103,13 +103,7 @@ func baseBlob(ctx context.Context, g gitrun.Git, top, base, config string) (body
 	}
 	// The path is read as named, from the top: the top itself may be reached through a link, and nothing
 	// between it and the config may be one, or the base's file at that name is not the file the scan means.
-	rel, here := "", ""
-	for _, root := range []string{top, trunk} {
-		if r, err := filepath.Rel(root, abs); err == nil && r != "." && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) {
-			rel, here = r, root
-			break
-		}
-	}
+	rel, here := workTreeRel(abs, top, trunk)
 	if rel == "" {
 		return "", fmt.Sprintf("--config %s is in the work tree, but its place there cannot be told, so the base's copy cannot be read", config)
 	}
@@ -134,4 +128,27 @@ func baseBlob(ctx context.Context, g gitrun.Git, top, base, config string) (body
 		return "", fmt.Sprintf("--config %q is in the work tree, and the base %s holds no such file: a range or a staged change reads the rules of its base alone, so a config it adds is not read", filepath.ToSlash(rel), base)
 	}
 	return body, ""
+}
+
+// workTreeRel is abs as a path below the work tree, and the folder it is taken from: the shortest folder above abs
+// that is top, trunk (top with its links resolved), or a spelling of it through links above the work tree, as
+// /var is for /private/var on a Mac. Nothing below that folder is resolved, so a link in the path is still seen.
+func workTreeRel(abs, top, trunk string) (rel, here string) {
+	var above []string
+	for p := abs; ; p = filepath.Dir(p) {
+		above = append(above, p)
+		if filepath.Dir(p) == p {
+			break
+		}
+	}
+	for i := len(above) - 1; i > 0; i-- {
+		p := above[i]
+		if resolved, err := filepath.EvalSymlinks(p); p != top && p != trunk && (err != nil || resolved != trunk) {
+			continue
+		}
+		if r, err := filepath.Rel(p, abs); err == nil && r != "." && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+			return r, p
+		}
+	}
+	return "", ""
 }

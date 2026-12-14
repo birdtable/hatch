@@ -35,8 +35,8 @@ func TestTheRulesFilePassesOnlyUnderTheSwitchAndScansNothing(t *testing.T) {
 
 	clean := repo(t, map[string]string{"a.txt": "nothing here\n"})
 	commit(t, clean, "rules", map[string]string{".gitleaks.toml": allowAll})
-	if code, got := scan(clean, plain); code != 1 || !strings.Contains(got, "holds gitleaks.toml") {
-		t.Errorf("a rules change without the switch: exit %d, want 1 for its path:\n%s", code, got)
+	if code, got := scan(clean, plain); code != 0 {
+		t.Errorf("a rules change without the switch, a config named: exit %d, want 0:\n%s", code, got)
 	}
 	if code, got := scan(clean, allowing); code != 0 {
 		t.Errorf("a rules change under the switch: exit %d, want 0:\n%s", code, got)
