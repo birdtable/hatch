@@ -163,21 +163,18 @@ func TestAMalformedLineEntryIsExit2(t *testing.T) {
 	}
 }
 
-// An entry the push itself adds counts in that push, and its report says so by entry number, never by path or text,
-// so a push cannot allow its own lines without the line saying it did.
+// An entry the push itself adds allows nothing in that push: the list is read at the base ref alone, so a push
+// that adds an address to .hatch-exempt-email together with text that uses it is refused, and the same entry already
+// on the base ref passes (TestAListedLineWithAnAddressPasses).
 //
-// What it costs when this fails: a push allows its own address lines and the run says nothing of it.
-func TestAPushedLineEntryIsShownInItsOwnReport(t *testing.T) {
+// What it costs when this fails: a push allows its own address lines in the same push that adds them.
+func TestAPushedLineEntryAllowsNothingInItsOwnPush(t *testing.T) {
 	t.Parallel()
 	text, line := licence(anAddress())
 	dir, refs := exemptRepo(t, nil, map[string]string{"NOTICES.md": text, emailLines: sumOf(line) + " NOTICES.md\n"})
 	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
-	if !strings.Contains(out, "public-text ok") || !strings.Contains(out, "names ok") {
-		t.Fatalf("a pushed entry counts in its own push: exit %d\nout %s\nerr %s", code, out, errb)
-	}
-	note := lineOf(out, "public-text ok")
-	if !strings.Contains(note, "entry 1 of the pushed "+emailLines) {
-		t.Errorf("the report must name the pushed entry:\n%s", out)
+	if code != 1 || strings.Contains(out, "public-text ok") {
+		t.Fatalf("a pushed entry must allow nothing in its own push: exit %d\nout %s\nerr %s", code, out, errb)
 	}
 	if strings.Contains(out+errb, anAddress()) {
 		t.Errorf("the run printed the address:\n%s%s", out, errb)
