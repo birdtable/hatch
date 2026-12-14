@@ -10,7 +10,7 @@ import (
 )
 
 // patchCount is the count of commits as the patch gave it, which rangeCount no longer reads: a commit counts at its
-// first hunk of a file that is not deleted. It is the oracle the streamed count is held to.
+// first hunk of a file that is not deleted. It is the oracle the count is held to.
 func patchCount(ctx context.Context, t *testing.T, g gitrun.Git, top, rng string) int {
 	t.Helper()
 	g.MaxOutput = 64 << 20
@@ -35,13 +35,13 @@ func patchCount(ctx context.Context, t *testing.T, g gitrun.Git, top, rng string
 	return n
 }
 
-// The count of a range, read as a stream with no cap on what git prints, is the count the patch gives, for every
+// The count of a range, read from git's file lines, is the count the patch gives, for every
 // kind of change secrets counts or leaves out: text, a binary read as text, a rename, a delete, lines only removed,
 // a mode change, an empty file, and a merge.
 //
 // What it costs when this fails: the count differs from gitleaks's, so a range that gitleaks scanned in full is
 // red, or one it skipped is green.
-func TestTheStreamedCountIsThePatchCountForEveryKindOfChange(t *testing.T) {
+func TestTheCountFromFileLinesIsThePatchCountForEveryKindOfChange(t *testing.T) {
 	t.Parallel()
 	body := strings.Repeat("a line of text\n", 20)
 	dir := repo(t, map[string]string{"a.txt": body})
@@ -68,34 +68,37 @@ func TestTheStreamedCountIsThePatchCountForEveryKindOfChange(t *testing.T) {
 	gitT(t, dir, "merge", "-q", "--no-ff", "-m", "a merge", "side")
 	for _, rng := range []string{"HEAD~1..HEAD", "HEAD~3..HEAD", "HEAD~6..HEAD", "HEAD~8..HEAD", "HEAD~9..HEAD"} {
 		want := patchCount(t.Context(), t, g, dir, rng)
-		got, err := rangeCount(t.Context(), g, dir, emptyTreeSHA1, rng)
+		got, err := rangeCount(t.Context(), g, dir, emptyTreeSHA1, rng, maxRaw)
 		if err != nil || got != want {
-			t.Errorf("%s: streamed count %d, %v; the patch gives %d", rng, got, err, want)
+			t.Errorf("%s: count %d, %v; the patch gives %d", rng, got, err, want)
 		}
 	}
 }
 
-// The count has no ceiling to name: a range whose patch is far larger than the old 1 GiB cap would need is counted
-// from what git prints per file, so a repository's size never makes the count red. Here a range of 200 files of
-// about a megabyte each, 200 MB of patch, is counted exactly with no bound given.
+// A range whose file lines are past the bound is red, naming the bound and what was read, however small the
+// files are; the same range is counted when the bound is its own size. The bound is on the lines git prints for
+// the files, never on their text.
 //
-// What it costs when this fails: a push of a large vendored tree is red for its size alone.
-func TestARangeWithALargePatchIsCountedWithNoBound(t *testing.T) {
+// What it costs when this fails: a count of part of the lines is taken for the whole, or a refusal does not say
+// which limit a repository met.
+func TestARangePastTheBoundOfFileLinesIsRedByName(t *testing.T) {
 	t.Parallel()
-	dir := repo(t, map[string]string{"seed.txt": "seed\n"})
 	files := map[string]string{}
-	chunk := strings.Repeat("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\n", 1<<14)
-	for i := range 200 {
-		files["big/"+strings.Repeat("x", 1)+string(rune('a'+i%26))+strings.Repeat("y", i/26)+".txt"] = chunk
+	for i := range 50 {
+		files["f"+strings.Repeat("y", i)+".txt"] = "a line\n"
 	}
-	commit(t, dir, "a large add", files)
-	commit(t, dir, "a small one", map[string]string{"small.txt": "small\n"})
+	dir := repo(t, map[string]string{"seed.txt": "seed\n"})
+	commit(t, dir, "fifty files", files)
 	g, err := gitrun.Open(gitTimeout, 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := rangeCount(t.Context(), g, dir, emptyTreeSHA1, "HEAD~2..HEAD")
-	if err != nil || got != 2 {
-		t.Fatalf("a large patch: %d commits, %v, want 2", got, err)
+	got, err := rangeCount(t.Context(), g, dir, emptyTreeSHA1, "HEAD~1..HEAD", maxRaw)
+	if err != nil || got != 1 {
+		t.Fatalf("inside the bound: %d commits, %v, want 1", got, err)
+	}
+	got, err = rangeCount(t.Context(), g, dir, emptyTreeSHA1, "HEAD~1..HEAD", 500)
+	if err == nil || got != 0 || !strings.Contains(err.Error(), "of at most 500") {
+		t.Fatalf("past the bound: %d commits, %v, want an error naming the bound", got, err)
 	}
 }

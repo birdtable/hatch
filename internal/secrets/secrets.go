@@ -145,8 +145,8 @@ A --config outside the work tree is read for its [extend] path only, relative to
 gitleaks reads it: a file of the tree it leads to is held as an in-tree config is. One whose [extend]
 path is not a plain quoted string on one line, or that spells a key with an escape, is red.
 gitleaks's default allow-list still skips that file's own text, so a secret written in it is not found.
-Any mode but --all reads at most 1 GiB of git's patch to count commits,
-and is red past that, naming the bound and what it read. A shallow clone and a grafts file are
+Any mode but --all reads at most 256 MiB of git's file lines (about 100 bytes for each file a commit
+changes, whatever the size of the file) to count commits, and is red past that, naming the bound and what it read. A shallow clone and a grafts file are
 red, since git then shows a history other than the one it holds.
 
 It runs gitleaks, with --redact, over what the mode names, and is green only when gitleaks ran,
@@ -340,7 +340,7 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 	}
 	want := 0
 	if !all {
-		if want, err = rangeCount(ctx, g, top, attrs, rng); err != nil {
+		if want, err = rangeCount(ctx, g, top, attrs, rng, maxRaw); err != nil {
 			return red("%v", err)
 		}
 	}
@@ -865,11 +865,11 @@ func callerIndex(ctx context.Context, g gitrun.Git, top string) string {
 // deleted and has another blob after the change than before, which is what a hunk of a file is. Every file is
 // read as text (--text), so no binary file hides a change, and the attributes are the empty tree's, so none
 // turns a file's diff off. A gitleaks bump can move this set, and the real-gitleaks test shows it.
-func rangeCount(ctx context.Context, g gitrun.Git, top, tree, rng string) (int, error) {
-	g.MaxOutput = maxRaw
+func rangeCount(ctx context.Context, g gitrun.Git, top, tree, rng string, limit int) (int, error) {
+	g.MaxOutput = limit
 	res, err := g.Run(ctx, top, "--attr-source="+tree, "log", binaryAsText, mergeDiffs, noRenames, "--raw", "--no-abbrev", "--no-color", "--no-ext-diff", "--no-textconv", "--format=commit %H", rng)
 	if err != nil {
-		return 0, fmt.Errorf("git could not count the commits of the range (read %d bytes of git's file lines, of at most %d): %w", len(res.Stdout), maxRaw, gitrun.Bare(err))
+		return 0, fmt.Errorf("git could not count the commits of the range (read %d bytes of git's file lines, of at most %d): %w", len(res.Stdout), limit, gitrun.Bare(err))
 	}
 	if res.Code != 0 {
 		return 0, errors.New("git could not read the range: name <base>..<head> as git knows them")
@@ -894,7 +894,8 @@ func rangeCount(ctx context.Context, g gitrun.Git, top, tree, rng string) (int, 
 }
 
 // changesText is whether a raw line, ":<mode> <mode> <old> <new> <status>\t<path>", is a file whose text a
-// patch shows: not deleted, a blob that differs, and not a file added empty.
+// patch shows: not deleted, a blob that differs, and not a file added empty. A type change (a file made
+// a link) is a blob that differs, and counts, as the patch does.
 func changesText(line []byte) bool {
 	head, _, _ := bytes.Cut(line, []byte("\t"))
 	f := bytes.Fields(head)

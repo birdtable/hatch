@@ -21,7 +21,7 @@ func TestARangeOfOneTextCommitIsCountedFromTheFileLines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := rangeCount(context.Background(), g, dir, emptyTreeSHA1, "HEAD")
+	n, err := rangeCount(context.Background(), g, dir, emptyTreeSHA1, "HEAD", maxRaw)
 	if err != nil || n != 1 {
 		t.Fatalf("%d commits, %v, want 1", n, err)
 	}
