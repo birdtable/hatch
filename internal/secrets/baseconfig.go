@@ -97,10 +97,19 @@ func baseBlob(ctx context.Context, g gitrun.Git, top, base, config string) (body
 	if err != nil {
 		return "", "the config path cannot be resolved: " + gitrun.Bare(err).Error()
 	}
-	end, err := filepath.EvalSymlinks(abs)
+	info, err := os.Lstat(abs)
 	if err != nil {
 		return "", fmt.Sprintf("--config %s cannot be read: %v", config, gitrun.Bare(err))
 	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Sprintf("--config %s is a link: a range or a staged change reads the base's own copy of the rules, and never follows a link to another file", config)
+	}
+	// The folder is resolved, the last name never.
+	folder, err := filepath.EvalSymlinks(filepath.Dir(abs))
+	if err != nil {
+		return "", fmt.Sprintf("--config %s cannot be read: %v", config, gitrun.Bare(err))
+	}
+	end := filepath.Join(folder, filepath.Base(abs))
 	trunk, err := filepath.EvalSymlinks(top)
 	if err != nil {
 		return "", fmt.Sprintf("the work tree cannot be read: %v", gitrun.Bare(err))
@@ -111,6 +120,10 @@ func baseBlob(ctx context.Context, g gitrun.Git, top, base, config string) (body
 	}
 	if base == "" {
 		return "", fmt.Sprintf("--config %q is in the work tree, and what is scanned has no base that holds it: a range or a staged change reads the rules of its base alone", filepath.ToSlash(rel))
+	}
+	listing, err := g.Tree(ctx, top, base, filepath.ToSlash(rel), false)
+	if err != nil || !(strings.HasPrefix(listing, "100644 blob ") || strings.HasPrefix(listing, "100755 blob ")) {
+		return "", fmt.Sprintf("--config %q is in the work tree, and the base %s holds no regular file there: a range or a staged change reads the rules of its base alone, so a config it adds, or turns into a link, is not read", filepath.ToSlash(rel), base)
 	}
 	body, err = g.Blob(ctx, top, base+":"+filepath.ToSlash(rel))
 	if err != nil {
