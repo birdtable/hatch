@@ -21,6 +21,9 @@ import (
 // no origin/main and a main that holds no pin are refused before go runs, HATCH_ALLOW_HOOKS=1 passes none of them, and
 // a newer release whose sum lines are the database's passes.
 //
+// It needs the network and proxy.golang.org: it plants real hatch releases and asks the public database, which the shim
+// itself does, so no local proxy can stand in. With no network it fails, by this name, and does not skip.
+//
 // What it costs when this fails: a branch pins an older hatch that lacks a check, or a hatch the database never
 // vouched for, and the push is judged by it.
 func TestTheShimRunsAPinThatIsMainsOrAnUpgradeTheCheckSumDatabaseVouchesFor(t *testing.T) {
