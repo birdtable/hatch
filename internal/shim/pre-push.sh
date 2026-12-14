@@ -17,7 +17,10 @@ fi
 if [ "$HATCH_ALLOW_HOOKS" != 1 ]; then
 	main=$(git rev-parse -q --verify refs/remotes/origin/main 2>/dev/null) || main=none
 	for f in tools/hatch.mod tools/hatch.sum; do
-		if [ "$(git rev-parse -q --verify "$main:$f" 2>/dev/null || echo none)" != "$(git hash-object --no-filters -- "$f" 2>/dev/null)" ]; then
+		# Both sides lose their CRs before they are hashed: a Windows checkout's line ends are no change of the pin.
+		theirs=$(git cat-file blob "$main:$f" 2>/dev/null | LC_ALL=C tr -d '\r' | git hash-object --stdin 2>/dev/null) || theirs=none
+		ours=$(LC_ALL=C tr -d '\r' <"$f" 2>/dev/null | git hash-object --stdin 2>/dev/null) || ours=none
+		if [ ! -f "$f" ] || [ "$main" = none ] || ! git cat-file -e "$main:$f" 2>/dev/null || [ "$theirs" != "$ours" ]; then
 			echo "pre-push: refused: $f is not origin/main's: a branch never picks its own check; land the pin on main, or the person sets HATCH_ALLOW_HOOKS=1" >&2
 			exit 2
 		fi
