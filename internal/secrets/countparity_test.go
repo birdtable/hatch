@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/birdtable/hatch/internal/gitrun"
+	"github.com/birdtable/hatch/internal/testgit"
 )
 
 // patchCount is the count of commits as the patch gave it, which rangeCount no longer reads: a commit counts at its
@@ -100,5 +101,31 @@ func TestARangePastTheBoundOfFileLinesIsRedByName(t *testing.T) {
 	got, err = rangeCount(t.Context(), g, dir, emptyTreeSHA1, "HEAD~1..HEAD", 500)
 	if err == nil || got != 0 || !strings.Contains(err.Error(), "of at most 500") {
 		t.Fatalf("past the bound: %d commits, %v, want an error naming the bound", got, err)
+	}
+}
+
+// A file made a link to its own text, and a link made a file with the same bytes, keep the blob and change the
+// type: the patch shows each as a deletion and a creation, so each counts, as it does for gitleaks.
+//
+// What it costs when this fails: a commit gitleaks reads is not counted, so a range is red for the one commit, or
+// a commit gitleaks fails to read is offset by it and goes green.
+func TestATypeChangeThatKeepsTheBlobIsCountedAsThePatchCountsIt(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, map[string]string{"a.txt": "x\n"})
+	g, err := gitrun.Open(gitTimeout, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := strings.TrimSpace(testgit.Out(t, dir, "hash-object", "-w", "a.txt"))
+	gitT(t, dir, "update-index", "--cacheinfo", "120000,"+blob+",a.txt")
+	gitT(t, dir, "commit", "-q", "-m", "a file made a link to its text")
+	gitT(t, dir, "update-index", "--cacheinfo", "100644,"+blob+",a.txt")
+	gitT(t, dir, "commit", "-q", "-m", "a link made a file again")
+	for _, rng := range []string{"HEAD~1..HEAD", "HEAD~2..HEAD"} {
+		want := patchCount(t.Context(), t, g, dir, rng)
+		got, err := rangeCount(t.Context(), g, dir, emptyTreeSHA1, rng, maxRaw)
+		if err != nil || got != want {
+			t.Errorf("%s: count %d, %v; the patch gives %d", rng, got, err, want)
+		}
 	}
 }
