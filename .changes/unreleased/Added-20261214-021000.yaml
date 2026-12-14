@@ -1,3 +1,3 @@
 kind: Added
-body: hatch hook pre-push, the built-in push check, takes git's remote and url as its first two arguments, bare and in git's order, so a hook that forwards "$@" runs it; with both --remote and --url beside them they must agree. A third argument, one argument, a flag that disagrees and a value that starts with - are exit 2.
+body: hatch hook pre-push, the built-in check and a hook that runs a task alike, takes git's remote and url as its first two arguments, bare and in git's order, so a hook that forwards "$@" runs it; with both --remote and --url beside them they must agree. A third argument, one argument, a flag that disagrees and a value that starts with - are exit 2.
 time: 2026-12-14T02:10:00.000000+00:00

@@ -89,11 +89,10 @@ A hook is one committed line:
 exec <hatch> hook pre-push --remote="$1" --url="$2" --sources ... -- <task> [args].
 The task runs at the top of the work tree, with no stdin.
 
-git's remote name and url are the values of --remote and --url, each in one argument with =. The built-in
-push check also takes them as its first two arguments, bare and in git's order, as "$@" passes them, with
-no flags beside them or with both flags, which must agree. A third bare argument, one bare argument, one of the
-flags beside the bare pair, a flag that disagrees, and a value that starts with - are exit 2. A hook that runs a
-task names the remote and the url with the two flags.
+git's remote name and url are the values of --remote and --url, each in one argument with =. A pre-push line also takes
+them as its first two arguments, bare and in git's order, as "$@" passes them, with no flags for them beside
+them or with both flags, which must agree, and then the line may carry a task and its flags. A third bare argument, one bare argument, one of the
+flags beside the bare pair, a flag that disagrees, and a value that starts with - are exit 2.
 
 pre-push with no other flag and no -- is the built-in push check, as the shim hatch hook shim prints runs
 it. It holds each pushed commit to the checkout's tools/hatch.mod, tools/hatch.sum and hook file,
@@ -203,7 +202,7 @@ type call struct {
 
 // parse reads the hook line: the hook's name and its flags, then -- and the
 // task. git passes pre-push the remote's name and url: the flags --remote and --url
-// carry them, and so do two bare leading arguments when the line is the shim's.
+// carry them, and so do two bare leading arguments, on any pre-push line.
 // A value that starts with - is never taken as a bare one. A pre-push line
 // with no task and no other flag is the shim's.
 func parse(args []string) (call, error) {
