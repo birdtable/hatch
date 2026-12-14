@@ -3,10 +3,8 @@ package secrets
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,12 +137,17 @@ func (r rulesScan) pass(ctx context.Context, dir, config string, added map[strin
 	if err != nil {
 		return "the config path cannot be resolved: " + gitrun.Bare(err).Error()
 	}
-	report := dir + "-report.json"
+	// The report lives in a 0700 folder this run makes, outside dir so gitleaks does not scan it.
+	home, err := os.MkdirTemp("", "hatch-secrets-report-")
+	if err != nil {
+		return "a folder for the report of gitleaks cannot be made: " + gitrun.Bare(err).Error()
+	}
 	defer func() {
-		if err := os.Remove(report); err != nil && !errors.Is(err, fs.ErrNotExist) && reason == "" {
+		if err := os.RemoveAll(home); err != nil && reason == "" {
 			reason = "the report of gitleaks could not be removed: " + gitrun.Bare(err).Error()
 		}
 	}()
+	report := filepath.Join(home, "report.json")
 	res, err := proc.Run(ctx, proc.Cmd{
 		Path:      r.bin,
 		Args:      []string{"dir", "--no-banner", "--no-color", "--redact", "--verbose", "--exit-code", "1", "--ignore-gitleaks-allow", "--report-format", "json", "--report-path", report, "--config", abs, dir},
@@ -175,10 +178,10 @@ func (r rulesScan) pass(ctx context.Context, dir, config string, added map[strin
 	return ""
 }
 
-// reportReason is why the JSON report at path (a file this run asked gitleaks to write, beside its own temp folder) is
+// reportReason is why the JSON report at path (a file this run asked gitleaks to write, in a folder of its own) is
 // red, or "": it cannot be read, gitleaks failed with no finding, or a finding touches a line the push adds.
 func reportReason(path string, code int, added map[string]map[int]bool) string {
-	raw, err := os.ReadFile(path) //nolint:gosec // G304: the path is the report this run named, in the temp folder it made
+	raw, err := os.ReadFile(path) //nolint:gosec // G304: the path is the report this run named, in a 0700 folder it made
 	var found []finding
 	if err != nil || json.Unmarshal(raw, &found) != nil {
 		return "the report of gitleaks over the pushed " + rulesFile + " cannot be read, so what it found cannot be trusted"
@@ -190,8 +193,12 @@ func reportReason(path string, code int, added map[string]map[int]bool) string {
 		if f.StartLine < 1 || f.EndLine < f.StartLine {
 			return "gitleaks reported a finding in the pushed " + rulesFile + " with no line, so it cannot be told from an added one"
 		}
+		lines, known := added[filepath.Base(f.File)]
+		if !known {
+			return "gitleaks reported a finding in a file that is not one of the pushed " + rulesFile + " copies, so it cannot be told from an added line"
+		}
 		for n := f.StartLine; n <= f.EndLine; n++ {
-			if added[filepath.Base(f.File)][n] {
+			if lines[n] {
 				return fmt.Sprintf("gitleaks exited %d over the pushed %s: it found a secret in it, or failed", max(code, 1), rulesFile)
 			}
 		}
