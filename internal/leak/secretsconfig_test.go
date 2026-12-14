@@ -130,7 +130,7 @@ func TestTheSecretsConfigAppliesTheNamedRulesFromTheBase(t *testing.T) {
 	run := func(pushed map[string]*string, args ...string) (int, string, string) {
 		dir, spans := secretsConfigRepo(t, base, pushed)
 		var out, errb strings.Builder
-		environ := append(os.Environ(), RefsVar+"="+spans[0].head+":"+spans[0].base+":"+topic, "NAMES_FILE="+filepath.Join(t.TempDir(), "none"))
+		environ := append(os.Environ(), RefsVar+"="+spans[0].head+":"+spans[0].base+":"+topic, "NAMES_FILE="+privateList(t, "zzqx-no-such-name"))
 		code := Run(context.Background(), dir, environ, append([]string{"--names-list-env", "NAMES_FILE"}, args...), &out, &errb)
 		return code, out.String(), errb.String()
 	}
