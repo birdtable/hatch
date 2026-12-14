@@ -81,7 +81,12 @@ func TestTheBuiltInPushCheckIsLeakAndFmtInTenSeconds(t *testing.T) {
 // What it costs when this fails: a hook line that lost its task runs another check than the one it names, or a
 // remote named like a flag changes the check.
 func TestOnlyAPrePushLineWithNoOtherFlagIsTheShims(t *testing.T) {
-	for _, args := range [][]string{{"pre-push"}, {"pre-push", "--remote=origin", "--url=https://example.invalid/r.git"}} {
+	for _, args := range [][]string{
+		{"pre-push"}, {"pre-push", "--remote=origin", "--url=https://example.invalid/r.git"},
+		// git's own call: the remote and the url, bare, in that order, alone or with the same two as flags.
+		{"pre-push", "origin", "https://example.invalid/r.git"},
+		{"pre-push", "origin", "u", "--remote=origin", "--url=u"},
+	} {
 		if c, err := parse(args); err != nil || !c.builtin || !slices.Equal(c.sources, []string{shim.PinPath, shim.SumPath}) {
 			t.Errorf("%q: %+v, %v", args, c, err)
 		}
@@ -89,7 +94,12 @@ func TestOnlyAPrePushLineWithNoOtherFlagIsTheShims(t *testing.T) {
 	for _, args := range [][]string{
 		{"pre-commit"}, {"pre-push", "a", "b", "c"}, {"pre-push", "--sources", "tools.mod"},
 		{"pre-push", "--remote=origin", "--url=u", "--"}, {"pre-push", "--keep", "HOME"}, {"pre-push", "--timeout=1h"},
-		{"pre-push", "origin"}, {"pre-push", "origin", "u"}, {"pre-push", "--remote=origin"}, {"pre-push", "--url=u"},
+		{"pre-push", "origin"}, {"pre-push", "--remote=origin"}, {"pre-push", "--url=u"},
+		// One bare argument, a third, and bare values that the flags contradict, whichever flag disagrees.
+		{"pre-push", "origin", "u", "v"}, {"pre-push", "origin", "u", "--remote=other", "--url=u"},
+		{"pre-push", "origin", "u", "--remote=origin", "--url=v"}, {"pre-push", "origin", "u", "--url=u"},
+		// A bare value that starts with - is a flag to the parser and is refused as one, in either place.
+		{"pre-push", "--tools=x", "u"}, {"pre-push", "origin", "--isolated"}, {"pre-push", "origin", "-u"},
 		{"pre-push", "--remote", "origin", "--url", "u"}, {"pre-push", "--remote=origin", "--url=u", "--isolated"},
 		{"pre-push", "--remote=--tools=x", "--url=u"}, {"pre-push", "--tools=x", "--isolated"},
 	} {
@@ -123,6 +133,52 @@ func TestTheShimsPushRunsTheChecksAtTheTop(t *testing.T) {
 	env := " GRAGAS_NAMES_FILE=list " + RefsVar + "=" + head + ":" + zero + ":" + hexName("refs/heads/topic") + " PLANTED_TOKEN= @top"
 	if got, want := tr.calls(t), []string{"warm" + env, "leak" + env, "fmt" + env}; !slices.Equal(got, want) {
 		t.Errorf("ran %q, want %q", got, want)
+	}
+}
+
+// git calls pre-push with the remote and the url as its two arguments, so a hook that forwards "$@" gives hatch
+// both bare. They run the push check as --remote and --url do, with or without the flags beside them.
+//
+// What it costs when this fails: a library whose hook forwards "$@", as each library's old hook did, cannot push.
+func TestAPositionalRemoteAndUrlRunThePushCheckAsTheFlagsDo(t *testing.T) {
+	const url = "https://example.invalid/r.git"
+	for name, git := range map[string][]string{
+		"bare":                      {"origin", url},
+		"bare, then the same flags": {"origin", url, "--remote=origin", "--url=" + url},
+	} {
+		tr, head := shimTree(t, standinCfg{show: []string{RefsVar}}, releasePin)
+		standinCheck(t, tr, time.Minute)
+		line := "refs/heads/topic " + head + " refs/heads/topic " + zero + "\n"
+		code, out := hookRun(t, tr.top, baseEnv(), line, append([]string{"pre-push"}, git...)...)
+		if code != 0 {
+			t.Fatalf("%s: exit %d:\n%s", name, code, out)
+		}
+		env := " " + RefsVar + "=" + head + ":" + zero + ":" + hexName("refs/heads/topic") + " @top"
+		if got, want := tr.calls(t), []string{"warm" + env, "leak" + env, "fmt" + env}; !slices.Equal(got, want) {
+			t.Errorf("%s: ran %q, want %q", name, got, want)
+		}
+	}
+}
+
+// Bare values that the flags contradict, one bare value, three, and a bare value that starts with - run nothing.
+//
+// What it costs when this fails: a remote named like a flag, or a url the flags did not give, reaches the check.
+func TestABareRemoteAndUrlThatAreWrongRunNothing(t *testing.T) {
+	for name, git := range map[string][]string{
+		"one":          {"origin"},
+		"three":        {"origin", "u", "v"},
+		"disagreeing":  {"origin", "u", "--remote=other", "--url=u"},
+		"a flag first": {"--tools=x", "u"},
+	} {
+		tr, head := shimTree(t, standinCfg{}, releasePin)
+		standinCheck(t, tr, time.Minute)
+		line := "refs/heads/topic " + head + " refs/heads/topic " + zero + "\n"
+		if code, out := hookRun(t, tr.top, baseEnv(), line, append([]string{"pre-push"}, git...)...); code != exitUsage {
+			t.Errorf("%s: exit %d, want %d:\n%s", name, code, exitUsage, out)
+		}
+		if got := tr.calls(t); got != nil {
+			t.Errorf("%s: a refused call ran %q", name, got)
+		}
 	}
 }
 

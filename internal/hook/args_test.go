@@ -21,7 +21,8 @@ func TestARemoteNamedAsAFlagIsRefusedAndRunsNothing(t *testing.T) {
 	}{
 		"bare, a remote named --tools=x":      {[]string{"--tools=x", url}, "--remote"},
 		"bare, a remote named --prepare=y":    {[]string{"--prepare=y", url}, "--remote"},
-		"bare, an ordinary remote":            {[]string{"origin", url}, "--remote"},
+		"bare, a url that starts with -":      {[]string{"origin", "--isolated"}, "--remote"},
+		"bare, three":                         {[]string{"origin", url, "extra"}, "--remote"},
 		"a value, a remote named --tools=x":   {[]string{"--remote=--tools=x", "--url=" + url}, "starts with -"},
 		"a value, a remote named --prepare=y": {[]string{"--remote=--prepare=y", "--url=" + url}, "starts with -"},
 		"a value, a url that starts with -":   {[]string{"--remote=origin", "--url=--isolated"}, "starts with -"},
