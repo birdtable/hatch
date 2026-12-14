@@ -97,26 +97,30 @@ func baseBlob(ctx context.Context, g gitrun.Git, top, base, config string) (body
 	if err != nil {
 		return "", "the config path cannot be resolved: " + gitrun.Bare(err).Error()
 	}
-	info, err := os.Lstat(abs)
-	if err != nil {
-		return "", fmt.Sprintf("--config %s cannot be read: %v", config, gitrun.Bare(err))
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return "", fmt.Sprintf("--config %s is a link: a range or a staged change reads the base's own copy of the rules, and never follows a link to another file", config)
-	}
-	// The folder is resolved, the last name never.
-	folder, err := filepath.EvalSymlinks(filepath.Dir(abs))
-	if err != nil {
-		return "", fmt.Sprintf("--config %s cannot be read: %v", config, gitrun.Bare(err))
-	}
-	end := filepath.Join(folder, filepath.Base(abs))
 	trunk, err := filepath.EvalSymlinks(top)
 	if err != nil {
 		return "", fmt.Sprintf("the work tree cannot be read: %v", gitrun.Bare(err))
 	}
-	rel, err := filepath.Rel(trunk, end)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	// The path is read as named, from the top: the top itself may be reached through a link, and nothing
+	// between it and the config may be one, or the base's file at that name is not the file the scan means.
+	rel, here := "", ""
+	for _, root := range []string{top, trunk} {
+		if r, err := filepath.Rel(root, abs); err == nil && r != "." && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+			rel, here = r, root
+			break
+		}
+	}
+	if rel == "" {
 		return "", fmt.Sprintf("--config %s is in the work tree, but its place there cannot be told, so the base's copy cannot be read", config)
+	}
+	walk := here
+	for part := range strings.SplitSeq(rel, string(filepath.Separator)) {
+		walk = filepath.Join(walk, part)
+		if info, err := os.Lstat(walk); err != nil {
+			return "", fmt.Sprintf("--config %s cannot be read: %v", config, gitrun.Bare(err))
+		} else if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Sprintf("--config %s is, or is under, a link (%s): a range or a staged change reads the base's own copy of the rules, and never follows a link to another file", config, filepath.ToSlash(strings.TrimPrefix(walk, here+string(filepath.Separator))))
+		}
 	}
 	if base == "" {
 		return "", fmt.Sprintf("--config %q is in the work tree, and what is scanned has no base that holds it: a range or a staged change reads the rules of its base alone", filepath.ToSlash(rel))

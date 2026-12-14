@@ -131,9 +131,10 @@ and a rename is read as a deletion and an addition, so the renamed file is read 
 .gitleaks.toml in the work tree's root, which gitleaks then takes as its config, tracked or not, and
 whose allow-list could drop any finding: delete it, or name a config. One path holding gitleaks.toml passes:
 a regular file in the work tree's root that a --config names, where every commit of what is scanned that adds
-or changes it leaves a regular file. With --range or --staged the scan is red when what is scanned adds or
-changes a tracked file --config names, or one it is read through by a link, in any folder and under
-any name, as the scan would be by rules it brings; a deletion passes. It is red too when a --config in
+or changes it leaves a regular file. With --range or --staged a --config in the work tree is read from the
+base of what is scanned, never the pushed copy, and is red when the base holds no regular file at its path, or the
+config or a folder of its path is a link; the scan is red too when what is scanned adds or changes a tracked file an
+outside --config extends, or one it is read through by a link; a deletion passes. It is red too when a --config in
 the work tree holds more than useDefault under [extend], or the word extend elsewhere outside a comment.
 A --config outside the work tree is read for its [extend] path only, relative to the work tree's top as
 gitleaks reads it: a file of the tree it leads to is held as an in-tree config is. One whose [extend]
