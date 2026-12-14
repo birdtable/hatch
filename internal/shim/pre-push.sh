@@ -12,4 +12,14 @@ if LC_ALL=C grep -aq '["`]' tools/hatch.mod || LC_ALL=C sed 's|//.*||' tools/hat
 	echo 'pre-push: refused: tools/hatch.mod must name each github.com/birdtable module unquoted, at a release vX.Y.Z' >&2
 	exit 2
 fi
+# The pin and its sum are the check, and a branch never picks its own: a pin or a sum that is not origin/main's is
+# refused, unless the person has granted HATCH_ALLOW_HOOKS=1 on this push. A first push, with no origin/main, has none to compare.
+if [ "$HATCH_ALLOW_HOOKS" != 1 ] && main=$(git rev-parse -q --verify refs/remotes/origin/main 2>/dev/null); then
+	for f in tools/hatch.mod tools/hatch.sum; do
+		if [ "$(git rev-parse -q --verify "$main:$f" 2>/dev/null)" != "$(git hash-object --no-filters -- "$f" 2>/dev/null)" ]; then
+			echo "pre-push: refused: $f is not origin/main's: a branch never picks its own check; land the pin on main, or the person sets HATCH_ALLOW_HOOKS=1" >&2
+			exit 2
+		fi
+	done
+fi
 GOWORK=off exec go tool -modfile=tools/hatch.mod hatch hook pre-push --remote="$1" --url="$2"

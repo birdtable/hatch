@@ -6,6 +6,8 @@
 // other code under that name: a vendor folder, a replace in the pin, and a github.com/birdtable module there
 // that is quoted or not at a release. CheckPin holds the pin to releases again, for hatch hook pre-push and
 // hatch leak.
+// It then refuses a tools/hatch.mod or tools/hatch.sum that is not origin/main's, so a branch never picks its own
+// check (a first push, with no origin/main, has none to compare, and the person's HATCH_ALLOW_HOOKS=1 passes one push).
 //
 // Built on: the standard library, and golang.org/x/mod's modfile, module and semver.
 // Adds: the shim's text and its SHA-256, and what a pin of hatch must be for the shim to be trusted.
@@ -31,7 +33,7 @@ var Text string
 
 const (
 	// SHA256 is the SHA-256 of Text, in hex, as a release's notes give it.
-	SHA256 = "a8ce21b0bc10b03e761dc07300efbdcf3705c892cf6a90e576c08858178dd4ea"
+	SHA256 = "693293db6c9486c6624f7c011f18075f471dfcfce7ceccc13250faa164c3d194"
 	// Path is where a library commits the shim, from the top of its tree, and Mode the mode it is committed with.
 	Path = "hooks/pre-push"
 	Mode = "100755"
