@@ -56,6 +56,19 @@ jobs:
       fuzztime: 1m
       no-test-packages: '["github.com/birdtable/hatch/internal/ending", "github.com/birdtable/hatch/internal/testgit"]'
       extra-checks: '[{"task":"release-stress", "timeout":45, "systems":["windows-latest"], "repeat":10}]'
+      # The three skips that are by design on a bare go test: test-counts reds every other skip. A listed skip that
+      # stops skipping is reported by the gate, so this list shrinks by evidence.
+      allowed-skips: >-
+        [
+        {"package":"github.com/birdtable/hatch/internal/leak", "test":"TestTheGoScannerFindsWhatTheSharedCheckFinds", "system":"linux", "why":"runs only under gates parity, which sets HATCH_PUBLIC_TEXT_DIR"},
+        {"package":"github.com/birdtable/hatch/internal/leak", "test":"TestTheGoScannerFindsWhatTheSharedCheckFinds", "system":"darwin", "why":"runs only under gates parity, which sets HATCH_PUBLIC_TEXT_DIR"},
+        {"package":"github.com/birdtable/hatch/internal/leak", "test":"TestTheGoScannerFindsWhatTheSharedCheckFinds", "system":"windows", "why":"runs only under gates parity, which sets HATCH_PUBLIC_TEXT_DIR"},
+        {"package":"github.com/birdtable/hatch/internal/leak", "test":"TestThePatternsAreTheSharedFilesAtThePinnedCommit", "system":"linux", "why":"runs only under gates parity, which sets HATCH_PUBLIC_TEXT_DIR"},
+        {"package":"github.com/birdtable/hatch/internal/leak", "test":"TestThePatternsAreTheSharedFilesAtThePinnedCommit", "system":"darwin", "why":"runs only under gates parity, which sets HATCH_PUBLIC_TEXT_DIR"},
+        {"package":"github.com/birdtable/hatch/internal/leak", "test":"TestThePatternsAreTheSharedFilesAtThePinnedCommit", "system":"windows", "why":"runs only under gates parity, which sets HATCH_PUBLIC_TEXT_DIR"},
+        {"package":"github.com/birdtable/hatch/internal/names", "test":"TestAListAnotherAccountOwnsIsRefused", "system":"linux", "why":"needs root to chown, which the runner is not"},
+        {"package":"github.com/birdtable/hatch/internal/names", "test":"TestAListAnotherAccountOwnsIsRefused", "system":"darwin", "why":"needs root to chown, which the runner is not"}
+        ]
   hunt:
     if: ${{ inputs.run }}
     uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@4fd87015dc8c24fac38f2cf29ba79f15dc496982 # main
