@@ -147,7 +147,7 @@ func (g Git) Hold() []string { return g.hold() }
 // inode and a creation time for ctime, and a file edited to the same size with its time put back differs in none)
 // can say a file is unchanged, and every file is hashed.
 func (g Git) AddTracked(ctx context.Context, top, index, attrs, listing string) error {
-	run := func(stdin string, args ...string) (int, error) {
+	run := func(stdin string, args ...string) (int, string, error) {
 		res, err := proc.Run(ctx, proc.Cmd{
 			Path:      g.Path,
 			Args:      gitenv.ReadArgs(top, noFetch(args)...),
@@ -158,19 +158,21 @@ func (g Git) AddTracked(ctx context.Context, top, index, attrs, listing string) 
 			Drain:     2 * time.Second,
 		})
 		if err != nil {
-			return 0, fmt.Errorf("git did not run: %w", err)
+			return 0, "", fmt.Errorf("git did not run: %w", err)
 		}
-		return res.Code, nil
+		return res.Code, strings.TrimSpace(string(res.Stderr)), nil
 	}
-	code, err := run(listing, "update-index", "-z", "--index-info")
+	code, _, err := run(listing, "update-index", "-z", "--index-info")
 	if err != nil {
 		return fmt.Errorf("git, forgetting the stat of the index: %w", err)
 	}
 	if code != 0 {
 		return fmt.Errorf("git update-index --index-info exited %d", code)
 	}
-	code, err = run("",
-		"-c", "core.ignoreStat=false", "-c", "core.checkStat=default", "-c", "core.trustctime=true",
+	// git add --update says of a file it cannot read ("Permission denied", a path too long) on stderr and exits 0,
+	// keeping the index's blob for it: any word on stderr is a file the record does not hold, and fails by what git said.
+	code, said, err := run("",
+		"-c", "core.longpaths=true", "-c", "core.ignoreStat=false", "-c", "core.checkStat=default", "-c", "core.trustctime=true",
 		"-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "core.fileMode=true",
 		"-c", "core.sparseCheckout=false", "-c", "core.sparseCheckoutCone=false",
 		"--attr-source="+attrs, "add", "--update", "--sparse")
@@ -178,7 +180,10 @@ func (g Git) AddTracked(ctx context.Context, top, index, attrs, listing string) 
 		return fmt.Errorf("git, recording the work tree: %w", err)
 	}
 	if code != 0 {
-		return fmt.Errorf("git add --update exited %d", code)
+		return fmt.Errorf("git add --update exited %d: %s", code, said)
+	}
+	if said != "" {
+		return fmt.Errorf("git could not read a tracked file: %s", said)
 	}
 	return nil
 }
