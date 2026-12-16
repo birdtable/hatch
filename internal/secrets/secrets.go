@@ -362,7 +362,9 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 	if err != nil {
 		return red("%v", err)
 	}
-	reportSkipped(stdout, skipped, capMB)
+	if err := reportSkipped(stdout, skipped, capMB); err != nil {
+		return red("the files over the cap could not be named: %v", err)
+	}
 	scanner := rulesScan{g: g, top: top, bin: bin, timeout: timeout, stdout: stdout, stderr: stderr, capMB: capMB}
 	if reason := scanner.run(ctx, passes, texts); reason != "" {
 		return red("%s", reason)

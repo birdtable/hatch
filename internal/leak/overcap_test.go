@@ -2,14 +2,18 @@ package leak
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/birdtable/go-proc/proc"
 )
 
 // The secrets step of hatch leak passes the cap on: a file over it is named as skipped with its size in bytes and the
@@ -18,13 +22,11 @@ import (
 // What it costs when this fails: a secret in a large file passes the pre-push tier unread and unnamed, or a file
 // under the cap is no longer scanned.
 func TestTheCapIsPassedAndAFileOverItIsNamedWhileOneUnderItStillRefuses(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
-		t.Skip("a row on the real gitleaks: the release tier runs it")
+		t.Skip("a row on the real gitleaks: the release tier runs it") //nolint:forbidigo // like secrets' realGitleaks: the pre-push tier runs -short, and the real gitleaks is the release tier's
 	}
-	bin, err := exec.LookPath("gitleaks")
-	if err != nil {
-		t.Fatalf("the real gitleaks is not on PATH: %v", err)
-	}
+	bin := pinnedGitleaks(t)
 	b := make([]byte, 18)
 	if _, err := rand.Read(b); err != nil {
 		t.Fatal(err)
@@ -52,4 +54,22 @@ func TestTheCapIsPassedAndAFileOverItIsNamedWhileOneUnderItStillRefuses(t *testi
 	if code, msg, out = run(0, map[string]string{"big.txt": over}); code != exitRefused || strings.Contains(out, "skipped") {
 		t.Errorf("no cap: want refused with nothing skipped, got exit %d %q:\n%s", code, msg, out)
 	}
+}
+
+// pinnedGitleaks builds the gitleaks that tools/gitleaks.mod pins, and names it.
+func pinnedGitleaks(t *testing.T) string {
+	t.Helper()
+	goPath, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatalf("go is not on PATH: %v", err)
+	}
+	modfile, err := filepath.Abs(filepath.Join("..", "..", "tools", "gitleaks.mod"))
+	if err != nil {
+		t.Fatalf("the pin's path: %v", err)
+	}
+	res, err := proc.Run(context.Background(), proc.Cmd{Path: goPath, Args: []string{"tool", "-n", "-modfile=" + modfile, "gitleaks"}, Env: os.Environ(), Timeout: 10 * time.Minute, MaxOutput: 1 << 20, Drain: proc.DefaultDrain})
+	if err != nil || res.Code != 0 {
+		t.Fatalf("go tool could not build the pinned gitleaks: %v\n%s", err, res.Stderr)
+	}
+	return strings.TrimSpace(string(res.Stdout))
 }

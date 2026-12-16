@@ -11,6 +11,7 @@ import (
 // What it costs when this fails: gitleaks skips a large file in a history scan with a debug line and exits 0, so a
 // secret written into one passes unread and unnamed, or a file under the cap goes unread.
 func TestAFileOverTheCapIsNamedAndOneUnderItIsScanned(t *testing.T) {
+	t.Parallel()
 	bin := realGitleaks(t)
 	secret := "ghp_" + plant(t) + plant(t)[:12]
 	line := "token = " + secret + "\n"

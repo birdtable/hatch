@@ -766,9 +766,11 @@ func (r *runner) scan(spans []span, bin string) (int, string) {
 		}
 		code := run(r.ctx, args, &out, &errs)
 		// What hatch secrets names as skipped for its size is printed whatever its verdict: never a silent skip.
-		for _, line := range strings.Split(out.String(), "\n") {
+		for line := range strings.SplitSeq(out.String(), "\n") {
 			if strings.HasPrefix(line, "hatch secrets: skipped") || strings.Contains(line, "files over the cap went unread") {
-				fmt.Fprintln(r.stdout, line)
+				if _, err := io.WriteString(r.stdout, line+"\n"); err != nil {
+					return exitError, err.Error()
+				}
 			}
 		}
 		switch code {
