@@ -153,7 +153,7 @@ in one line. Red, with its reason on stderr: git reports no commit (--all); the 
 sets format.pretty (gitleaks then reads no commit and exits 0); gitleaks is not found or does not
 start; gitleaks exits with anything but 0; gitleaks logs an error; its output does not hold one
 count of commits scanned; the count is 0 with --all, or is not git's. Nothing a finding holds is
-printed beyond what gitleaks prints with --redact.
+printed beyond what gitleaks prints with --redact. A red over findings names each one by rule id and file:line on its stderr line, up to 20 and then a count, and never a matched value.
 
 exit codes of hatch secrets:
   0  green: gitleaks found nothing in what it was asked to scan
@@ -398,8 +398,20 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 // scan is one gitleaks pass over scope with config ("" for gitleaks's own) and
 // the count of commits it scanned, or the reason the pass is red. What gitleaks
 // printed goes through as it is: --redact is its own.
-func scan(ctx context.Context, bin, config, top, attrs string, scope []string, timeout time.Duration, stdout, stderr io.Writer) (int, string) {
-	args := []string{"git", "--no-banner", "--no-color", "--redact", "--verbose", "--exit-code", "1", "--ignore-gitleaks-allow"}
+func scan(ctx context.Context, bin, config, top, attrs string, scope []string, timeout time.Duration, stdout, stderr io.Writer) (n int, reason string) {
+	// The JSON report is how a refusal names each finding's rule and place: it is read only for those, and the match
+	// and the secret in it are never decoded.
+	folder, remove, err := reportFolder()
+	if err != nil {
+		return 0, "a folder for the report of gitleaks cannot be made: " + gitrun.Bare(err).Error()
+	}
+	defer func() {
+		if err := remove(); err != nil && reason == "" {
+			n, reason = 0, "the report of gitleaks could not be removed: "+gitrun.Bare(err).Error()
+		}
+	}()
+	report := filepath.Join(folder, "report.json")
+	args := []string{"git", "--no-banner", "--no-color", "--redact", "--verbose", "--exit-code", "1", "--ignore-gitleaks-allow", "--report-format", "json", "--report-path", report}
 	if config != "" {
 		abs, err := filepath.Abs(config)
 		if err != nil {
@@ -432,6 +444,9 @@ func scan(ctx context.Context, bin, config, top, attrs string, scope []string, t
 		return 0, "gitleaks did not run to its end: " + gitrun.Bare(err).Error()
 	}
 	if res.Code != 0 {
+		if line := findingsLine(report); line != "" {
+			return 0, fmt.Sprintf("gitleaks exited %d: %s", res.Code, line)
+		}
 		return 0, fmt.Sprintf("gitleaks exited %d: it found a secret, or failed", res.Code)
 	}
 	if errLine.Match(res.Stderr) || errLine.Match(res.Stdout) {
@@ -441,7 +456,7 @@ func scan(ctx context.Context, bin, config, top, attrs string, scope []string, t
 	if len(counts) != 1 {
 		return 0, fmt.Sprintf("gitleaks's output holds %d counts of commits scanned, not one, so the count cannot be read", len(counts))
 	}
-	n, err := strconv.Atoi(string(counts[0][1]))
+	n, err = strconv.Atoi(string(counts[0][1]))
 	if err != nil {
 		return 0, "gitleaks's count of commits scanned cannot be read"
 	}

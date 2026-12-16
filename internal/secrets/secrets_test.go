@@ -85,6 +85,24 @@ func fakeGitleaks(args []string) int {
 	case "exit2":
 		say("INF 3 commits scanned.")
 		return 2
+	case "findings2":
+		// Two findings in the JSON report, which holds each match and secret in the clear, as gitleaks's does even
+		// with --redact: a refusal must name the rules and places and none of these values.
+		report := ""
+		for i, a := range args {
+			if a == "--report-path" && i+1 < len(args) {
+				report = args[i+1]
+			}
+		}
+		body := `[{"RuleID":"aws-access-token","File":"a.txt","StartLine":3,"EndLine":3,"Match":"` + plantedOne + `","Secret":"` + plantedOne + `"},` +
+			`{"RuleID":"generic-api-key","File":"b/c.txt","StartLine":7,"EndLine":7,"Match":"key=` + plantedTwo + `","Secret":"` + plantedTwo + `"}]`
+		if report == "" || os.WriteFile(report, []byte(body), 0o600) != nil {
+			return 98
+		}
+		fmt.Println("Finding:     REDACTED")
+		say("INF 3 commits scanned.")
+		say("WRN leaks found: 2")
+		return 1
 	case "finding":
 		// What gitleaks prints with --redact: the secret is REDACTED.
 		fmt.Println("Finding:     key = REDACTED\nSecret:      REDACTED\nRuleID:      generic-api-key\nFile:        a.txt\nLine:        1")
@@ -807,5 +825,38 @@ func TestABinaryFileIsReadAsText(t *testing.T) {
 	stage(t, staged, map[string]string{"logo.img": pngWith(t, "")})
 	if code, got := run(t, staged, "--staged"); code != 0 || !strings.Contains(got, "the staged change scanned") {
 		t.Errorf("a clean PNG staged: exit %d:\n%s", code, got)
+	}
+}
+
+// The values the fake gitleaks plants in its report, which no output of hatch may hold, whole or in part.
+const (
+	plantedOne = "AKIAQ7ZPLANTEDVALUE01"
+	plantedTwo = "s3cr3t-planted-value-0002"
+)
+
+// A refusal over two findings names each finding's rule id and file:line, and holds no byte of either value.
+//
+// What it costs when this fails: a rule that fires cannot be told from the output, so a caller reads gitleaks's
+// first line and guesses, or a refusal writes the secret into a log.
+func TestARefusalNamesEachRuleAndPlaceAndNoValue(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, map[string]string{"a.txt": "x\n"})
+	code, out, errb := runSecrets(t, "--gitleaks", self(t), "--config", config(t, "findings2"), "--dir", dir, "--ref", "HEAD")
+	if code != 1 {
+		t.Fatalf("exit %d, want 1:\n%s%s", code, out, errb)
+	}
+	all := out + errb
+	for _, want := range []string{"rule aws-access-token at a.txt:3", "rule generic-api-key at b/c.txt:7", "gitleaks exited 1: it found a secret: 2 finding(s)"} {
+		if !strings.Contains(errb, want) {
+			t.Errorf("the refusal lacks %q:\n%s", want, all)
+		}
+	}
+	for _, value := range []string{plantedOne, plantedTwo} {
+		// No byte of a value: not the whole, and not a run of 6 bytes of it.
+		for i := 0; i+6 <= len(value); i++ {
+			if strings.Contains(all, value[i:i+6]) {
+				t.Errorf("the output holds %q, a part of a matched value:\n%s", value[i:i+6], all)
+			}
+		}
 	}
 }
