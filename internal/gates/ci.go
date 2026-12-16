@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -57,20 +58,13 @@ func ciRun(ctx context.Context, stdout, stderr io.Writer) int {
 	if timeout == "" {
 		timeout = "10m"
 	}
-	// Only the root-only row is left out, and it runs as root below. Every other test runs here, in the one job
-	// whose packages hold it, which is what go-lib's parts check counts. The two parity tests read the shared
-	// public-text folder, so it is fetched when a package of this job is internal/leak's.
-	args := []string{"test", "-json", "-shuffle=on", "-count=1", "-timeout=" + timeout,
-		"-skip=^" + rootTest + "$"}
-	var env []string
-	if runner == "Linux" {
-		args = append(args, "-race")
-		env = []string{"CGO_ENABLED=1"}
-	}
+	args, env := ciTestArgs(runner, timeout)
 	pkgs := strings.Fields(os.Getenv("CI_PKGS")) //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
 	if len(pkgs) == 0 {
 		pkgs = []string{"./..."}
 	}
+	// The two parity tests read the shared public-text folder, so it is fetched when a package of this job is
+	// internal/leak's, and they run there with the rest: every test runs in the one job whose packages hold it.
 	if readsLeak(pkgs) {
 		dir, code, err := sharedFolder(ctx, stdout, stderr)
 		if err != nil || code != 0 {
@@ -78,6 +72,12 @@ func ciRun(ctx context.Context, stdout, stderr io.Writer) int {
 		}
 		defer os.RemoveAll(dir) //nolint:errcheck // a temporary folder
 		env = append(env, "HATCH_PUBLIC_TEXT_DIR="+filepath.Join(dir, "public-text"))
+	}
+	// The job's summary names the race input of go-lib.yml, which test.yml turns off: that input is go-lib's own race
+	// jobs. This run has the race detector on Linux whatever it says, so the log says what ran.
+	say(stdout, "gates: ci: go %s %s", strings.Join(args, " "), strings.Join(pkgs, " "))
+	if slices.Contains(args, "-race") {
+		say(stdout, "gates: ci: the race detector is on in this run (Linux), whatever the job's race input says")
 	}
 	code, err := start(ctx, "go", "", env, time.Hour, f, stderr, append(args, pkgs...)...)
 	status = max(status, finish(code, err, stderr))
@@ -97,6 +97,16 @@ func readsLeak(pkgs []string) bool {
 		}
 	}
 	return false
+}
+
+// ciTestArgs is the go test of one test job on the runner (RUNNER_OS) and its environment: shuffled, never from the
+// cache, its events as JSON, only the root-only row left out (it runs as root), and the race detector on Linux alone.
+func ciTestArgs(runner, timeout string) (args, env []string) {
+	args = []string{"test", "-json", "-shuffle=on", "-count=1", "-timeout=" + timeout, "-skip=^" + rootTest + "$"}
+	if runner == "Linux" {
+		return append(args, "-race"), []string{"CGO_ENABLED=1"}
+	}
+	return args, nil
 }
 
 // wholeHistory fetches the history and tags a shallow checkout leaves out, which tests read. go-lib.yml's
