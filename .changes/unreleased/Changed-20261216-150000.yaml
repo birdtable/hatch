@@ -1,3 +1,0 @@
-kind: Changed
-body: hatch secrets reads history through a git directory it makes for the run, in the account's temp folder, with git's own bare config and nothing else, the repository's objects as its alternates, and no hook, remote, attribute, shallow or replace ref of the repository. Every git of the scan, and gitleaks's own, runs in it with no global or system configuration, no lazy fetch and no commit graph or multi-pack index, so no setting of the repository is read, and the forced display settings stay as a second hold. A range is scanned by the ids of its two ends. --tree and --staged still read the real index, to make the commit they scan.
-time: 2026-12-16T15:00:00.000000+00:00

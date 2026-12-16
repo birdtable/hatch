@@ -1,3 +1,0 @@
-kind: Fixed
-body: hatch secrets --tree reads each tracked file's bytes as they are on disk, whatever attribute the repository or the account names for it. A file under the ident attribute, set in .git/info/attributes or in the file core.attributesFile names, was recorded as `$Id$` and its token was not scanned; the record now runs in a git directory of its own with core.attributesFile the null device.
-time: 2026-12-16T19:35:00.000000+00:00
