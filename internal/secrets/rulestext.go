@@ -24,6 +24,7 @@ type rulesScan struct {
 	top, bin       string
 	timeout        time.Duration
 	stdout, stderr io.Writer
+	capMB          int // --max-target-megabytes, 0 for none
 }
 
 // run scans each blob of blobs with each of passes (the base's rules) as the config. A blob that holds a NUL byte is

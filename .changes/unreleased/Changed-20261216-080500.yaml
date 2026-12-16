@@ -1,0 +1,3 @@
+kind: Changed
+body: hatch secrets and hatch leak pass --max-target-megabytes to gitleaks (default 10, 0 for no cap), and name every file gitleaks skips for its size, with the size in bytes and the path quoted, since gitleaks skips it in a history scan with a debug line only and exits 0. A copy of a blob the base holds, or a file restored after a change, is named too. hatch leak takes the cap from HATCH_MAX_TARGET_MEGABYTES when no flag names one, and the shim's push check keeps that variable, so a library on the shim can set 0.
+time: 2026-12-16T08:05:00.000000+00:00

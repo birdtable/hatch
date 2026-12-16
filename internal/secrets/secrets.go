@@ -84,7 +84,7 @@ const (
 	gitTimeout = 2 * time.Minute
 )
 
-const usage = `usage: hatch secrets (--all | --range <base>..<head> | --ref <ref> | --staged | --tree) [--gitleaks <path>] [--config <file>]... [--dir <folder>] [--timeout <duration>]
+const usage = `usage: hatch secrets (--all | --range <base>..<head> | --ref <ref> | --staged | --tree) [--gitleaks <path>] [--config <file>]... [--dir <folder>] [--max-target-megabytes <n>] [--timeout <duration>]
 
 One mode is named, and only one: a run with none is a usage error, so an empty variable in a
 caller's line cannot widen the scan.
@@ -106,6 +106,9 @@ caller's line cannot widen the scan.
 --config    a gitleaks config, passed to it as --config; named again, each is a gitleaks pass of its
             own over the same commits, and every pass must be green
 --dir       a folder of the repository to scan (default .)
+--max-target-megabytes
+            gitleaks skips a file of at least n+1 MB (decimal) and says nothing of it, and exits 0; hatch names each
+            file it skips, with its size, on stdout, and the run stays green (default 10; 0 is no cap, and none is skipped)
 --timeout   how long each gitleaks pass may run (default 10m)
 
 The attributes of the work tree and its branch are not read, so a .gitattributes cannot hide a file
@@ -201,7 +204,9 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 	var gitleaks, dir, rng, ref string
 	var cfgs configs
 	var all, staged, tree bool
+	capMB := DefaultMaxTargetMegabytes
 	timeout := 10 * time.Minute
+	fl.IntVar(&capMB, "max-target-megabytes", capMB, "")
 	fl.StringVar(&gitleaks, "gitleaks", "gitleaks", "")
 	fl.Var(&cfgs, "config", "")
 	fl.StringVar(&dir, "dir", ".", "")
@@ -211,7 +216,7 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 	fl.BoolVar(&staged, "staged", false, "")
 	fl.BoolVar(&tree, "tree", false, "")
 	fl.DurationVar(&timeout, "timeout", timeout, "")
-	if err := fl.Parse(args); err != nil || fl.NArg() > 0 || gitleaks == "" || timeout <= 0 {
+	if err := fl.Parse(args); err != nil || fl.NArg() > 0 || gitleaks == "" || timeout <= 0 || capMB < 0 || capMB > maxCap {
 		fmt.Fprint(stderr, usage)
 		return exitUsage
 	}
@@ -353,7 +358,14 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 	if err != nil {
 		return red("%v", err)
 	}
-	scanner := rulesScan{g: g, top: top, bin: bin, timeout: timeout, stdout: stdout, stderr: stderr}
+	skipped, err := overCap(ctx, g, top, attrs, scope, capMB)
+	if err != nil {
+		return red("%v", err)
+	}
+	if err := reportSkipped(stdout, skipped, capMB); err != nil {
+		return red("the files over the cap could not be named: %v", err)
+	}
+	scanner := rulesScan{g: g, top: top, bin: bin, timeout: timeout, stdout: stdout, stderr: stderr, capMB: capMB}
 	if reason := scanner.run(ctx, passes, texts); reason != "" {
 		return red("%s", reason)
 	}
@@ -406,6 +418,9 @@ func (s rulesScan) scan(ctx context.Context, config, attrs string, scope []strin
 	}()
 	report := filepath.Join(folder, "report.json")
 	args := []string{"git", "--no-banner", "--no-color", "--redact", "--verbose", "--exit-code", "1", "--ignore-gitleaks-allow", "--report-format", "json", "--report-path", report}
+	if s.capMB > 0 {
+		args = append(args, "--max-target-megabytes", strconv.Itoa(s.capMB))
+	}
 	if config != "" {
 		abs, err := filepath.Abs(config)
 		if err != nil {
@@ -413,7 +428,7 @@ func (s rulesScan) scan(ctx context.Context, config, attrs string, scope []strin
 		}
 		args = append(args, "--config", abs)
 	}
-	opts := []string{noFilters, binaryAsText, mergeDiffs, noRenames}
+	opts := []string{noFilters, binaryAsText, mergeDiffs, noRenames, noSignature, allSubmodules}
 	if strings.HasPrefix(scope[0], "-") {
 		// --all: the log options of v0.9.0's run with no mode, in its order.
 		opts = append(scope, opts...)
@@ -425,7 +440,7 @@ func (s rulesScan) scan(ctx context.Context, config, attrs string, scope []strin
 		Path:      s.bin,
 		Args:      args,
 		Dir:       s.top,
-		Env:       gitenv.Env(proc.Bare(), "GIT_NO_REPLACE_OBJECTS=1", "GIT_ATTR_SOURCE="+attrs),
+		Env:       gitenv.Env(proc.Bare(), append(append(gitrun.HoldEnv(), "GIT_ATTR_SOURCE="+attrs), displayEnv()...)...),
 		Timeout:   s.timeout,
 		MaxOutput: maxOutput,
 		// Windows refuses a run of no Drain: it bounds each read of the output
@@ -473,8 +488,8 @@ func (s rulesScan) scan(ctx context.Context, config, attrs string, scope []strin
 func ignoredPath(ctx context.Context, s pathScan) (string, []rulesChange) {
 	g := s.g
 	g.MaxOutput = maxOutput
-	args := append([]string{"--attr-source=" + s.attrs, "log", "--no-show-signature", pathDiffs, "--no-renames", "--raw", "--no-abbrev", "-z", "--format="}, s.scope...)
-	res, err := g.Run(ctx, s.top, args...)
+	args := append([]string{"--attr-source=" + s.attrs, "log", "--no-show-signature", allSubmodules, pathDiffs, "--no-renames", "--raw", "--no-abbrev", "-z", "--format="}, s.scope...)
+	res, err := g.Run(ctx, s.top, withDisplay(args)...)
 	if err != nil {
 		return "git could not list the paths of what is scanned: " + gitrun.Bare(err).Error(), nil
 	}
@@ -708,8 +723,8 @@ func sameAsAny(p string, held []fs.FileInfo) bool {
 // name is.
 func leftRegular(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, name string, mayDelete, frozen bool) string {
 	g.MaxOutput = maxOutput
-	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", pathDiffs, "--no-renames", "--raw", "-z", "--format="}, scope...)
-	res, err := g.Run(ctx, top, args...)
+	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", allSubmodules, pathDiffs, "--no-renames", "--raw", "-z", "--format="}, scope...)
+	res, err := g.Run(ctx, top, withDisplay(args)...)
 	if err != nil {
 		return fmt.Sprintf("git could not read what a commit leaves at %q: %v", name, gitrun.Bare(err))
 	}
@@ -762,6 +777,11 @@ func treeCommit(ctx context.Context, g gitrun.Git, top string) (string, string) 
 	}
 	if g.R == nil {
 		return "", "the Git has no go-gitrun: make it with gitrun.Open"
+	}
+	if marked, why := markedFiles(ctx, g, top); why != "" {
+		return "", why
+	} else if len(marked) > 0 {
+		return "", "the index marks " + strings.Join(marked, ", ") + " as unchanged or as left out of the work tree, so git's record of the work tree would not read what is on disk: clear the mark (git update-index --no-assume-unchanged, --no-skip-worktree)"
 	}
 	from, err := g.R.Snapshot(ctx, top)
 	if err != nil {
@@ -875,7 +895,7 @@ func callerIndex(ctx context.Context, g gitrun.Git, top string) string {
 // can move this set, and the real-gitleaks test shows it.
 func rangeCount(ctx context.Context, g gitrun.Git, top, tree, rng string) (int, error) {
 	var c patchCount
-	res, err := g.Stream(ctx, top, &c, "--attr-source="+tree, "log", binaryAsText, mergeDiffs, noRenames, "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--format=commit %H", rng)
+	res, err := g.Stream(ctx, top, &c, withDisplay([]string{"--attr-source=" + tree, "log", binaryAsText, mergeDiffs, noRenames, noSignature, allSubmodules, "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--format=commit %H", rng})...)
 	if err != nil {
 		return 0, fmt.Errorf("git could not count the commits of the range (read %d bytes of git's patch): %w", c.read, gitrun.Bare(err))
 	}
@@ -968,6 +988,32 @@ const binaryAsText = "--text"
 // nothing of a file renamed in the range: not under the old name (the path rule skips a deletion) and not
 // under the new one. The path rules read a rename the same way.
 const noRenames = "--no-renames"
+
+// noSignature keeps a signature check, and the program a configuration names for it, out of the log gitleaks and the
+// count read.
+const noSignature = "--no-show-signature"
+
+// allSubmodules lists a submodule's entry whatever the repository's own files say of it: only the option, and no
+// setting, outranks a submodule's own.
+const allSubmodules = "--ignore-submodules=none"
+
+// markedFiles names each tracked file the index marks assume-unchanged or skip-worktree, as git's own snapshot of the
+// work tree leaves it out, and a reason when it cannot say.
+func markedFiles(ctx context.Context, g gitrun.Git, top string) ([]string, string) {
+	g.MaxOutput = maxOutput
+	res, err := g.Run(ctx, top, "ls-files", "-v", "-z")
+	if err != nil {
+		return nil, "git could not list the files of the index: " + gitrun.Bare(err).Error()
+	}
+	var out []string
+	for e := range strings.SplitSeq(string(res.Stdout), "\x00") {
+		// A tag, a space and the path: a lower-case tag is assume-unchanged, S is skip-worktree.
+		if len(e) > 2 && (e[0] >= 'a' && e[0] <= 'z' || e[0] == 'S') {
+			out = append(out, strconv.Quote(e[2:]))
+		}
+	}
+	return out, ""
+}
 
 // Git's empty trees: the attributes of a tree that holds no file.
 const (

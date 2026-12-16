@@ -210,6 +210,32 @@ func TestTheShimsPushHandsTheRulesSwitchOn(t *testing.T) {
 	}
 }
 
+// The built-in check hands the size cap's variable on to its checks, 0 included, so a library on the shim can set
+// the cap its fixed argv has no flag for (finding 3 of 7764792618).
+//
+// What it costs when this fails: a library on the shim reads no file past the default cap of 10 MB and has no way
+// to a push that reads every file.
+func TestTheShimsPushHandsTheCapOn(t *testing.T) { //nolint:paralleltest // standinCheck swaps the package's selfCheck, so the test is not parallel
+	tr, head := shimTree(t, standinCfg{show: []string{leak.CapVar}}, releasePin)
+	standinCheck(t, tr, time.Minute)
+	for _, c := range []struct{ name, env, want string }{
+		{"zero", leak.CapVar + "=0", " " + leak.CapVar + "=0 @top"},
+		{"three", leak.CapVar + "=3", " " + leak.CapVar + "=3 @top"},
+		{"unset", "", " " + leak.CapVar + "= @top"},
+	} {
+		env := []string{"GRAGAS_NAMES_FILE=list"}
+		if c.env != "" {
+			env = append(env, c.env)
+		}
+		if code, out := shimPush(t, tr, head, env...); code != 0 {
+			t.Fatalf("%s: exit %d:\n%s", c.name, code, out)
+		}
+		if got := tr.calls(t); !slices.Contains(got, "leak"+c.want) {
+			t.Errorf("%s: ran %q, want leak%q", c.name, got, c.want)
+		}
+	}
+}
+
 // A pushed commit that is not the clean HEAD is checked in a throwaway tree.
 //
 // What it costs when this fails: a push is checked on files it does not send.

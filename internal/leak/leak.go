@@ -52,6 +52,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -75,7 +76,33 @@ const AllowHooksVar = "HATCH_ALLOW_HOOKS"
 // AllowHooksVar, and neither stands for the other.
 const AllowRulesVar = "HATCH_ALLOW_LEAK_RULES"
 
-const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--secrets-config <path>] [--timeout <duration>]
+// CapVar is the variable that sets the size cap of the secrets step when no --max-target-megabytes names one: the
+// built-in push check of a library on the shim has a fixed argv, so this is its way to another cap, 0 for none.
+const CapVar = "HATCH_MAX_TARGET_MEGABYTES"
+
+// defaultCap is the cap the flag starts from: CapVar's value when it is set and not empty, else the default of
+// hatch secrets. A value that is no whole number of 0 or more is an error that names the variable.
+func defaultCap(environ []string) (int, error) {
+	v := value(environ, CapVar)
+	if v == "" {
+		return secrets.DefaultMaxTargetMegabytes, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return secrets.DefaultMaxTargetMegabytes, fmt.Errorf("%s is %q, not a whole number of megabytes of 0 or more", CapVar, v)
+	}
+	return n, nil
+}
+
+// capFor is the cap of a run: the flag's value when the flag was given, else CapVar's, else the default.
+func capFor(flagged bool, flagValue int, environ []string) (int, error) {
+	if flagged {
+		return flagValue, nil
+	}
+	return defaultCap(environ)
+}
+
+const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--secrets-config <path>] [--max-target-megabytes <n>] [--timeout <duration>]
        hatch leak --warm [--base-ref <ref>] [--timeout <duration>]
   --warm            check nothing: build the pinned gitleaks the secrets step would run, when go's cache lacks it
   --secrets-config  a file of the work tree, a slash path below its top, that the secrets step reads as its rules in
@@ -84,6 +111,11 @@ const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--se
                     or that the ref holds as no regular file, or whose [extend] holds more than useDefault, or whose name holds
                     gitleaks.toml, is exit 2. A first push has no base ref and obeys no config of the push, so the flag does not
                     change it.
+  --max-target-megabytes
+                    the size cap passed to gitleaks (default 10, hatch secrets's own, or the value of HATCH_MAX_TARGET_MEGABYTES
+                    when that is set, which is how a library on the shim, whose push check has no flags, sets it; 0 is no cap).
+                    gitleaks skips a file of at least n+1 MB and says nothing of it, so the secrets step names each file it
+                    skips with its size, on stdout, and passes: a push that must read every file sets 0
   --names-list-env  the variable that holds the absolute path of the private-names list. Required: a
                     variable that is unset, or a list that cannot be read, is exit 2. Nothing of the list prints.
   --base-ref        the ref a new branch is measured from (refs/remotes/origin/main by default)
@@ -135,6 +167,7 @@ type runner struct {
 	timeout       time.Duration
 	baseRef       string // the ref the gitleaks pin is read from: the armed one, never the pushed tree
 	secretsConfig string // --secrets-config: a file of the tree (slash path) the secrets step reads as its rules, from the base ref
+	capMB         int    // --max-target-megabytes, given to hatch secrets
 	first         bool   // a first push to an empty origin: no base ref, and the whole history is read
 	rules         bool   // AllowRulesVar is 1: the push may add or change the root .gitleaks.toml
 	exempt        struct {
@@ -162,7 +195,17 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	fl.BoolVar(&warm, "warm", false, "")
 	fl.StringVar(&baseRef, "base-ref", "refs/remotes/origin/main", "")
 	fl.DurationVar(&timeout, "timeout", timeout, "")
+	capMB := secrets.DefaultMaxTargetMegabytes
+	fl.IntVar(&capMB, "max-target-megabytes", capMB, "")
 	err := fl.Parse(args)
+	flagged := false
+	fl.Visit(func(f *flag.Flag) { flagged = flagged || f.Name == "max-target-megabytes" })
+	if err == nil {
+		capMB, err = capFor(flagged, capMB, environ)
+	}
+	if err == nil && capMB < 0 {
+		err = errors.New("--max-target-megabytes is not negative")
+	}
 	if reason := secretsConfigProblem(secretsConfig); err == nil && reason != "" {
 		err = errors.New(reason)
 	}
@@ -184,6 +227,7 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	}
 	r := &runner{ctx: ctx, git: g, environ: environ, stdout: stdout, stderr: stderr, timeout: timeout, baseRef: baseRef, rules: value(environ, AllowRulesVar) == "1"}
 	r.secretsConfig = secretsConfig
+	r.capMB = capMB
 	if r.top, err = r.git.Top(ctx, dir); err != nil {
 		return fail("the work tree's top cannot be read: %v", gitrun.Bare(err))
 	}
@@ -744,7 +788,7 @@ func (r *runner) scan(spans []span, bin string) (int, string) {
 		if r.first {
 			mode, rng = "--ref", s.head
 		}
-		args := []string{mode, rng, "--gitleaks", bin, "--dir", r.top, "--timeout", r.timeout.String()}
+		args := []string{mode, rng, "--gitleaks", bin, "--dir", r.top, "--timeout", r.timeout.String(), "--max-target-megabytes", strconv.Itoa(r.capMB)}
 		if config != "" {
 			args = append(args, "--config", config)
 		}
@@ -752,7 +796,16 @@ func (r *runner) scan(spans []span, bin string) (int, string) {
 		if r.rules {
 			run = secrets.RunAllowingRules
 		}
-		switch code := run(r.ctx, args, &out, &errs); code {
+		code := run(r.ctx, args, &out, &errs)
+		// What hatch secrets names as skipped for its size is printed whatever its verdict: never a silent skip.
+		for line := range strings.SplitSeq(out.String(), "\n") {
+			if strings.HasPrefix(line, "hatch secrets: skipped") || strings.Contains(line, "files over the cap went unread") {
+				if _, err := io.WriteString(r.stdout, line+"\n"); err != nil {
+					return exitError, err.Error()
+				}
+			}
+		}
+		switch code {
 		case 0:
 		case 1:
 			return exitRefused, redReason(out.String(), errs.String())
