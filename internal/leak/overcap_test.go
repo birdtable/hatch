@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -64,23 +63,26 @@ func TestTheCapIsPassedAndAFileOverItIsNamedWhileOneUnderItStillRefuses(t *testi
 // size, and a person reads a skip that does not say how big the file was.
 func TestAnOverCapPathWithANewlineIsOneQuotedLineWithItsSize(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" { //nolint:forbidigo // only the file system's refusal of the name is tested for, and this row cannot be made there
-		t.Skip("a path with a newline cannot exist on windows") //nolint:forbidigo // the file system refuses the name, so there is no row
+	// A file system that refuses a newline in a name (windows) gets a right-to-left override instead, which a
+	// terminal would also act on, and which %q also escapes: the row runs everywhere and skips nowhere.
+	name := "a\nb.txt"
+	if err := os.WriteFile(filepath.Join(t.TempDir(), name), nil, 0o600); err != nil {
+		name = "a" + string(rune(0x202e)) + "b.txt"
 	}
 	if testing.Short() {
 		t.Skip("a row on the real gitleaks: the release tier runs it") //nolint:forbidigo // like the row above
 	}
 	bin := pinnedGitleaks(t)
 	over := "token = nothing\n" + strings.Repeat("x", 2_500_000) + "\n"
-	dir, refs := push(t, map[string]string{"a\nb.txt": over}, "add")
+	dir, refs := push(t, map[string]string{name: over}, "add")
 	head, base, _ := strings.Cut(refs, ":")
 	var out bytes.Buffer
 	r := &runner{ctx: t.Context(), git: openGit(t), top: dir, baseRef: "refs/remotes/origin/main", timeout: time.Minute, capMB: 1, stdout: &out}
 	if code, msg := r.scan([]span{{base: base, head: head}}, filepath.Clean(bin)); code != exitOK {
 		t.Fatalf("exit %d %q:\n%s", code, msg, &out)
 	}
-	want := "hatch secrets: skipped, not read by gitleaks: " + strconv.Quote("a\nb.txt") + ", " + strconv.Itoa(len(over)) + " bytes, over the cap of 1 MB\n"
-	if !strings.Contains(out.String(), want) || strings.Contains(out.String(), "a\nb.txt") {
+	want := "hatch secrets: skipped, not read by gitleaks: " + strconv.Quote(name) + ", " + strconv.Itoa(len(over)) + " bytes, over the cap of 1 MB\n"
+	if !strings.Contains(out.String(), want) || strings.Contains(out.String(), name) {
 		t.Errorf("want one quoted line %q with its size, got:\n%s", want, &out)
 	}
 }
