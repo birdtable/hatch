@@ -1,6 +1,7 @@
 package gitrun
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,7 +58,7 @@ func TestNoProgramRunsWhenTheRepositoryAllowsTheFileProtocolAndNoLazyFetchIsRead
 	if !slices.ContainsFunc(env, func(v string) bool { return strings.HasPrefix(v, "GIT_ALLOW_PROTOCOL=") }) {
 		t.Fatal("HoldEnv names no list of allowed protocols")
 	}
-	cmd := exec.Command("git", append([]string{"-C", dir}, noFetch([]string{"cat-file", "--batch-check"})...)...)
+	cmd := exec.CommandContext(context.Background(), "git", append([]string{"-C", dir}, noFetch([]string{"cat-file", "--batch-check"})...)...) //nolint:gosec // git, with arguments this test built
 	cmd.Env = env
 	cmd.Stdin = strings.NewReader(blob + "\n")
 	_ = cmd.Run() // a missing object is an error of the run; only the marker is asserted
