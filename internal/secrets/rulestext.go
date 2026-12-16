@@ -128,6 +128,7 @@ func (r rulesScan) write(ctx context.Context, dir string, blobs []rulesChange) (
 
 // finding is the part of a gitleaks JSON report that says where a match lies.
 type finding struct {
+	RuleID             string
 	File               string
 	StartLine, EndLine int
 }
@@ -208,6 +209,7 @@ func reportReason(path string, code int, added map[string]map[int]bool) string {
 	if code != 0 && len(found) == 0 {
 		return fmt.Sprintf("gitleaks exited %d over the pushed %s and reports no finding: it failed", code, rulesFile)
 	}
+	var named []string
 	for _, f := range found {
 		if f.StartLine < 1 || f.EndLine < f.StartLine {
 			return "gitleaks reported a finding in the pushed " + rulesFile + " with no line, so it cannot be told from an added one"
@@ -218,9 +220,17 @@ func reportReason(path string, code int, added map[string]map[int]bool) string {
 		}
 		for n := f.StartLine; n <= f.EndLine; n++ {
 			if lines[n] {
-				return fmt.Sprintf("gitleaks exited %d over the pushed %s: it found a secret in it, or failed", max(code, 1), rulesFile)
+				named = append(named, fmt.Sprintf("rule %s at %s:%d", plain(f.RuleID), rulesFile, f.StartLine))
+				break
 			}
 		}
 	}
-	return ""
+	if len(named) == 0 {
+		return ""
+	}
+	more := ""
+	if len(named) > maxNamed {
+		more, named = fmt.Sprintf("; and %d more", len(named)-maxNamed), named[:maxNamed]
+	}
+	return fmt.Sprintf("gitleaks exited %d over the pushed %s: it found a secret in it, named by rule and line, never by value: %s%s", max(code, 1), rulesFile, strings.Join(named, "; "), more)
 }
