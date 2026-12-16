@@ -186,13 +186,9 @@ func rangeIDs(ctx context.Context, g gitrun.Git, top, rng string) (string, strin
 // each file recorded again, whatever git's stat cache says of it. The repository's own index is not written.
 func trackedTree(ctx context.Context, g gitrun.Git, top, attrs string) (string, string) {
 	g.MaxOutput = maxOutput
-	idx, err := g.Read(ctx, top, []string{"rev-parse", "--path-format=absolute", "--git-path", "index"}, gitrun.Expr)
-	if err != nil {
-		return "", "git could not say where the index is: " + gitrun.Bare(err).Error()
-	}
-	data, err := os.ReadFile(strings.TrimSpace(idx))
-	if err != nil {
-		return "", "the index could not be copied: " + gitrun.Bare(err).Error()
+	listing, err := g.Run(ctx, top, "ls-files", "--stage", "-z")
+	if err != nil || listing.Code != 0 {
+		return "", "git could not list the index"
 	}
 	folder, remove, err := freshFolder("hatch-secrets-index-")
 	if err != nil {
@@ -200,10 +196,7 @@ func trackedTree(ctx context.Context, g gitrun.Git, top, attrs string) (string, 
 	}
 	tree, reason := func() (string, string) {
 		copyOf := filepath.Join(folder, "index")
-		if err := os.WriteFile(filepath.Join(folder, "index"), data, 0o600); err != nil { //nolint:gosec // G703: a file of the folder this run made
-			return "", "the copy of the index cannot be written: " + gitrun.Bare(err).Error()
-		}
-		if err := g.AddTracked(ctx, top, copyOf, attrs); err != nil {
+		if err := g.AddTracked(ctx, top, copyOf, attrs, string(listing.Stdout)); err != nil {
 			return "", "git could not record the work tree: " + gitrun.Bare(err).Error()
 		}
 		t, err := g.R.WriteTree(ctx, top, copyOf)
