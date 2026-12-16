@@ -1,0 +1,3 @@
+kind: Changed
+body: The 1 GiB cap on the patch hatch secrets reads to count commits is gone. With --range, --ref, --staged or --tree the patch is counted as git writes it, holding none of it in memory, so a repository is no longer red for the size of its history. go-proc is v0.33.0, for Cmd.Stream.
+time: 2026-12-16T01:20:00.000000+00:00

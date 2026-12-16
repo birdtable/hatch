@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -11,25 +12,60 @@ import (
 	"github.com/birdtable/hatch/internal/testgit"
 )
 
-// A patch past the count's bound is red, naming the bound and what was read,
-// and one inside it is counted.
+// A range is counted from git's patch as it is written, with no bound on its size.
 //
-// What it costs when this fails: a count of part of a patch is taken for the
-// whole, or a refusal does not say which limit a repository met.
-func TestAPatchPastTheCountsBoundIsRedByName(t *testing.T) {
+// What it costs when this fails: a repository whose history has grown past a bound is red for its size alone.
+func TestARangeIsCountedWithNoBoundOnItsPatch(t *testing.T) {
 	t.Parallel()
 	dir := repo(t, map[string]string{"a.txt": strings.Repeat("a line of text\n", 100)})
 	g, err := gitrun.Open(gitTimeout, 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := rangeCount(context.Background(), g, dir, emptyTreeSHA1, "HEAD", maxPatch)
+	n, err := rangeCount(context.Background(), g, dir, emptyTreeSHA1, "HEAD")
 	if err != nil || n != 1 {
-		t.Fatalf("inside the bound: %d commits, %v, want 1", n, err)
+		t.Fatalf("a range of one commit: %d commits, %v, want 1", n, err)
 	}
-	n, err = rangeCount(context.Background(), g, dir, emptyTreeSHA1, "HEAD", 200)
-	if err == nil || n != 0 || !strings.Contains(err.Error(), "read 200 bytes of git's patch, of at most 200") {
-		t.Fatalf("past the bound: %d commits, %v, want an error naming the bound", n, err)
+}
+
+// A patch of more than the old 1 GiB bound is counted right, written in chunks that cut its lines anywhere, and
+// is not held: the count's own allocation stays far under the patch's size.
+//
+// What it costs when this fails: a commit is counted twice or not at all where a chunk ends inside a line, or the
+// count holds the patch it reads, so a large history costs its size in memory.
+func TestAPatchOverTheOldBoundIsCountedWithoutBeingHeld(t *testing.T) {
+	// Not parallel: TotalAlloc is the whole process's, and parallel tests are paused until the serial ones finish, so
+	// nothing else allocates while this one reads its figure.
+	// One commit: its line, a deleted file (no count), then a file with two hunks (counts once).
+	one := "commit 0123456789abcdef0123456789abcdef01234567\n" +
+		"diff --git a/gone.txt b/gone.txt\ndeleted file mode 100644\n@@ -1 +0,0 @@\n-gone\n" +
+		"diff --git a/kept.txt b/kept.txt\n@@ -0,0 +1,2 @@\n+first\n+second\n@@ -5 +6 @@\n-x\n+y\n"
+	body := []byte(one + strings.Repeat("+a line of text that is added, long enough to make the patch large\n", 1<<14))
+	rounds := int((int64(1)<<30+1<<20)/int64(len(body))) + 1
+	var c patchCount
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	// Chunks of 7919 bytes, a prime, so a cut falls inside each kind of line over the run.
+	const chunk = 7919
+	for range rounds {
+		for rest := body; len(rest) > 0; {
+			k := min(chunk, len(rest))
+			if _, err := c.Write(rest[:k]); err != nil {
+				t.Fatal(err)
+			}
+			rest = rest[k:]
+		}
+	}
+	runtime.ReadMemStats(&after)
+	if got := c.finish(); got != rounds {
+		t.Errorf("counted %d commits of %d", got, rounds)
+	}
+	if c.read <= 1<<30 {
+		t.Errorf("the patch was %d bytes, want more than 1 GiB", c.read)
+	}
+	if grown := after.TotalAlloc - before.TotalAlloc; grown > 64<<20 {
+		t.Errorf("the count allocated %d bytes for a patch of %d: it holds the patch", grown, c.read)
 	}
 }
 

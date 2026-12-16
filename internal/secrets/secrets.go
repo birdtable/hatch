@@ -82,11 +82,6 @@ const (
 	exitNoGit  = 3
 	maxOutput  = 64 << 20
 	gitTimeout = 2 * time.Minute
-	// maxPatch is how many bytes of git's patch the count of a range reads. The
-	// patch holds every line the scope adds or removes, so a tree or a history is
-	// at least its own text's size here. The output is held in memory while it is
-	// counted, so it has a bound, and a patch past it is red.
-	maxPatch = 1 << 30
 )
 
 const usage = `usage: hatch secrets (--all | --range <base>..<head> | --ref <ref> | --staged | --tree) [--gitleaks <path>] [--config <file>]... [--dir <folder>] [--timeout <duration>]
@@ -142,8 +137,7 @@ A --config outside the work tree is read for its [extend] path only, relative to
 gitleaks reads it: a file of the tree it leads to is held as an in-tree config is. One whose [extend]
 path is not a plain quoted string on one line, or that spells a key with an escape, is red.
 gitleaks's default allow-list still skips that file's own text, so a secret written in it is not found.
-Any mode but --all reads at most 1 GiB of git's patch to count commits,
-and is red past that, naming the bound and what it read. A shallow clone and a grafts file are
+Any mode but --all counts commits from git's patch as it is written, with no bound on its size. A shallow clone and a grafts file are
 red, since git then shows a history other than the one it holds.
 
 It runs gitleaks, with --redact, over what the mode names, and is green only when gitleaks ran,
@@ -337,7 +331,7 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 	}
 	want := 0
 	if !all {
-		if want, err = rangeCount(ctx, g, top, attrs, rng, maxPatch); err != nil {
+		if want, err = rangeCount(ctx, g, top, attrs, rng); err != nil {
 			return red("%v", err)
 		}
 	}
@@ -875,36 +869,16 @@ func callerIndex(ctx context.Context, g gitrun.Git, top string) string {
 // a binary file even under --text, so it cannot say), and the attributes are the
 // empty tree's, so none turns a file's diff off. A gitleaks bump
 // can move this set, and the real-gitleaks test shows it.
-func rangeCount(ctx context.Context, g gitrun.Git, top, tree, rng string, bound int) (int, error) {
-	g.MaxOutput = bound
-	res, err := g.Run(ctx, top, "--attr-source="+tree, "log", binaryAsText, mergeDiffs, noRenames, "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--format=commit %H", rng)
+func rangeCount(ctx context.Context, g gitrun.Git, top, tree, rng string) (int, error) {
+	var c patchCount
+	res, err := g.Stream(ctx, top, &c, "--attr-source="+tree, "log", binaryAsText, mergeDiffs, noRenames, "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--format=commit %H", rng)
 	if err != nil {
-		return 0, fmt.Errorf("git could not count the commits of the range (read %d bytes of git's patch, of at most %d): %w", len(res.Stdout), bound, gitrun.Bare(err))
+		return 0, fmt.Errorf("git could not count the commits of the range (read %d bytes of git's patch): %w", c.read, gitrun.Bare(err))
 	}
 	if res.Code != 0 {
 		return 0, errors.New("git could not read the range: name <base>..<head> as git knows them")
 	}
-	// A line of a hunk starts with +, - or a space (-U0: no space); a header
-	// line, the format's commit line and a hunk's own @@ line start with none.
-	// A commit counts at its first hunk of a file that is not deleted: gitleaks reads a commit that only
-	// removes lines from a file, and one that deletes a whole file it does not.
-	n, counted, deleted := 0, false, false
-	// The lines are read where they are: a copy of the patch would double what
-	// the bound lets it hold.
-	for line := range bytes.SplitSeq(res.Stdout, []byte("\n")) {
-		switch {
-		case bytes.HasPrefix(line, []byte("commit ")):
-			counted, deleted = false, false
-		case bytes.HasPrefix(line, []byte("diff --git ")):
-			deleted = false
-		case bytes.HasPrefix(line, []byte("deleted file mode ")):
-			deleted = true
-		case bytes.HasPrefix(line, []byte("@@")) && !deleted && !counted:
-			counted = true
-			n++
-		}
-	}
-	return n, nil
+	return c.finish(), nil
 }
 
 // history is why the repository's history cannot be scanned, or "": git
