@@ -57,7 +57,13 @@ func ciRun(ctx context.Context, stdout, stderr io.Writer) int {
 	if timeout == "" {
 		timeout = "10m"
 	}
-	skip := append([]string{rootTest}, parity...)
+	// The rows on the real gitleaks run in `gates gitleaks`, a job of their own, from the same list.
+	rows, err := realTests(secretsFolder)
+	if err != nil {
+		say(stderr, "gates: ci: %v", err)
+		return exitRed
+	}
+	skip := append(append([]string{rootTest}, parity...), rows...)
 	args := []string{"test", "-json", "-shuffle=on", "-count=1", "-timeout=" + timeout,
 		"-skip=^(" + strings.Join(skip, "|") + ")$"}
 	var env []string

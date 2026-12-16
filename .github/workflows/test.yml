@@ -34,16 +34,16 @@ jobs:
       race: 'off'
       no-test-packages: '["github.com/birdtable/hatch/internal/ending", "github.com/birdtable/hatch/internal/testgit"]'
       api: false
-      # internal/leak alone takes over 5 minutes a count on windows-latest and ran past the 10m test deadline of a
-      # slow runner. A split of the leg cannot hold: the ci task leaves out the two parity tests and the root row, so
-      # the parts job reads them as run in no job. The deadline is raised instead, and every test still runs.
-      test-timeout: 15m
+      # The rows on the real gitleaks (46 of internal/secrets, each building and running the pinned tool) are the
+      # extra check `gitleaks` on each system, and the ci task leaves them out by the same list: every test runs once.
+      # The deadline is the default, 10m.
       gragas: blocking
+      checks-os: '["ubuntu-latest", "windows-latest", "macos-latest"]'
       # The whole history: ci-lint's golangci-lint reads issues.new-from-rev, and ci-checks' api gate holds the
       # breaks since the last v* tag; each is red on a shallow clone, as the lint and checks jobs said.
       fetch-depth: 0
       build-targets: '["darwin/arm64", "windows/amd64"]'
-      extra-checks: '[{"task":"ci-lint","timeout":10,"paths":["**"]}, {"task":"ci-checks","timeout":10,"paths":["**"]}]'
+      extra-checks: '[{"task":"ci-lint","timeout":10,"paths":["**"]}, {"task":"ci-checks","timeout":10,"paths":["**"]}, {"task":"gitleaks","timeout":10,"systems":["ubuntu-latest","windows-latest","macos-latest"]}]'
   verdict:
     if: ${{ !github.event.repository.private && always() && github.event_name != 'push' }}
     needs: [ci]

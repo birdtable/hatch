@@ -73,6 +73,12 @@ tasks:
       - cmd: go tool gates ci
         timeout: 15m
 
+  gitleaks:
+    desc: the rows on the real gitleaks, which the ci task leaves out, run in a job of their own (test.yml's extra-checks)
+    cmds:
+      - cmd: go tool gates gitleaks
+        timeout: 10m
+
   second-consumer:
     desc: the second-consumer example runs hatch with values unlike any one project's, and its output follows each value
     cmds:
