@@ -28,6 +28,9 @@ import (
 // of git is the stand-in. What it does is named by the file --config gives,
 // one word, so a row picks it with no environment.
 func TestMain(m *testing.M) {
+	if strings.TrimSuffix(filepath.Base(os.Args[0]), filepath.Ext(os.Args[0])) == wrapName {
+		os.Exit(wrapGit(os.Args[1:]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "git" {
 		os.Exit(fakeGitleaks(os.Args[2:], os.Stdout, os.Stderr)) //nolint:forbidigo // the stand-in is a child process: its own stdout and stderr are the streams the scan reads
 	}
@@ -59,6 +62,9 @@ func fakeGitleaks(args []string, stdout, stderr io.Writer) int {
 			return 97
 		}
 		if err := os.WriteFile(path+".env", []byte("GIT_NO_REPLACE_OBJECTS="+os.Getenv("GIT_NO_REPLACE_OBJECTS")+"\n"), 0o600); err != nil {
+			return 97
+		}
+		if err := os.WriteFile(path+".dir", []byte(recordDir(args)), 0o600); err != nil {
 			return 97
 		}
 		say("INF 1 commits scanned.")

@@ -140,8 +140,7 @@ func TestTheShimsPushRunsTheChecksAtTheTop(t *testing.T) {
 // both bare. They run the push check as --remote and --url do, with or without the flags beside them.
 //
 // What it costs when this fails: a library whose hook forwards "$@", as each library's old hook did, cannot push.
-func TestAPositionalRemoteAndUrlRunThePushCheckAsTheFlagsDo(t *testing.T) {
-	t.Parallel()
+func TestAPositionalRemoteAndUrlRunThePushCheckAsTheFlagsDo(t *testing.T) { //nolint:paralleltest // standinCheck swaps the package's selfCheck, so the test is not parallel
 	const url = "https://example.invalid/r.git"
 	for name, git := range map[string][]string{
 		"bare":                      {"origin", url},
@@ -164,8 +163,7 @@ func TestAPositionalRemoteAndUrlRunThePushCheckAsTheFlagsDo(t *testing.T) {
 // Bare values that the flags contradict, one bare value, three, and a bare value that starts with - run nothing.
 //
 // What it costs when this fails: a remote named like a flag, or a url the flags did not give, reaches the check.
-func TestABareRemoteAndUrlThatAreWrongRunNothing(t *testing.T) {
-	t.Parallel()
+func TestABareRemoteAndUrlThatAreWrongRunNothing(t *testing.T) { //nolint:paralleltest // standinCheck swaps the package's selfCheck, so the test is not parallel
 	for name, git := range map[string][]string{
 		"one":          {"origin"},
 		"three":        {"origin", "u", "v"},
@@ -202,6 +200,32 @@ func TestTheShimsPushHandsTheRulesSwitchOn(t *testing.T) {
 		{"no switch set", nil, " " + leak.AllowRulesVar + "= " + leak.AllowHooksVar + "= PLANTED_TOKEN= @top"},
 	} {
 		if code, out := shimPush(t, tr, head, append([]string{"GRAGAS_NAMES_FILE=list"}, c.env...)...); code != 0 {
+			t.Fatalf("%s: exit %d:\n%s", c.name, code, out)
+		}
+		if got := tr.calls(t); !slices.Contains(got, "leak"+c.want) {
+			t.Errorf("%s: ran %q, want leak%q", c.name, got, c.want)
+		}
+	}
+}
+
+// The built-in check hands the size cap's variable on to its checks, 0 included, so a library on the shim can set
+// the cap its fixed argv has no flag for (finding 3 of 7764792618).
+//
+// What it costs when this fails: a library on the shim reads no file past the default cap of 10 MB and has no way
+// to a push that reads every file.
+func TestTheShimsPushHandsTheCapOn(t *testing.T) { //nolint:paralleltest // standinCheck swaps the package's selfCheck, so the test is not parallel
+	tr, head := shimTree(t, standinCfg{show: []string{leak.CapVar}}, releasePin)
+	standinCheck(t, tr, time.Minute)
+	for _, c := range []struct{ name, env, want string }{
+		{"zero", leak.CapVar + "=0", " " + leak.CapVar + "=0 @top"},
+		{"three", leak.CapVar + "=3", " " + leak.CapVar + "=3 @top"},
+		{"unset", "", " " + leak.CapVar + "= @top"},
+	} {
+		env := []string{"GRAGAS_NAMES_FILE=list"}
+		if c.env != "" {
+			env = append(env, c.env)
+		}
+		if code, out := shimPush(t, tr, head, env...); code != 0 {
 			t.Fatalf("%s: exit %d:\n%s", c.name, code, out)
 		}
 		if got := tr.calls(t); !slices.Contains(got, "leak"+c.want) {

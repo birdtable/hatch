@@ -75,7 +75,12 @@ import (
 // Run is hatch apigate: args are its arguments, the gate's lines go to stdout and go's and git's own
 // error output to stderr where the gate lets it through.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	return run(ctx, args, os.Environ(), stdout, stderr)
+	return RunIn(ctx, args, nil, stdout, stderr)
+}
+
+// RunIn is Run with env set over the caller's environment, as a program's own env is set over it.
+func RunIn(ctx context.Context, args, env []string, stdout, stderr io.Writer) int {
+	return run(ctx, args, append(os.Environ(), env...), stdout, stderr) //nolint:forbidigo // the gate's entry point reads the caller's environment, as Run did
 }
 
 // programTimeout bounds each program the gate starts: building apidiff and reading a module are the
@@ -307,6 +312,12 @@ func (g *gate) exportData(dir, goos, name string, env []string) bool {
 	g.write(res.Stdout)
 	if err != nil {
 		g.write(res.Stderr)
+		// A program that fails with nothing on its error output is told by this line alone: how it ended.
+		how := err.Error()
+		if exit, ok := errors.AsType[*exitError](err); ok {
+			how = fmt.Sprintf("exited %d", exit.code)
+		}
+		g.say("api: apidiff for %s: %s", goos, how)
 		return false
 	}
 	return true

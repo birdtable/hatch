@@ -77,13 +77,15 @@ func (g Git) Do(ctx context.Context, dir string, v gg.Verb, vals ...gg.Value) (s
 	if g.R == nil {
 		return "", errors.New("the Git has no go-gitrun: make it with Open")
 	}
-	abs, err := filepath.Abs(dir)
+	abs, err := filepath.Abs(g.at(dir))
 	if err != nil {
 		return "", Bare(err)
 	}
 	if v.Max == 0 {
 		v.Max = MaxListing
 	}
+	// A bare git directory of hatch's own is read only where GIT_DIR names it.
+	v.Bare = v.Bare || g.Over != ""
 	out, err := g.R.Run(ctx, abs, v, gg.Input{}, vals...)
 	if err != nil {
 		return "", err

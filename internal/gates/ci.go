@@ -8,12 +8,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
 
 // The row that needs a file another account owns, which only root can plant. A test that skips fails the
-// job, so the whole run leaves it out and, on Linux, it runs alone as root.
+// job, so the whole run leaves it out and, on Linux and macOS, it runs alone as root.
 const (
 	rootTest    = "TestAListAnotherAccountOwnsIsRefused"
 	rootPackage = "github.com/birdtable/hatch/internal/names"
@@ -27,8 +28,8 @@ var parity = []string{ //nolint:gochecknoglobals // a fixed list of test names
 
 // ciRun is one test job of birdtable/ci's go-lib.yml, which test.yml names as `task: ci`: go test over
 // CI_PKGS with the race detector on Linux alone, shuffled and never from the cache, its events appended to
-// CI_TEST_JSON for the job's count step, which is red on any failure and any skip. On Linux the root-only
-// row then runs as root and must pass.
+// CI_TEST_JSON for the job's count step, which is red on any failure and any skip. On Linux and macOS the
+// root-only row then runs as root and must pass.
 func ciRun(ctx context.Context, stdout, stderr io.Writer) int {
 	events := os.Getenv("CI_TEST_JSON") //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
 	if events == "" {
@@ -57,25 +58,56 @@ func ciRun(ctx context.Context, stdout, stderr io.Writer) int {
 	if timeout == "" {
 		timeout = "10m"
 	}
-	skip := append([]string{rootTest}, parity...)
-	args := []string{"test", "-json", "-shuffle=on", "-count=1", "-timeout=" + timeout,
-		"-skip=^(" + strings.Join(skip, "|") + ")$"}
-	var env []string
-	if runner == "Linux" {
-		args = append(args, "-race")
-		env = []string{"CGO_ENABLED=1"}
-	}
+	args, env := ciTestArgs(runner, timeout)
 	pkgs := strings.Fields(os.Getenv("CI_PKGS")) //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
 	if len(pkgs) == 0 {
 		pkgs = []string{"./..."}
 	}
+	// The two parity tests read the shared public-text folder, so it is fetched when a package of this job is
+	// internal/leak's, and they run there with the rest: every test runs in the one job whose packages hold it.
+	if readsLeak(pkgs) {
+		dir, code, err := sharedFolder(ctx, stdout, stderr)
+		if err != nil || code != 0 {
+			return finish(max(code, exitRed), err, stderr)
+		}
+		defer os.RemoveAll(dir) //nolint:errcheck // a temporary folder
+		env = append(env, "HATCH_PUBLIC_TEXT_DIR="+filepath.Join(dir, "public-text"))
+	}
+	// The job's summary names the race input of go-lib.yml, which test.yml turns off: that input is go-lib's own race
+	// jobs. This run has the race detector on Linux whatever it says, so the log says what ran.
+	say(stdout, "gates: ci: go %s %s", strings.Join(args, " "), strings.Join(pkgs, " "))
+	if slices.Contains(args, "-race") {
+		say(stdout, "gates: ci: the race detector is on in this run (Linux), whatever the job's race input says")
+	}
 	code, err := start(ctx, "go", "", env, time.Hour, f, stderr, append(args, pkgs...)...)
 	status = max(status, finish(code, err, stderr))
 
-	if runner == "Linux" {
-		status = max(status, asRoot(ctx, events, f, stdout, stderr))
+	// The row is in a file built for Unix, so it runs as root on Linux and macOS: no system leaves it out unrun.
+	if runner != "Windows" {
+		status = max(status, asRoot(ctx, events, runner == "Linux", f, stdout, stderr))
 	}
 	return status
+}
+
+// readsLeak says whether the packages a job tests hold internal/leak: named, or by a pattern that reaches it.
+func readsLeak(pkgs []string) bool {
+	for _, p := range pkgs {
+		p = strings.TrimPrefix(filepath.ToSlash(p), "./")
+		if p == "..." || p == "internal/..." || p == "internal/leak" || p == "github.com/birdtable/hatch/internal/leak" {
+			return true
+		}
+	}
+	return false
+}
+
+// ciTestArgs is the go test of one test job on the runner (RUNNER_OS) and its environment: shuffled, never from the
+// cache, its events as JSON, only the root-only row left out (it runs as root), and the race detector on Linux alone.
+func ciTestArgs(runner, timeout string) (args, env []string) {
+	args = []string{"test", "-json", "-shuffle=on", "-count=1", "-timeout=" + timeout, "-skip=^" + rootTest + "$"}
+	if runner == "Linux" {
+		return append(args, "-race"), []string{"CGO_ENABLED=1"}
+	}
+	return args, nil
 }
 
 // wholeHistory fetches the history and tags a shallow checkout leaves out, which tests read. go-lib.yml's
@@ -119,14 +151,18 @@ func named(ctx context.Context, pkg, name string, stderr io.Writer) bool {
 
 // asRoot runs the root-only row under sudo, from a test binary built first, appends its events, and is red
 // unless that row has a pass event of its own.
-func asRoot(ctx context.Context, events string, f, stdout, stderr io.Writer) int {
+func asRoot(ctx context.Context, events string, race bool, f, stdout, stderr io.Writer) int {
 	dir, err := os.MkdirTemp(os.Getenv("RUNNER_TEMP"), "names") //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
 	if err != nil {
 		say(stderr, "gates: ci: %v", err)
 		return exitRed
 	}
 	bin := filepath.Join(dir, "names.test")
-	code, err := start(ctx, "go", "", []string{"CGO_ENABLED=1"}, 10*time.Minute, stdout, stderr, "test", "-c", "-race", "-o", bin, "./internal/names")
+	build, env := []string{"test", "-c", "-o", bin, "./internal/names"}, []string(nil)
+	if race {
+		build, env = []string{"test", "-c", "-race", "-o", bin, "./internal/names"}, []string{"CGO_ENABLED=1"}
+	}
+	code, err := start(ctx, "go", "", env, 10*time.Minute, stdout, stderr, build...)
 	if err != nil || code != 0 {
 		return finish(max(code, exitRed), err, stderr)
 	}
