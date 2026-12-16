@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/birdtable/go-files/appdirs"
+	"github.com/birdtable/go-files/confine"
 	"github.com/birdtable/go-gitrun/gitenv"
 	"github.com/birdtable/go-proc/proc"
 	"github.com/birdtable/hatch/internal/gitrun"
@@ -137,16 +139,29 @@ func (r rulesScan) pass(ctx context.Context, dir, config string, added map[strin
 	if err != nil {
 		return "the config path cannot be resolved: " + gitrun.Bare(err).Error()
 	}
-	// The report lives in a 0700 folder this run makes, outside dir so gitleaks does not scan it.
-	home, err := os.MkdirTemp("", "hatch-secrets-report-")
+	// The report lives in a fresh folder this run makes in the account's own temp folder, outside dir so gitleaks does
+	// not scan it. go-files makes it owner-only on every system: os.MkdirTemp's 0700 holds on Unix alone, and on
+	// Windows that folder takes the access list of the user's TEMP.
+	tmp, err := appdirs.Temp("hatch")
 	if err != nil {
 		return "a folder for the report of gitleaks cannot be made: " + gitrun.Bare(err).Error()
 	}
+	base, err := os.OpenRoot(tmp)
+	if err != nil {
+		return "a folder for the report of gitleaks cannot be made: " + gitrun.Bare(err).Error()
+	}
+	defer base.Close()
+	folder, name, err := confine.MkdirFresh(base, "hatch-secrets-report-")
+	if err != nil {
+		return "a folder for the report of gitleaks cannot be made: " + gitrun.Bare(err).Error()
+	}
+	defer folder.Close()
 	defer func() {
-		if err := os.RemoveAll(home); err != nil && reason == "" {
+		if err := confine.RemoveAll(base, name); err != nil && reason == "" {
 			reason = "the report of gitleaks could not be removed: " + gitrun.Bare(err).Error()
 		}
 	}()
+	home := filepath.Join(tmp, name)
 	report := filepath.Join(home, "report.json")
 	res, err := proc.Run(ctx, proc.Cmd{
 		Path:      r.bin,
