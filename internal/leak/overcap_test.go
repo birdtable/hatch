@@ -110,6 +110,23 @@ func TestTheCapComesFromTheVariableWhenNoFlagNamesOne(t *testing.T) {
 			t.Errorf("%s: cap %d, error %v; want %d, ok %v", c.name, got, err, c.want, c.ok)
 		}
 	}
+	// The flag wins over the variable, a bad variable included; with no flag the variable wins over the default.
+	for _, c := range []struct {
+		name    string
+		flagged bool
+		flag    int
+		environ []string
+		want    int
+	}{
+		{"flag 2 over variable 0", true, 2, []string{CapVar + "=0"}, 2},
+		{"flag 0 over variable 5", true, 0, []string{CapVar + "=5"}, 0},
+		{"flag over a bad variable", true, 7, []string{CapVar + "=big"}, 7},
+		{"variable over default", false, 10, []string{CapVar + "=0"}, 0},
+	} {
+		if got, err := capFor(c.flagged, c.flag, c.environ); err != nil || got != c.want {
+			t.Errorf("%s: cap %d, error %v; want %d", c.name, got, err, c.want)
+		}
+	}
 	var out, errb bytes.Buffer
 	if code := Run(t.Context(), t.TempDir(), []string{CapVar + "=big"}, []string{"--names-list-env", "X"}, &out, &errb); code != exitError || !strings.Contains(errb.String(), CapVar) {
 		t.Errorf("a variable that is no number: want exit %d naming %s, got %d:\n%s", exitError, CapVar, code, &errb)

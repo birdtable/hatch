@@ -94,6 +94,14 @@ func defaultCap(environ []string) (int, error) {
 	return n, nil
 }
 
+// capFor is the cap of a run: the flag's value when the flag was given, else CapVar's, else the default.
+func capFor(flagged bool, flagValue int, environ []string) (int, error) {
+	if flagged {
+		return flagValue, nil
+	}
+	return defaultCap(environ)
+}
+
 const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--secrets-config <path>] [--max-target-megabytes <n>] [--timeout <duration>]
        hatch leak --warm [--base-ref <ref>] [--timeout <duration>]
   --warm            check nothing: build the pinned gitleaks the secrets step would run, when go's cache lacks it
@@ -187,10 +195,13 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	fl.BoolVar(&warm, "warm", false, "")
 	fl.StringVar(&baseRef, "base-ref", "refs/remotes/origin/main", "")
 	fl.DurationVar(&timeout, "timeout", timeout, "")
-	capMB, err := defaultCap(environ)
+	capMB := secrets.DefaultMaxTargetMegabytes
 	fl.IntVar(&capMB, "max-target-megabytes", capMB, "")
+	err := fl.Parse(args)
+	flagged := false
+	fl.Visit(func(f *flag.Flag) { flagged = flagged || f.Name == "max-target-megabytes" })
 	if err == nil {
-		err = fl.Parse(args)
+		capMB, err = capFor(flagged, capMB, environ)
 	}
 	if err == nil && capMB < 0 {
 		err = errors.New("--max-target-megabytes is not negative")
