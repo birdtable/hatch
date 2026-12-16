@@ -14,7 +14,7 @@ import (
 )
 
 // The row that needs a file another account owns, which only root can plant. A test that skips fails the
-// job, so the whole run leaves it out and, on Linux, it runs alone as root.
+// job, so the whole run leaves it out and, on Linux and macOS, it runs alone as root.
 const (
 	rootTest    = "TestAListAnotherAccountOwnsIsRefused"
 	rootPackage = "github.com/birdtable/hatch/internal/names"
@@ -28,8 +28,8 @@ var parity = []string{ //nolint:gochecknoglobals // a fixed list of test names
 
 // ciRun is one test job of birdtable/ci's go-lib.yml, which test.yml names as `task: ci`: go test over
 // CI_PKGS with the race detector on Linux alone, shuffled and never from the cache, its events appended to
-// CI_TEST_JSON for the job's count step, which is red on any failure and any skip. On Linux the root-only
-// row then runs as root and must pass.
+// CI_TEST_JSON for the job's count step, which is red on any failure and any skip. On Linux and macOS the
+// root-only row then runs as root and must pass.
 func ciRun(ctx context.Context, stdout, stderr io.Writer) int {
 	events := os.Getenv("CI_TEST_JSON") //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
 	if events == "" {
@@ -82,8 +82,9 @@ func ciRun(ctx context.Context, stdout, stderr io.Writer) int {
 	code, err := start(ctx, "go", "", env, time.Hour, f, stderr, append(args, pkgs...)...)
 	status = max(status, finish(code, err, stderr))
 
-	if runner == "Linux" {
-		status = max(status, asRoot(ctx, events, f, stdout, stderr))
+	// The row is in a file built for Unix, so it runs as root on Linux and macOS: no system leaves it out unrun.
+	if runner != "Windows" {
+		status = max(status, asRoot(ctx, events, runner == "Linux", f, stdout, stderr))
 	}
 	return status
 }
@@ -150,14 +151,18 @@ func named(ctx context.Context, pkg, name string, stderr io.Writer) bool {
 
 // asRoot runs the root-only row under sudo, from a test binary built first, appends its events, and is red
 // unless that row has a pass event of its own.
-func asRoot(ctx context.Context, events string, f, stdout, stderr io.Writer) int {
+func asRoot(ctx context.Context, events string, race bool, f, stdout, stderr io.Writer) int {
 	dir, err := os.MkdirTemp(os.Getenv("RUNNER_TEMP"), "names") //nolint:forbidigo // the gate's own settings, which CI hands it in the environment
 	if err != nil {
 		say(stderr, "gates: ci: %v", err)
 		return exitRed
 	}
 	bin := filepath.Join(dir, "names.test")
-	code, err := start(ctx, "go", "", []string{"CGO_ENABLED=1"}, 10*time.Minute, stdout, stderr, "test", "-c", "-race", "-o", bin, "./internal/names")
+	build, env := []string{"test", "-c", "-o", bin, "./internal/names"}, []string(nil)
+	if race {
+		build, env = []string{"test", "-c", "-race", "-o", bin, "./internal/names"}, []string{"CGO_ENABLED=1"}
+	}
+	code, err := start(ctx, "go", "", env, 10*time.Minute, stdout, stderr, build...)
 	if err != nil || code != 0 {
 		return finish(max(code, exitRed), err, stderr)
 	}
