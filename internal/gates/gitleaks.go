@@ -26,7 +26,7 @@ const secretsFolder = "internal/secrets"
 func realTests(dir string) ([]string, error) {
 	files, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", dir, err)
 	}
 	var names []string
 	fset := token.NewFileSet()
