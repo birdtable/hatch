@@ -22,6 +22,17 @@ func displaySettings() [][2]string {
 		{"diff.ignoreSubmodules", "none"},
 		{"color.ui", "never"},
 		{"color.diff", "never"},
+		{"log.showSignature", "false"},
+		// Each program a configuration can name, and a read of the scan has no use for.
+		{"gpg.program", "false"},
+		{"gpg.openpgp.program", "false"},
+		{"gpg.ssh.program", "false"},
+		{"gpg.x509.program", "false"},
+		{"core.fsmonitor", "false"},
+		{"core.hooksPath", "/dev/null"},
+		{"core.pager", ""},
+		{"core.sshCommand", "false"},
+		{"credential.helper", ""},
 	}
 }
 

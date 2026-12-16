@@ -189,6 +189,11 @@ func TestNoDisplaySettingOfTheRepositoryChangesWhatIsRead(t *testing.T) {
 		"diff.relative": "true", "diff.ignoreSubmodules": "all", "color.ui": "always", "color.diff": "always",
 	}
 	for _, s := range displaySettings() {
+		// The settings that name a program, and the signature check, have their rows in display_test.go, which need a
+		// marker file and a signed commit to bite.
+		if strings.HasPrefix(s[0], "gpg.") || strings.HasPrefix(s[0], "core.") && s[0] != "core.quotePath" || s[0] == "credential.helper" || s[0] == "log.showSignature" {
+			continue
+		}
 		if _, ok := hostile[s[0]]; !ok {
 			t.Errorf("%s is forced by the scan and has no hostile row", s[0])
 		}

@@ -428,7 +428,7 @@ func (s rulesScan) scan(ctx context.Context, config, attrs string, scope []strin
 		}
 		args = append(args, "--config", abs)
 	}
-	opts := []string{noFilters, binaryAsText, mergeDiffs, noRenames}
+	opts := []string{noFilters, binaryAsText, mergeDiffs, noRenames, noSignature, allSubmodules}
 	if strings.HasPrefix(scope[0], "-") {
 		// --all: the log options of v0.9.0's run with no mode, in its order.
 		opts = append(scope, opts...)
@@ -488,7 +488,7 @@ func (s rulesScan) scan(ctx context.Context, config, attrs string, scope []strin
 func ignoredPath(ctx context.Context, s pathScan) (string, []rulesChange) {
 	g := s.g
 	g.MaxOutput = maxOutput
-	args := append([]string{"--attr-source=" + s.attrs, "log", "--no-show-signature", pathDiffs, "--no-renames", "--raw", "--no-abbrev", "-z", "--format="}, s.scope...)
+	args := append([]string{"--attr-source=" + s.attrs, "log", "--no-show-signature", allSubmodules, pathDiffs, "--no-renames", "--raw", "--no-abbrev", "-z", "--format="}, s.scope...)
 	res, err := g.Run(ctx, s.top, withDisplay(args)...)
 	if err != nil {
 		return "git could not list the paths of what is scanned: " + gitrun.Bare(err).Error(), nil
@@ -723,7 +723,7 @@ func sameAsAny(p string, held []fs.FileInfo) bool {
 // name is.
 func leftRegular(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, name string, mayDelete, frozen bool) string {
 	g.MaxOutput = maxOutput
-	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", pathDiffs, "--no-renames", "--raw", "-z", "--format="}, scope...)
+	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", allSubmodules, pathDiffs, "--no-renames", "--raw", "-z", "--format="}, scope...)
 	res, err := g.Run(ctx, top, withDisplay(args)...)
 	if err != nil {
 		return fmt.Sprintf("git could not read what a commit leaves at %q: %v", name, gitrun.Bare(err))
@@ -777,6 +777,11 @@ func treeCommit(ctx context.Context, g gitrun.Git, top string) (string, string) 
 	}
 	if g.R == nil {
 		return "", "the Git has no go-gitrun: make it with gitrun.Open"
+	}
+	if marked, why := markedFiles(ctx, g, top); why != "" {
+		return "", why
+	} else if len(marked) > 0 {
+		return "", "the index marks " + strings.Join(marked, ", ") + " as unchanged or as left out of the work tree, so git's record of the work tree would not read what is on disk: clear the mark (git update-index --no-assume-unchanged, --no-skip-worktree)"
 	}
 	from, err := g.R.Snapshot(ctx, top)
 	if err != nil {
@@ -890,7 +895,7 @@ func callerIndex(ctx context.Context, g gitrun.Git, top string) string {
 // can move this set, and the real-gitleaks test shows it.
 func rangeCount(ctx context.Context, g gitrun.Git, top, tree, rng string) (int, error) {
 	var c patchCount
-	res, err := g.Stream(ctx, top, &c, withDisplay([]string{"--attr-source=" + tree, "log", binaryAsText, mergeDiffs, noRenames, "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--format=commit %H", rng})...)
+	res, err := g.Stream(ctx, top, &c, withDisplay([]string{"--attr-source=" + tree, "log", binaryAsText, mergeDiffs, noRenames, noSignature, allSubmodules, "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--format=commit %H", rng})...)
 	if err != nil {
 		return 0, fmt.Errorf("git could not count the commits of the range (read %d bytes of git's patch): %w", c.read, gitrun.Bare(err))
 	}
@@ -983,6 +988,32 @@ const binaryAsText = "--text"
 // nothing of a file renamed in the range: not under the old name (the path rule skips a deletion) and not
 // under the new one. The path rules read a rename the same way.
 const noRenames = "--no-renames"
+
+// noSignature keeps a signature check, and the program a configuration names for it, out of the log gitleaks and the
+// count read.
+const noSignature = "--no-show-signature"
+
+// allSubmodules lists a submodule's entry whatever the repository's own files say of it: only the option, and no
+// setting, outranks a submodule's own.
+const allSubmodules = "--ignore-submodules=none"
+
+// markedFiles names each tracked file the index marks assume-unchanged or skip-worktree, as git's own snapshot of the
+// work tree leaves it out, and a reason when it cannot say.
+func markedFiles(ctx context.Context, g gitrun.Git, top string) ([]string, string) {
+	g.MaxOutput = maxOutput
+	res, err := g.Run(ctx, top, "ls-files", "-v", "-z")
+	if err != nil {
+		return nil, "git could not list the files of the index: " + gitrun.Bare(err).Error()
+	}
+	var out []string
+	for e := range strings.SplitSeq(string(res.Stdout), "\x00") {
+		// A tag, a space and the path: a lower-case tag is assume-unchanged, S is skip-worktree.
+		if len(e) > 2 && (e[0] >= 'a' && e[0] <= 'z' || e[0] == 'S') {
+			out = append(out, strconv.Quote(e[2:]))
+		}
+	}
+	return out, ""
+}
 
 // Git's empty trees: the attributes of a tree that holds no file.
 const (

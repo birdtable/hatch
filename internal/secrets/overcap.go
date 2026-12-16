@@ -74,7 +74,7 @@ func overCap(ctx context.Context, g gitrun.Git, top, attrs string, scope []strin
 // addedBlobs is each file of scope that a commit adds or changes, by the path and the blob the commit leaves, a
 // merge against its first parent as gitleaks reads it. A path and a blob a second commit leaves again is listed once.
 func addedBlobs(ctx context.Context, g gitrun.Git, top, attrs string, scope []string) ([]skippedFile, error) {
-	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", mergeDiffs, noRenames, "--raw", "--no-abbrev", "-z", "--format="}, scope...)
+	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", allSubmodules, mergeDiffs, noRenames, "--raw", "--no-abbrev", "-z", "--format="}, scope...)
 	res, err := g.Run(ctx, top, withDisplay(args)...)
 	if err != nil {
 		return nil, fmt.Errorf("git could not list the files in the scan: %w", gitrun.Bare(err))
