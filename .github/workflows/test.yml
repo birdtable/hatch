@@ -34,6 +34,10 @@ jobs:
       race: 'off'
       no-test-packages: '["github.com/birdtable/hatch/internal/ending", "github.com/birdtable/hatch/internal/testgit"]'
       api: false
+      # internal/leak alone takes over 5 minutes a count on windows-latest and ran past the 10m test deadline of a
+      # slow runner, so the Windows leg runs as two jobs of near-equal test time, the package cut by test where it
+      # is heavier than a job's share. Every test still runs on Windows, and the parts job checks each ran once.
+      split: '{"windows": {"by": "time", "parts": 2}}'
       gragas: blocking
       # The whole history: ci-lint's golangci-lint reads issues.new-from-rev, and ci-checks' api gate holds the
       # breaks since the last v* tag; each is red on a shallow clone, as the lint and checks jobs said.
