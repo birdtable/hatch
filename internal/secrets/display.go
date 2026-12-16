@@ -20,6 +20,12 @@ func displaySettings() [][2]string {
 		{"core.quotePath", "true"},
 		{"diff.relative", "false"},
 		{"diff.ignoreSubmodules", "none"},
+		// A submodule's change is its two commits, never a diff run inside the submodule under its own config.
+		{"diff.submodule", "short"},
+		// The file git reads a commit's tree and parents from before the commit object: the object is the history.
+		{"core.commitGraph", "false"},
+		// No remote, and no program or address a repository names for one: a missing object is an error, not a fetch.
+		{"protocol.allow", "never"},
 		{"color.ui", "never"},
 		{"color.diff", "never"},
 		{"log.showSignature", "false"},

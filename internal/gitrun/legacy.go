@@ -25,6 +25,12 @@ import (
 //   - worktree prune, which hatch hook runs after a throwaway tree's removal by
 //     git failed and its folder is gone. It checks nothing out.
 
+// noFetch is args behind a setting that lets git reach no remote, and no program or address a repository names for
+// one: an object a repository lacks is an error of the run, never a fetch. The runs below also set GIT_NO_LAZY_FETCH.
+func noFetch(args []string) []string {
+	return append([]string{"-c", "protocol.allow=never"}, args...)
+}
+
 // Run runs git in dir with args and returns its result, whatever its exit
 // code. The environment is gitenv.Env over proc.Bare, so no variable of the
 // caller's and no configuration of the host's moves it, with replace refs
@@ -34,8 +40,8 @@ import (
 func (g Git) Run(ctx context.Context, dir string, args ...string) (proc.Result, error) {
 	return proc.Run(ctx, proc.Cmd{
 		Path:      g.Path,
-		Args:      gitenv.ReadArgs(dir, args...),
-		Env:       gitenv.Env(proc.Bare(), "GIT_NO_REPLACE_OBJECTS=1"),
+		Args:      gitenv.ReadArgs(dir, noFetch(args)...),
+		Env:       gitenv.Env(proc.Bare(), "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1"),
 		Timeout:   g.Timeout,
 		MaxOutput: g.MaxOutput,
 		// Windows refuses a run of no Drain: it bounds each read of the
@@ -49,8 +55,8 @@ func (g Git) Run(ctx context.Context, dir string, args ...string) (proc.Result, 
 func (g Git) Stream(ctx context.Context, dir string, out io.Writer, args ...string) (proc.Result, error) {
 	res, err := proc.Run(ctx, proc.Cmd{
 		Path:      g.Path,
-		Args:      gitenv.ReadArgs(dir, args...),
-		Env:       gitenv.Env(proc.Bare(), "GIT_NO_REPLACE_OBJECTS=1"),
+		Args:      gitenv.ReadArgs(dir, noFetch(args)...),
+		Env:       gitenv.Env(proc.Bare(), "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1"),
 		Timeout:   g.Timeout,
 		Stdout:    out,
 		Stderr:    io.Discard,
@@ -69,8 +75,8 @@ func (g Git) Stream(ctx context.Context, dir string, out io.Writer, args ...stri
 func (g Git) Sizes(ctx context.Context, dir string, ids []string) (map[string]int64, error) {
 	res, err := proc.Run(ctx, proc.Cmd{
 		Path:      g.Path,
-		Args:      gitenv.ReadArgs(dir, "cat-file", "--batch-check=%(objectname) %(objectsize)"),
-		Env:       gitenv.Env(proc.Bare(), "GIT_NO_REPLACE_OBJECTS=1"),
+		Args:      gitenv.ReadArgs(dir, noFetch([]string{"cat-file", "--batch-check=%(objectname) %(objectsize)"})...),
+		Env:       gitenv.Env(proc.Bare(), "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1"),
 		Stdin:     strings.NewReader(strings.Join(ids, "\n") + "\n"),
 		Timeout:   g.Timeout,
 		MaxOutput: g.MaxOutput,
