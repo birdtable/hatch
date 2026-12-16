@@ -84,7 +84,7 @@ const (
 	gitTimeout = 2 * time.Minute
 )
 
-const usage = `usage: hatch secrets (--all | --range <base>..<head> | --ref <ref> | --staged | --tree) [--gitleaks <path>] [--config <file>]... [--dir <folder>] [--timeout <duration>]
+const usage = `usage: hatch secrets (--all | --range <base>..<head> | --ref <ref> | --staged | --tree) [--gitleaks <path>] [--config <file>]... [--dir <folder>] [--max-target-megabytes <n>] [--timeout <duration>]
 
 One mode is named, and only one: a run with none is a usage error, so an empty variable in a
 caller's line cannot widen the scan.
@@ -106,6 +106,9 @@ caller's line cannot widen the scan.
 --config    a gitleaks config, passed to it as --config; named again, each is a gitleaks pass of its
             own over the same commits, and every pass must be green
 --dir       a folder of the repository to scan (default .)
+--max-target-megabytes
+            gitleaks skips a file of at least n+1 MB (decimal) and says nothing of it, and exits 0; hatch names each
+            file it skips, with its size, on stdout, and the run stays green (default 10; 0 is no cap, and none is skipped)
 --timeout   how long each gitleaks pass may run (default 10m)
 
 The attributes of the work tree and its branch are not read, so a .gitattributes cannot hide a file
@@ -201,7 +204,9 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 	var gitleaks, dir, rng, ref string
 	var cfgs configs
 	var all, staged, tree bool
+	capMB := DefaultMaxTargetMegabytes
 	timeout := 10 * time.Minute
+	fl.IntVar(&capMB, "max-target-megabytes", capMB, "")
 	fl.StringVar(&gitleaks, "gitleaks", "gitleaks", "")
 	fl.Var(&cfgs, "config", "")
 	fl.StringVar(&dir, "dir", ".", "")
@@ -211,7 +216,7 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 	fl.BoolVar(&staged, "staged", false, "")
 	fl.BoolVar(&tree, "tree", false, "")
 	fl.DurationVar(&timeout, "timeout", timeout, "")
-	if err := fl.Parse(args); err != nil || fl.NArg() > 0 || gitleaks == "" || timeout <= 0 {
+	if err := fl.Parse(args); err != nil || fl.NArg() > 0 || gitleaks == "" || timeout <= 0 || capMB < 0 || capMB > maxCap {
 		fmt.Fprint(stderr, usage)
 		return exitUsage
 	}
@@ -353,7 +358,12 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 	if err != nil {
 		return red("%v", err)
 	}
-	scanner := rulesScan{g: g, top: top, bin: bin, timeout: timeout, stdout: stdout, stderr: stderr}
+	skipped, err := overCap(ctx, g, top, attrs, scope, capMB)
+	if err != nil {
+		return red("%v", err)
+	}
+	reportSkipped(stdout, skipped, capMB)
+	scanner := rulesScan{g: g, top: top, bin: bin, timeout: timeout, stdout: stdout, stderr: stderr, capMB: capMB}
 	if reason := scanner.run(ctx, passes, texts); reason != "" {
 		return red("%s", reason)
 	}
@@ -406,6 +416,9 @@ func (s rulesScan) scan(ctx context.Context, config, attrs string, scope []strin
 	}()
 	report := filepath.Join(folder, "report.json")
 	args := []string{"git", "--no-banner", "--no-color", "--redact", "--verbose", "--exit-code", "1", "--ignore-gitleaks-allow", "--report-format", "json", "--report-path", report}
+	if s.capMB > 0 {
+		args = append(args, "--max-target-megabytes", strconv.Itoa(s.capMB))
+	}
 	if config != "" {
 		abs, err := filepath.Abs(config)
 		if err != nil {
