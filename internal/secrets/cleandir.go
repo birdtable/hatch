@@ -42,7 +42,6 @@ func cleanDir(ctx context.Context, g gitrun.Git, top, format string, refs bool) 
 	if err != nil {
 		return g, remove, "a folder for the scan's git directory cannot be made: " + gitrun.Bare(err).Error()
 	}
-	remove = rm
 	fail := func(format string, a ...any) (gitrun.Git, func() error, string) {
 		return g, rm, fmt.Sprintf(format, a...)
 	}
@@ -62,31 +61,38 @@ func cleanDir(ctx context.Context, g gitrun.Git, top, format string, refs bool) 
 		return fail("the scan's git directory cannot be filled: %v", gitrun.Bare(err))
 	}
 	if refs {
-		// One packed-refs file: a ref a line, as the repository has them, but for refs/replace, which is no history.
-		var b strings.Builder
-		for line := range strings.SplitSeq(listed, "\n") {
-			if line == "" {
-				continue
-			}
-			if _, name, ok := strings.Cut(line, " "); !ok || strings.HasPrefix(name, "refs/replace/") {
-				continue
-			}
-			b.WriteString(line + "\n")
-		}
-		if err := os.WriteFile(filepath.Join(folder, "packed-refs"), []byte(b.String()), 0o600); err != nil {
-			return fail("the scan's git directory cannot be filled: %v", gitrun.Bare(err))
-		}
-		// HEAD, where it names a commit, as the log of --all reads it, even when it is detached.
-		if head, err := g.Commit(ctx, top, "HEAD"); err == nil {
-			if err := os.WriteFile(filepath.Join(folder, "HEAD"), []byte(head+"\n"), 0o600); err != nil {
-				return fail("the scan's git directory cannot be filled: %v", gitrun.Bare(err))
-			}
-		} else if !errors.Is(err, gitrun.ErrNoCommit) {
-			return fail("git could not read HEAD: %v", gitrun.Bare(err))
+		if err := writeRefs(ctx, g, top, folder, listed); err != nil {
+			return fail("%v", err)
 		}
 	}
 	g.Over = folder
 	return g, rm, ""
+}
+
+// writeRefs fills folder with the refs listed (a ref a line, as for-each-ref printed them) in one packed-refs file, as
+// the repository has them but for refs/replace, which is no history, and with HEAD where it names a commit, as the log
+// of --all reads it, even when it is detached.
+func writeRefs(ctx context.Context, g gitrun.Git, top, folder, listed string) error {
+	var b strings.Builder
+	for line := range strings.SplitSeq(listed, "\n") {
+		if _, name, ok := strings.Cut(line, " "); ok && !strings.HasPrefix(name, "refs/replace/") {
+			b.WriteString(line + "\n")
+		}
+	}
+	if err := os.WriteFile(filepath.Join(folder, "packed-refs"), []byte(b.String()), 0o600); err != nil {
+		return fmt.Errorf("the scan's git directory cannot be filled: %w", gitrun.Bare(err))
+	}
+	head, err := g.Commit(ctx, top, "HEAD")
+	if errors.Is(err, gitrun.ErrNoCommit) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("git could not read HEAD: %w", gitrun.Bare(err))
+	}
+	if err := os.WriteFile(filepath.Join(folder, "HEAD"), []byte(head+"\n"), 0o600); err != nil {
+		return fmt.Errorf("the scan's git directory cannot be filled: %w", gitrun.Bare(err))
+	}
+	return nil
 }
 
 // objectFormat is the object format attrs, the empty tree's id, belongs to.

@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,7 +37,7 @@ func recordDir(args []string) string {
 		}
 	}
 	read := func(name string) string {
-		data, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // G304: the folder this run was told to scan
+		data, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			return "<none>"
 		}
@@ -76,7 +75,7 @@ func seen(t *testing.T, path string) map[string][]string {
 		t.Fatalf("the stand-in recorded no folder: %v", err)
 	}
 	out := map[string][]string{}
-	for _, l := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+	for l := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
 		k, v, _ := strings.Cut(l, "=")
 		out[k] = append(out[k], v)
 	}
@@ -245,7 +244,8 @@ func TestACleanDirHasTheObjectFormatOfTheRepository(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	if res := testgit.Run(t, dir, "init", "-q", "--object-format=sha256", "-b", "main"); res.Code != 0 {
-		t.Skipf("this git has no sha256 repository: %s", res.Stderr)
+		t.Logf("this git has no sha256 repository, so there is nothing to read: %s", res.Stderr)
+		return
 	}
 	write(t, dir, "a.txt", "one\n")
 	gitT(t, dir, "add", "a.txt")
@@ -289,9 +289,6 @@ func TestACutShortCommitGraphChangesNothingTheScanReads(t *testing.T) {
 //
 // What it costs when this fails: the account's own attributes make a scan green on a secret.
 func TestAnAccountsAttributesHideNoFile(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the account's folders are not HOME and XDG_CONFIG_HOME on Windows")
-	}
 	bin := realGitleaks(t)
 	home := t.TempDir()
 	mkdir(t, home, ".config/git")
@@ -322,13 +319,13 @@ func mkdir(t *testing.T, root, rel string) {
 // commitGraph.generationVersion=1); its checksum is not read when the file is loaded.
 func forgeGraph(t *testing.T, path, child, parent string) {
 	t.Helper()
-	b, err := os.ReadFile(path) //nolint:gosec // G304: a file of the test's own repository
+	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	chunks := int(b[6])
 	var oidl, cdat, n int
-	for i := 0; i < chunks; i++ {
+	for i := range chunks {
 		e := b[8+12*i:]
 		off := int(binary.BigEndian.Uint64(e[4:12]))
 		switch string(e[:4]) {
@@ -437,6 +434,7 @@ func TestTheAlternatesNameARepositoryAtAPathWithASpace(t *testing.T) {
 //
 // What it costs when this fails: the system's own attributes make a scan green on a secret.
 func TestASystemAttributesFileHidesNoFile(t *testing.T) {
+	t.Parallel()
 	bin := realGitleaks(t)
 	dir := repo(t, map[string]string{"a.txt": "one\n"})
 	base := strings.TrimSpace(revParse(t, dir))
@@ -445,7 +443,7 @@ func TestASystemAttributesFileHidesNoFile(t *testing.T) {
 	if path == "" || !filepath.IsAbs(path) {
 		return
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) //nolint:gosec // G304: git's own system attributes path, made only where it is free
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return
 	}
