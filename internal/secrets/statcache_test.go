@@ -131,3 +131,27 @@ func TestATreeScanLeavesTheCallersIndexAlone(t *testing.T) {
 		t.Errorf("the staged names were %q, and are %q after a --tree scan", before, after)
 	}
 }
+
+// A tracked file at a path past 260 characters, edited to hold a token, is read by --tree on every system: on Windows
+// git needs core.longpaths for it, and without it passes the file over.
+//
+// What it costs when this fails: --tree is green on a work tree whose long-path file holds a secret.
+func TestATreeScanReadsATrackedFileAtAPathPastMaxPath(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaks(t)
+	secret := "token = ghp_" + plant(t) + plant(t)[:12] + "\n"
+	dir := repo(t, map[string]string{"a.txt": "one\n"})
+	folder := strings.Repeat("g", 100)
+	rel := folder + "/" + folder + "/" + folder + "/k.txt" // 300 characters of the path under the work tree alone
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, rel)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, rel, strings.Repeat("x", len(secret)-1)+"\n")
+	gitT(t, dir, "-c", "core.longpaths=true", "add", "--", rel)
+	gitT(t, dir, "-c", "core.longpaths=true", "commit", "-q", "-m", "long")
+	write(t, dir, rel, secret)
+	code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--tree")
+	if code != 1 || !strings.Contains(out+errb, "github-pat") {
+		t.Errorf("want red with a finding for the long path, got exit %d:\n%s%s", code, out, errb)
+	}
+}
