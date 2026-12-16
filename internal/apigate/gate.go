@@ -307,6 +307,9 @@ func (g *gate) exportData(dir, goos, name string, env []string) bool {
 	g.write(res.Stdout)
 	if err != nil {
 		g.write(res.Stderr)
+		// Why the program failed (its exit code, a kill at the timeout, a start that failed), which its stderr
+		// alone may not say: a red with only download lines above it names no cause.
+		g.say("api: apidiff for %s: %v", goos, err)
 		return false
 	}
 	return true
