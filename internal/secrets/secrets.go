@@ -315,7 +315,7 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 		// The work tree as one root commit: its every tracked file is added
 		// text, held to the count of a range.
 		var reason string
-		if rng, reason = treeCommit(ctx, g, top); reason != "" {
+		if rng, reason = treeCommit(ctx, g, top, attrs); reason != "" {
 			return red("%s", reason)
 		}
 		label = "the work tree"
@@ -786,7 +786,7 @@ func leftRegular(ctx context.Context, g gitrun.Git, top, attrs string, scope []s
 // disk, unstaged edits included: the tree of git stash create, or of HEAD when
 // nothing is changed. It is an object and no more: no ref, stash or work tree
 // moves. A reason is why it cannot be made.
-func treeCommit(ctx context.Context, g gitrun.Git, top string) (string, string) {
+func treeCommit(ctx context.Context, g gitrun.Git, top, attrs string) (string, string) {
 	if _, err := g.Commit(ctx, top, "HEAD"); errors.Is(err, gitrun.ErrNoCommit) {
 		return "", "git reports no commit in this repository, so there is no work tree to record"
 	} else if err != nil {
@@ -800,18 +800,16 @@ func treeCommit(ctx context.Context, g gitrun.Git, top string) (string, string) 
 	} else if len(marked) > 0 {
 		return "", "the index marks " + strings.Join(marked, ", ") + " as unchanged or as left out of the work tree, so git's record of the work tree would not read what is on disk: clear the mark (git update-index --no-assume-unchanged, --no-skip-worktree)"
 	}
-	from, err := g.R.Snapshot(ctx, top)
-	if err != nil {
+	// The snapshot is go-gitrun's check that nothing a repository's settings run is in the way (a filter, a
+	// submodule's own config, a merge in progress); the tree is not its commit's, which stands on git's stat cache.
+	if _, err := g.R.Snapshot(ctx, top); err != nil {
 		return "", "git could not record the work tree: " + gitrun.Bare(err).Error()
 	}
-	if from == "" {
-		from = "HEAD"
+	t, reason := trackedTree(ctx, g, top, attrs)
+	if reason != "" {
+		return "", reason
 	}
-	t, err := g.Read(ctx, top, []string{"rev-parse", "--verify", "--end-of-options"}, gitrun.Expr, from+"^{tree}")
-	if err != nil {
-		return "", "git could not read the work tree's tree: " + gitrun.Bare(err).Error()
-	}
-	c, err := g.R.CommitTree(ctx, top, strings.TrimSpace(t), "", "hatch secrets: the work tree")
+	c, err := g.R.CommitTree(ctx, top, t, "", "hatch secrets: the work tree")
 	if err != nil {
 		return "", "git could not make the commit of the work tree: " + gitrun.Bare(err).Error()
 	}

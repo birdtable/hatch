@@ -181,3 +181,32 @@ func rangeIDs(ctx context.Context, g gitrun.Git, top, rng string) (string, strin
 	}
 	return ids[0] + ".." + ids[1], ""
 }
+
+// trackedTree is the id of a tree of every tracked file's text on disk: a copy of the repository's index with
+// each file recorded again, whatever git's stat cache says of it. The repository's own index is not written.
+func trackedTree(ctx context.Context, g gitrun.Git, top, attrs string) (string, string) {
+	g.MaxOutput = maxOutput
+	listing, err := g.Run(ctx, top, "ls-files", "--stage", "-z")
+	if err != nil || listing.Code != 0 {
+		return "", "git could not list the index"
+	}
+	folder, remove, err := freshFolder("hatch-secrets-index-")
+	if err != nil {
+		return "", "a folder for a copy of the index cannot be made: " + gitrun.Bare(err).Error()
+	}
+	tree, reason := func() (string, string) {
+		copyOf := filepath.Join(folder, "index")
+		if err := g.AddTracked(ctx, top, copyOf, attrs, string(listing.Stdout)); err != nil {
+			return "", "git could not record the work tree: " + gitrun.Bare(err).Error()
+		}
+		t, err := g.R.WriteTree(ctx, top, copyOf)
+		if err != nil {
+			return "", "git could not write the tree of the work tree: " + gitrun.Bare(err).Error()
+		}
+		return strings.TrimSpace(t), ""
+	}()
+	if err := remove(); err != nil && reason == "" {
+		return "", "the copy of the index could not be removed: " + gitrun.Bare(err).Error()
+	}
+	return tree, reason
+}

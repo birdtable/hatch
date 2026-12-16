@@ -1,0 +1,133 @@
+package secrets
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/birdtable/hatch/internal/testgit"
+)
+
+// A tracked file edited in place to the same size, with its modification time put back, is read by --tree as it is on
+// disk, whatever the repository's own settings say of how git tells a file changed (core.trustctime=false and
+// core.checkStat=minimal leave it with the size and the modification time alone). The index was written after the
+// file's time, so git does not take the entry as racy.
+//
+// What it costs when this fails: --tree is green on a work tree whose edited file holds a secret that git's stat
+// cache took for the committed text.
+func TestATreeScanReadsAFileEditedToTheSameSizeWithItsTimePutBack(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaks(t)
+	secret := "token = ghp_" + plant(t) + plant(t)[:12] + "\n"
+	for name, set := range map[string][][2]string{
+		"the ctime untrusted":  {{"core.trustctime", "false"}},
+		"a minimal stat check": {{"core.checkStat", "minimal"}},
+		"both":                 {{"core.trustctime", "false"}, {"core.checkStat", "minimal"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := repo(t, map[string]string{"a.txt": "one\n"})
+			for _, kv := range set {
+				gitT(t, dir, "config", kv[0], kv[1])
+			}
+			file := filepath.Join(dir, "k.txt")
+			past := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+			write(t, dir, "k.txt", strings.Repeat("x", len(secret)-1)+"\n")
+			if err := os.Chtimes(file, past, past); err != nil {
+				t.Fatal(err)
+			}
+			gitT(t, dir, "add", "k.txt")
+			gitT(t, dir, "commit", "-q", "-m", "k")
+			gitT(t, dir, "update-index", "--refresh")
+			// Git's stat has the second only: a change in the same second as the entry's own is one it cannot tell.
+			// The second is the file system's own, read from a file it stamps: its clock runs behind the process's
+			// (a coarse tick on Linux and Windows), so the process's next second is not yet the file's.
+			for start := fsSecond(t, dir); fsSecond(t, dir) == start; {
+				runtime.Gosched()
+			}
+			write(t, dir, "k.txt", secret)
+			if err := os.Chtimes(file, past, past); err != nil {
+				t.Fatal(err)
+			}
+			code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--tree")
+			if code != 1 || !strings.Contains(out+errb, "k.txt") {
+				t.Errorf("want red for k.txt, got exit %d:\n%s%s", code, out, errb)
+			}
+		})
+	}
+}
+
+// A tracked file outside a sparse checkout's patterns, present on disk with a token the commit does not hold, is read
+// by --tree: the repository's sparse settings leave no file out of the snapshot, whether the checkout is a cone one or
+// its patterns were written by hand.
+//
+// What it costs when this fails: --tree is green on a work tree whose out-of-pattern file holds a secret.
+func TestATreeScanReadsATrackedFileOutsideASparseCheckout(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaks(t)
+	secret := "token = ghp_" + plant(t) + plant(t)[:12] + "\n"
+	for name, setup := range map[string]func(t *testing.T, dir string){
+		"a cone checkout": func(t *testing.T, dir string) {
+			t.Helper()
+			gitT(t, dir, "sparse-checkout", "set", "--cone", "keep")
+		},
+		"patterns written by hand": func(t *testing.T, dir string) {
+			t.Helper()
+			gitT(t, dir, "config", "core.sparseCheckout", "true")
+			if err := os.WriteFile(filepath.Join(dir, ".git", "info", "sparse-checkout"), []byte("/keep/\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			gitT(t, dir, "read-tree", "-mu", "HEAD")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := repo(t, map[string]string{"keep/a.txt": "one\n", "other/k.txt": strings.Repeat("x", len(secret)-1) + "\n"})
+			setup(t, dir)
+			if err := os.MkdirAll(filepath.Join(dir, "other"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			write(t, dir, "other/k.txt", secret)
+			code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--tree")
+			if code != 1 || !strings.Contains(out+errb, "k.txt") {
+				t.Errorf("want red for k.txt, got exit %d:\n%s%s", code, out, errb)
+			}
+		})
+	}
+}
+
+// fsSecond is the second the file system of dir stamps on a file written now: a probe file in the git directory,
+// which no scan reads.
+func fsSecond(t *testing.T, dir string) int64 {
+	t.Helper()
+	probe := filepath.Join(dir, ".git", "probe")
+	if err := os.WriteFile(probe, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.ModTime().Unix()
+}
+
+// --tree leaves the caller's index as it was: the scan of a file that differs from the index stages nothing and
+// the index file is the same bytes after the run.
+//
+// What it costs when this fails: a scan stages what it read, and the caller's next commit carries it.
+func TestATreeScanLeavesTheCallersIndexAlone(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, map[string]string{"a.txt": "one\n"})
+	write(t, dir, "a.txt", "two\n")
+	before := testgit.Out(t, dir, "diff", "--cached", "--name-only")
+	code, _, errb := runSecrets(t, "--gitleaks", self(t), "--config", config(t, "under"), "--dir", dir, "--tree")
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, errb)
+	}
+	if after := testgit.Out(t, dir, "diff", "--cached", "--name-only"); after != before {
+		t.Errorf("the staged names were %q, and are %q after a --tree scan", before, after)
+	}
+}

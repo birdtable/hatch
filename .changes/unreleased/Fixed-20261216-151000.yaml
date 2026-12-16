@@ -1,0 +1,3 @@
+kind: Fixed
+body: hatch secrets --tree reads each tracked file as it is on disk, whatever the repository's settings say of how git tells a file changed. A file edited to the same size, with its modification time put back, under core.trustctime=false or core.checkStat=minimal, was left out of the work tree's snapshot; the tree is now recorded from a copy of the index with git's stat checks forced, and the repository's own index is not written.
+time: 2026-12-16T15:10:00.000000+00:00
