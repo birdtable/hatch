@@ -87,6 +87,9 @@ func sharedFolder(ctx context.Context, stdout, stderr io.Writer) (string, int, e
 	}
 	for _, args := range [][]string{
 		{"init", "-q"},
+		// The patterns file is compared byte for byte: no line-ending conversion on checkout, as on Windows's git.
+		{"config", "core.autocrlf", "false"},
+		{"config", "core.eol", "lf"},
 		{"fetch", "-q", "--depth", "1", sharedRepo, leak.PatternsSHA},
 		{"checkout", "-q", "FETCH_HEAD"},
 	} {
