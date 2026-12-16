@@ -194,17 +194,12 @@ func trackedTree(ctx context.Context, g gitrun.Git, top, attrs string) (string, 
 	if err != nil {
 		return "", "git could not say where the repository's objects are: " + gitrun.Bare(err).Error()
 	}
-	// The two settings of the repository that the run's directory cannot give the add: the modes of what it writes
-	// and the long paths it reads.
-	var set [2]string
-	for i, key := range []string{"core.sharedRepository", "core.longpaths"} {
-		res, err := g.Run(ctx, top, "config", "--includes", "--get", key)
-		if err != nil || res.Code > 1 {
-			return "", "git could not read " + key
-		}
-		if res.Code == 0 {
-			set[i] = strings.TrimSpace(string(res.Stdout))
-		}
+	// The one setting of the repository that the run's directory cannot give the add: the modes of what it writes.
+	shared := ""
+	if res, err := g.Run(ctx, top, "config", "--includes", "--get", "core.sharedRepository"); err != nil || res.Code > 1 {
+		return "", "git could not read core.sharedRepository"
+	} else if res.Code == 0 {
+		shared = strings.TrimSpace(string(res.Stdout))
 	}
 	// A git directory of the run's own: no info/attributes file of the repository's is read by the record.
 	clean, removeClean, reason := cleanDir(ctx, g, top, objectFormat(attrs), false)
@@ -217,7 +212,7 @@ func trackedTree(ctx context.Context, g gitrun.Git, top, attrs string) (string, 
 	}
 	tree, reason := func() (string, string) {
 		copyOf := filepath.Join(folder, "index")
-		in := gitrun.Tracked{Top: top, Index: copyOf, Attrs: attrs, GitDir: clean.Over, Objects: strings.TrimSpace(objects), Listing: string(listing.Stdout), Shared: set[0], LongPaths: set[1]}
+		in := gitrun.Tracked{Top: top, Index: copyOf, Attrs: attrs, GitDir: clean.Over, Objects: strings.TrimSpace(objects), Listing: string(listing.Stdout), Shared: shared}
 		if err := g.AddTracked(ctx, in); err != nil {
 			return "", "git could not record the work tree: " + gitrun.Bare(err).Error()
 		}

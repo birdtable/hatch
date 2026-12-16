@@ -151,7 +151,7 @@ func (g Git) Hold() []string { return g.hold() }
 // can say a file is unchanged, and every file is hashed.
 func (g Git) AddTracked(ctx context.Context, in Tracked) error {
 	top, index, attrs, gitDir, objects, listing := in.Top, in.Index, in.Attrs, in.GitDir, in.Objects, in.Listing
-	run := func(stdin string, env []string, args ...string) (int, error) {
+	run := func(stdin string, env []string, args ...string) (int, string, error) {
 		res, err := proc.Run(ctx, proc.Cmd{
 			Path:      g.Path,
 			Args:      gitenv.ReadArgs(top, noFetch(args)...),
@@ -162,49 +162,52 @@ func (g Git) AddTracked(ctx context.Context, in Tracked) error {
 			Drain:     2 * time.Second,
 		})
 		if err != nil {
-			return 0, fmt.Errorf("git did not run: %w", err)
+			return 0, "", fmt.Errorf("git did not run: %w", err)
 		}
-		return res.Code, nil
+		return res.Code, strings.TrimSpace(string(res.Stderr)), nil
 	}
 	// Two settings are forced for both calls: the names are the index's own, compared as they are written (no
 	// core.ignoreCase, which the run's directory takes from a probe of the temp folder, not from the repository), and
 	// the copy of the index is one file (no core.splitIndex, whose shared index the add could not find beside it).
 	forced := []string{"-c", "core.ignoreCase=false", "-c", "core.splitIndex=false"}
-	code, err := run(listing, nil, append(forced, "update-index", "-z", "--index-info")...)
+	code, _, err := run(listing, nil, append(forced, "update-index", "-z", "--index-info")...)
 	if err != nil {
 		return fmt.Errorf("git, forgetting the stat of the index: %w", err)
 	}
 	if code != 0 {
 		return fmt.Errorf("git update-index --index-info exited %d", code)
 	}
+	// git add --update says of a file it cannot read ("Permission denied", a path too long) on stderr and exits 0,
+	// keeping the index's blob for it: any word on stderr is a file the record does not hold, and fails by what git said.
+	// core.longpaths is on whatever the repository says, so a path past MAX_PATH is read on Windows too.
 	args := append(forced,
-		"-c", "core.ignoreStat=false", "-c", "core.checkStat=default", "-c", "core.trustctime=true",
+		"-c", "core.longpaths=true", "-c", "core.ignoreStat=false", "-c", "core.checkStat=default", "-c", "core.trustctime=true",
 		"-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "core.fileMode=true",
 		"-c", "core.sparseCheckout=false", "-c", "core.sparseCheckoutCone=false",
 		"-c", "core.attributesFile="+os.DevNull)
-	// The run's directory has none of the repository's settings, and two of them are about what the add writes or
-	// reads: who may write the folders of the objects it makes, and whether a path past MAX_PATH can be read.
+	// The run's directory has none of the repository's settings, and one of them is about what the add writes: who
+	// may write the folders of the objects it makes.
 	if in.Shared != "" {
 		args = append(args, "-c", "core.sharedRepository="+in.Shared)
 	}
-	if in.LongPaths != "" {
-		args = append(args, "-c", "core.longpaths="+in.LongPaths)
-	}
-	code, err = run("", []string{"GIT_DIR=" + gitDir, "GIT_WORK_TREE=" + top, "GIT_OBJECT_DIRECTORY=" + objects},
+	code, said, err := run("", []string{"GIT_DIR=" + gitDir, "GIT_WORK_TREE=" + top, "GIT_OBJECT_DIRECTORY=" + objects},
 		append(args, "--attr-source="+attrs, "add", "--update", "--sparse")...)
 	if err != nil {
 		return fmt.Errorf("git, recording the work tree: %w", err)
 	}
 	if code != 0 {
-		return fmt.Errorf("git add --update exited %d", code)
+		return fmt.Errorf("git add --update exited %d: %s", code, said)
+	}
+	if said != "" {
+		return fmt.Errorf("git could not read a tracked file: %s", said)
 	}
 	return nil
 }
 
 // Tracked is what AddTracked is given: the work tree (Top), the copy of the index to fill (Index), the empty tree's id
 // (Attrs), the git directory made for the run (GitDir), the repository's object folder (Objects), and the repository's
-// index as `git ls-files --stage -z` printed it (Listing). Shared and LongPaths are the repository's own core.sharedRepository
-// and core.longpaths, as written there, or empty where it sets none.
+// index as `git ls-files --stage -z` printed it (Listing). Shared is the repository's own core.sharedRepository, as written
+// there, or empty where it sets none.
 type Tracked struct {
-	Top, Index, Attrs, GitDir, Objects, Listing, Shared, LongPaths string
+	Top, Index, Attrs, GitDir, Objects, Listing, Shared string
 }
