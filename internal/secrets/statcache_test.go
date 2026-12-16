@@ -1,0 +1,74 @@
+package secrets
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/birdtable/hatch/internal/testgit"
+)
+
+// A tracked file edited in place to the same size, with its modification time put back, is read by --tree as it is on
+// disk, whatever the repository's own settings say of how git tells a file changed (core.trustctime=false and
+// core.checkStat=minimal leave it with the size and the modification time alone). The index was written after the
+// file's time, so git does not take the entry as racy.
+//
+// What it costs when this fails: --tree is green on a work tree whose edited file holds a secret that git's stat
+// cache took for the committed text.
+func TestATreeScanReadsAFileEditedToTheSameSizeWithItsTimePutBack(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaks(t)
+	secret := "token = ghp_" + plant(t) + plant(t)[:12] + "\n"
+	for name, set := range map[string][][2]string{
+		"the ctime untrusted":  {{"core.trustctime", "false"}},
+		"a minimal stat check": {{"core.checkStat", "minimal"}},
+		"both":                 {{"core.trustctime", "false"}, {"core.checkStat", "minimal"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := repo(t, map[string]string{"a.txt": "one\n"})
+			for _, kv := range set {
+				gitT(t, dir, "config", kv[0], kv[1])
+			}
+			file := filepath.Join(dir, "k.txt")
+			past := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+			write(t, dir, "k.txt", strings.Repeat("x", len(secret)-1)+"\n")
+			if err := os.Chtimes(file, past, past); err != nil {
+				t.Fatal(err)
+			}
+			gitT(t, dir, "add", "k.txt")
+			gitT(t, dir, "commit", "-q", "-m", "k")
+			gitT(t, dir, "update-index", "--refresh")
+			// Git's stat has the second only: a change in the same second as the entry's own is one it cannot tell.
+			time.Sleep(1100 * time.Millisecond)
+			write(t, dir, "k.txt", secret)
+			if err := os.Chtimes(file, past, past); err != nil {
+				t.Fatal(err)
+			}
+			code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--tree")
+			if code != 1 || !strings.Contains(out+errb, "k.txt") {
+				t.Errorf("want red for k.txt, got exit %d:\n%s%s", code, out, errb)
+			}
+		})
+	}
+}
+
+// --tree leaves the caller's index as it was: the scan of a file that differs from the index stages nothing and
+// the index file is the same bytes after the run.
+//
+// What it costs when this fails: a scan stages what it read, and the caller's next commit carries it.
+func TestATreeScanLeavesTheCallersIndexAlone(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, map[string]string{"a.txt": "one\n"})
+	write(t, dir, "a.txt", "two\n")
+	before := testgit.Out(t, dir, "diff", "--cached", "--name-only")
+	code, _, errb := runSecrets(t, "--gitleaks", self(t), "--config", config(t, "under"), "--dir", dir, "--tree")
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, errb)
+	}
+	if after := testgit.Out(t, dir, "diff", "--cached", "--name-only"); after != before {
+		t.Errorf("the staged names were %q, and are %q after a --tree scan", before, after)
+	}
+}

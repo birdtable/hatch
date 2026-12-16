@@ -134,3 +134,32 @@ func (g Git) hold() []string {
 
 // Hold is the environment of a run of g that reads Over: HoldEnv, with GIT_DIR named.
 func (g Git) Hold() []string { return g.hold() }
+
+// AddTracked records the on-disk text of every tracked file of the work tree at top into index, a copy of the
+// repository's own that the caller made, and the real index is not touched. Git is told to take no shortcut a
+// repository's settings give it: a file is compared by every field of its stat, and a setting that names every file
+// unchanged (core.ignoreStat) is off, so a file edited to the same size, its modification time put back, is hashed.
+// Conversions of the file's text are off as well: the bytes on disk are the bytes recorded. attrs is the empty
+// tree's id, the source of attributes, so none names a filter or a line ending.
+func (g Git) AddTracked(ctx context.Context, top, index, attrs string) error {
+	args := []string{
+		"-c", "core.ignoreStat=false", "-c", "core.checkStat=default", "-c", "core.trustctime=true",
+		"-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "core.fileMode=true",
+		"--attr-source=" + attrs, "add", "--update",
+	}
+	res, err := proc.Run(ctx, proc.Cmd{
+		Path:      g.Path,
+		Args:      gitenv.ReadArgs(top, noFetch(args)...),
+		Env:       gitenv.Env(proc.Bare(), append(HoldEnv(), "GIT_INDEX_FILE="+index)...),
+		Timeout:   g.Timeout,
+		MaxOutput: g.MaxOutput,
+		Drain:     2 * time.Second,
+	})
+	if err != nil {
+		return fmt.Errorf("git, recording the work tree: %w", err)
+	}
+	if res.Code != 0 {
+		return fmt.Errorf("git add --update exited %d", res.Code)
+	}
+	return nil
+}
