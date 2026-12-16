@@ -38,10 +38,14 @@ func TestTheWorkflowRunsTheTestsThroughGoLib(t *testing.T) {
 	if !strings.HasPrefix(ci.Uses, "birdtable/ci/.github/workflows/go-lib.yml@") {
 		t.Errorf("job ci uses %q, want go-lib.yml", ci.Uses)
 	}
-	for key, want := range map[string]any{"task": "ci", "select": "off", "draft": "full", "race": "off", "gragas": "blocking", "api": false} {
+	for key, want := range map[string]any{"task": "ci", "select": "off", "draft": "full", "race": "off", "gragas": "blocking", "api": false, "prepare": ".github/ci/prepare.sh"} {
 		if got := ci.With[key]; got != want {
 			t.Errorf("job ci has %s %v, want %v", key, got, want)
 		}
+	}
+	script, err := os.ReadFile("../../.github/ci/prepare.sh")
+	if err != nil || !strings.Contains(string(script), "go mod download -modfile=tools/apidiff.mod") {
+		t.Errorf("prepare.sh does not fetch the modules of tools/apidiff.mod before the tests: %v\n%s", err, script)
 	}
 	needs, ok := wf.Jobs["verdict"].Needs.([]any)
 	if !ok || len(needs) != len(wf.Jobs)-1 {
