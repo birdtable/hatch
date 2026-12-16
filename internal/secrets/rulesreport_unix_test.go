@@ -37,7 +37,7 @@ func TestTheReportIsWrittenInAFolderOfItsOwn(t *testing.T) {
 	}
 	seen := filepath.Join(t.TempDir(), "path")
 	fake := filepath.Join(t.TempDir(), "gitleaks")
-	script := "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --report-path ]; then\n    printf '%s' \"$2\" > '" + seen + "'\n    printf '[]' > \"$2\"\n  fi\n  shift\ndone\nexit 0\n"
+	script := "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --report-path ]; then\n    printf '%s' \"$2\" > '" + seen + "'\n    ls -ld \"$(dirname \"$2\")\" > '" + seen + ".mode'\n    printf '[]' > \"$2\"\n  fi\n  shift\ndone\nexit 0\n"
 	if err := os.WriteFile(fake, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -54,6 +54,9 @@ func TestTheReportIsWrittenInAFolderOfItsOwn(t *testing.T) {
 	path := string(got)
 	if path == dir+"-report.json" || filepath.Dir(path) == filepath.Dir(dir) || strings.HasPrefix(path, dir+string(filepath.Separator)) {
 		t.Errorf("the report path is %q: want a folder of its own, outside the scan folder and not beside it", path)
+	}
+	if mode, err := os.ReadFile(seen + ".mode"); err != nil || !strings.HasPrefix(string(mode), "drwx------") {
+		t.Errorf("the report folder's listing is %q (%v): want it owner-only, drwx------", mode, err)
 	}
 	if after, _ := os.ReadFile(target); string(after) != planted {
 		t.Errorf("the file behind the planted link was written through: %q", after)
