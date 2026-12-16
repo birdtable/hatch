@@ -118,7 +118,7 @@ func TestACommitGraphThatChangesATreeHidesNothingFromTheScan(t *testing.T) {
 // setGraphTree gives the commit of a commit-graph file the tree named, and fixes the file's checksum.
 func setGraphTree(t *testing.T, file, commitID, treeID string) {
 	t.Helper()
-	data, err := os.ReadFile(file) //nolint:gosec // a file of a repository this test made
+	data, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
