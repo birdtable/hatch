@@ -92,8 +92,8 @@ func addedBlobs(ctx context.Context, g gitrun.Git, top, attrs string, scope []st
 		}
 		f := skippedFile{path: strings.Trim(fields[i+1], "\n"), blob: meta[3]}
 		i++
-		if meta[4] == "D" || strings.Trim(f.blob, "0") == "" || seen[f] {
-			continue // a deletion adds no text
+		if meta[4] == "D" || meta[1] == "160000" || strings.Trim(f.blob, "0") == "" || seen[f] {
+			continue // a deletion adds no text, and a submodule's commit id is no object of this repository
 		}
 		seen[f] = true
 		out = append(out, f)

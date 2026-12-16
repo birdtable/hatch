@@ -81,12 +81,29 @@ func TestACopyOrARestoreOfAnOverCapBlobIsNamed(t *testing.T) {
 	commit(t, dir, "shrink", map[string]string{"big.txt": "small\n"})
 	commit(t, dir, "restore", map[string]string{"big.txt": over})
 	code, out, errb = runSecrets(t, "--gitleaks", bin, "--dir", dir, "--range", "HEAD~2..HEAD", "--max-target-megabytes", "1")
-	if !strings.Contains(out, "big.txt") {
-		t.Errorf("a range that shrinks a file and restores it: big.txt is not named, exit %d:\n%s%s", code, out, errb)
-	}
+	check("a range that shrinks a file and restores it", code, out, errb, "big.txt")
 
 	write(t, dir, "staged.txt", over)
 	gitT(t, dir, "add", "staged.txt")
 	code, out, errb = runSecrets(t, "--gitleaks", bin, "--dir", dir, "--staged", "--max-target-megabytes", "1")
 	check("a staged copy of HEAD's file", code, out, errb, "staged.txt")
+}
+
+// A submodule added in a range is no file of this repository: its commit id is no object here, so the cap's list
+// passes it by, and the run is not refused for it.
+//
+// What it costs when this fails: a range or staged change that adds or moves a submodule is red at any cap above 0,
+// for a reason that has nothing to do with the cap.
+func TestASubmoduleInARangeIsNotSizedAtACap(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaks(t)
+	over := "nothing\n" + strings.Repeat("x", 2_500_000) + "\n"
+	dir := repo(t, map[string]string{"a.txt": "one\n"})
+	base := strings.TrimSpace(revParse(t, dir))
+	gitT(t, dir, "update-index", "--add", "--cacheinfo", "160000,"+base+",sub")
+	commit(t, dir, "submodule and a big file", map[string]string{"big.txt": over})
+	code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--range", base+"..HEAD", "--max-target-megabytes", "1")
+	if code != 0 || !strings.Contains(out, "skipped, not read by gitleaks: \"big.txt\", ") || strings.Contains(out, "\"sub\"") || !strings.Contains(out, "1 files over the cap went unread") {
+		t.Errorf("a range that adds a submodule and a big file: want green with only big.txt named, got exit %d:\n%s%s", code, out, errb)
+	}
 }
