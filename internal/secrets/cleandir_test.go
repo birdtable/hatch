@@ -551,3 +551,77 @@ func TestTheCleanDirListsTheCommitsTheRepositoryListsForAll(t *testing.T) {
 		t.Errorf("the clean dir lists\n%s\nwhere the repository lists\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// A commit that only one kind of ref reaches is in --all's history, whichever kind: a notes ref, the stash, and the refs
+// a work tree keeps of its own (a bisect ref and a refs/worktree ref, read from that work tree). Each row plants a
+// token in a commit no branch reaches, points one ref of the kind at it, and scans.
+//
+// What it costs when this fails: a token in what a notes ref, the stash or a work tree's own ref holds is never read,
+// and the run is green where the log of every ref finds it.
+func TestACommitOnlyOneKindOfRefReachesIsInTheHistoryOfAll(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaks(t)
+	for _, k := range []struct {
+		name, ref string
+		linked    bool
+	}{
+		{"a notes ref", "refs/notes/review", false},
+		{"the stash", "refs/stash", false},
+		{"a bisect ref of a work tree", "refs/bisect/bad", true},
+		{"a refs/worktree ref of a work tree", "refs/worktree/mine", true},
+	} {
+		t.Run(k.name, func(t *testing.T) {
+			t.Parallel()
+			dir := repo(t, map[string]string{"a.txt": "one\n"})
+			gitT(t, dir, "switch", "--quiet", "-c", "side")
+			commit(t, dir, "secret", map[string]string{"k5.txt": "token = ghp_" + plant(t) + plant(t)[:12] + "\n"})
+			tip := strings.TrimSpace(revParse(t, dir))
+			gitT(t, dir, "switch", "--quiet", "main")
+			gitT(t, dir, "branch", "-q", "-D", "side")
+			scan := dir
+			if k.linked {
+				scan = filepath.Join(t.TempDir(), "linked")
+				gitT(t, dir, "worktree", "add", "--quiet", "--detach", scan)
+			}
+			gitT(t, scan, "update-ref", k.ref, tip)
+			if out := testgit.Out(t, scan, "rev-list", "--all"); !strings.Contains(out, tip) {
+				t.Fatalf("git's own rev-list --all does not list the commit %s reaches: %s", k.ref, out)
+			}
+			code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", scan, "--all")
+			if code != 1 || !strings.Contains(out+errb, "k5.txt") {
+				t.Errorf("want red for k5.txt, got exit %d:\n%s%s", code, out, errb)
+			}
+		})
+	}
+}
+
+// The commits the clean dir's --all lists are the repository's, from a linked work tree that has refs of its own and in
+// a repository that has a notes ref and a stash.
+//
+// What it costs when this fails: a kind of ref that git's --all reads is left out of the clean dir.
+func TestTheCleanDirListsTheCommitsOfAllWithNotesStashAndAWorkTreesOwnRefs(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, map[string]string{"a.txt": "one\n"})
+	linked := filepath.Join(t.TempDir(), "linked")
+	gitT(t, dir, "worktree", "add", "--quiet", "--detach", linked)
+	for _, ref := range []string{"refs/notes/review", "refs/stash"} {
+		gitT(t, dir, "switch", "--quiet", "-c", "tmp")
+		commit(t, dir, ref, map[string]string{"n-" + strconv.Itoa(len(ref)) + ".txt": "x\n"})
+		gitT(t, dir, "update-ref", ref, strings.TrimSpace(revParse(t, dir)))
+		gitT(t, dir, "switch", "--quiet", "main")
+		gitT(t, dir, "branch", "-q", "-D", "tmp")
+	}
+	for _, ref := range []string{"refs/bisect/bad", "refs/worktree/mine"} {
+		commit(t, linked, ref, map[string]string{"w-" + strconv.Itoa(len(ref)) + ".txt": "y\n"})
+		gitT(t, linked, "update-ref", ref, "HEAD")
+	}
+	for name, scan := range map[string]string{"from the main work tree": dir, "from a linked one": linked} {
+		want := strings.Fields(testgit.Out(t, scan, "--no-replace-objects", "rev-list", "--all"))
+		slices.Sort(want)
+		got := strings.Split(cleanRun(t, scan, "--all")["revlist"][0], "|")
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: the clean dir lists\n%s\nwhere the repository lists\n%s", name, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+}
