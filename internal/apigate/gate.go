@@ -307,6 +307,12 @@ func (g *gate) exportData(dir, goos, name string, env []string) bool {
 	g.write(res.Stdout)
 	if err != nil {
 		g.write(res.Stderr)
+		// A program that fails with nothing on its error output is told by this line alone: how it ended.
+		how := err.Error()
+		if exit, ok := errors.AsType[*exitError](err); ok {
+			how = fmt.Sprintf("exited %d", exit.code)
+		}
+		g.say("api: apidiff for %s: %s", goos, how)
 		return false
 	}
 	return true
