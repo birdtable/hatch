@@ -56,7 +56,7 @@ jobs:
       # internal/leak runs git and hook subprocesses and takes 5m36s a count on windows-latest and 6m39s on
       # windows-11-arm (the hunts of 15 Dec); three shuffled counts beside the other packages did not fit the
       # 30m default there, and the job deadline is this plus 5m.
-      test-timeout: 40m
+      test-timeout: 50m
       fuzztime: 1m
       no-test-packages: '["github.com/birdtable/hatch/internal/ending", "github.com/birdtable/hatch/internal/testgit"]'
       extra-checks: '[{"task":"release-stress", "timeout":45, "systems":["windows-latest"], "repeat":10}]'
