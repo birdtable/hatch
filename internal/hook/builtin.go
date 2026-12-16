@@ -17,10 +17,10 @@ import (
 const namesVar = "GRAGAS_NAMES_FILE"
 
 // builtinKeep are the variables the built-in push check keeps beside the allowlist: the names list, the two
-// switches a person sets to push a change under hooks/ or to the root rules file, and the mounts hatch secrets'
-// name checks trust.
+// switches a person sets to push a change under hooks/ or to the root rules file, the size cap of the secrets
+// step (0 reads every file), and the mounts hatch secrets' name checks trust.
 func builtinKeep() []string {
-	return []string{namesVar, leak.AllowHooksVar, leak.AllowRulesVar, "HATCH_MOUNTS"}
+	return []string{namesVar, leak.AllowHooksVar, leak.AllowRulesVar, leak.CapVar, "HATCH_MOUNTS"}
 }
 
 // builtin is the push check hatch hook pre-push runs when its line gives no task: what it runs, and in how long.

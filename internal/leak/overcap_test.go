@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -44,7 +45,7 @@ func TestTheCapIsPassedAndAFileOverItIsNamedWhileOneUnderItStillRefuses(t *testi
 	under := line + strings.Repeat("x", 1_500_000) + "\n"
 
 	code, msg, out := run(1, map[string]string{"big.txt": over})
-	if code != exitOK || !strings.Contains(out, "skipped, not read by gitleaks: big.txt, "+strconv.Itoa(len(over))+" bytes") {
+	if code != exitOK || !strings.Contains(out, "skipped, not read by gitleaks: \"big.txt\", "+strconv.Itoa(len(over))+" bytes") {
 		t.Errorf("a file over the cap: want exit 0 with the file and its size printed, got exit %d %q:\n%s", code, msg, out)
 	}
 	code, msg, out = run(1, map[string]string{"mid.txt": under})
@@ -53,6 +54,65 @@ func TestTheCapIsPassedAndAFileOverItIsNamedWhileOneUnderItStillRefuses(t *testi
 	}
 	if code, msg, out = run(0, map[string]string{"big.txt": over}); code != exitRefused || strings.Contains(out, "skipped") {
 		t.Errorf("no cap: want refused with nothing skipped, got exit %d %q:\n%s", code, msg, out)
+	}
+}
+
+// A path that holds a newline is printed quoted, on one line with its size, through hatch leak (finding 2 of
+// 7764792618).
+//
+// What it costs when this fails: the name splits the line, hatch leak keeps the half before the newline without its
+// size, and a person reads a skip that does not say how big the file was.
+func TestAnOverCapPathWithANewlineIsOneQuotedLineWithItsSize(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("a path with a newline cannot exist on windows") //nolint:forbidigo // the file system refuses the name, so there is no row
+	}
+	if testing.Short() {
+		t.Skip("a row on the real gitleaks: the release tier runs it") //nolint:forbidigo // like the row above
+	}
+	bin := pinnedGitleaks(t)
+	over := "token = nothing\n" + strings.Repeat("x", 2_500_000) + "\n"
+	dir, refs := push(t, map[string]string{"a\nb.txt": over}, "add")
+	head, base, _ := strings.Cut(refs, ":")
+	var out bytes.Buffer
+	r := &runner{ctx: t.Context(), git: openGit(t), top: dir, baseRef: "refs/remotes/origin/main", timeout: time.Minute, capMB: 1, stdout: &out}
+	if code, msg := r.scan([]span{{base: base, head: head}}, filepath.Clean(bin)); code != exitOK {
+		t.Fatalf("exit %d %q:\n%s", code, msg, &out)
+	}
+	want := "hatch secrets: skipped, not read by gitleaks: " + strconv.Quote("a\nb.txt") + ", " + strconv.Itoa(len(over)) + " bytes, over the cap of 1 MB\n"
+	if !strings.Contains(out.String(), want) || strings.Contains(out.String(), "a\nb.txt") {
+		t.Errorf("want one quoted line %q with its size, got:\n%s", want, &out)
+	}
+}
+
+// HATCH_MAX_TARGET_MEGABYTES is the cap of hatch leak when no flag names one, so a library on the shim, whose
+// push check has a fixed argv, can set 0 (finding 3 of 7764792618).
+//
+// What it costs when this fails: a library on the shim cannot read a file of 11 MB or more in a push, as the usage
+// says a push that must read every file can.
+func TestTheCapComesFromTheVariableWhenNoFlagNamesOne(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name    string
+		environ []string
+		want    int
+		ok      bool
+	}{
+		{"unset", nil, 10, true},
+		{"zero", []string{CapVar + "=0"}, 0, true},
+		{"five", []string{CapVar + "=5"}, 5, true},
+		{"empty", []string{CapVar + "="}, 10, true},
+		{"negative", []string{CapVar + "=-1"}, 0, false},
+		{"not a number", []string{CapVar + "=big"}, 0, false},
+	} {
+		got, err := defaultCap(c.environ)
+		if (err == nil) != c.ok || (c.ok && got != c.want) {
+			t.Errorf("%s: cap %d, error %v; want %d, ok %v", c.name, got, err, c.want, c.ok)
+		}
+	}
+	var out, errb bytes.Buffer
+	if code := Run(t.Context(), t.TempDir(), []string{CapVar + "=big"}, []string{"--names-list-env", "X"}, &out, &errb); code != exitError || !strings.Contains(errb.String(), CapVar) {
+		t.Errorf("a variable that is no number: want exit %d naming %s, got %d:\n%s", exitError, CapVar, code, &errb)
 	}
 }
 

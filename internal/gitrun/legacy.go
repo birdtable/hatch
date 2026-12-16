@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/birdtable/go-gitrun/gitenv"
@@ -60,4 +62,42 @@ func (g Git) Stream(ctx context.Context, dir string, out io.Writer, args ...stri
 		return res, fmt.Errorf("git, streamed: %w", err)
 	}
 	return res, nil
+}
+
+// Sizes is the size in bytes of each object of ids in dir, in one git run (cat-file --batch-check): a range that adds
+// thousands of files costs one process, not one for each. An id git cannot find is an error.
+func (g Git) Sizes(ctx context.Context, dir string, ids []string) (map[string]int64, error) {
+	res, err := proc.Run(ctx, proc.Cmd{
+		Path:      g.Path,
+		Args:      gitenv.ReadArgs(dir, "cat-file", "--batch-check=%(objectname) %(objectsize)"),
+		Env:       gitenv.Env(proc.Bare(), "GIT_NO_REPLACE_OBJECTS=1"),
+		Stdin:     strings.NewReader(strings.Join(ids, "\n") + "\n"),
+		Timeout:   g.Timeout,
+		MaxOutput: g.MaxOutput,
+		Drain:     2 * time.Second,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("git, sizing objects: %w", err)
+	}
+	if res.Code != 0 {
+		return nil, fmt.Errorf("git cat-file --batch-check exited %d", res.Code)
+	}
+	sizes := make(map[string]int64, len(ids))
+	for line := range strings.SplitSeq(string(res.Stdout), "\n") {
+		if line == "" {
+			continue
+		}
+		id, num, ok := strings.Cut(line, " ")
+		n, err := strconv.ParseInt(num, 10, 64)
+		if !ok || err != nil || n < 0 {
+			return nil, fmt.Errorf("git cat-file --batch-check gave no size: %q", line)
+		}
+		sizes[id] = n
+	}
+	for _, id := range ids {
+		if _, ok := sizes[id]; !ok {
+			return nil, fmt.Errorf("git gave no size for %s", id)
+		}
+	}
+	return sizes, nil
 }

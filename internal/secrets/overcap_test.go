@@ -24,7 +24,7 @@ func TestAFileOverTheCapIsNamedAndOneUnderItIsScanned(t *testing.T) {
 	rng := base + "..HEAD"
 
 	code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--range", rng, "--max-target-megabytes", "1")
-	want := "skipped, not read by gitleaks: big.txt, " + itoa(len(over)) + " bytes, over the cap of 1 MB"
+	want := "skipped, not read by gitleaks: \"big.txt\", " + itoa(len(over)) + " bytes, over the cap of 1 MB"
 	if code != 0 || !strings.Contains(out, want) || !strings.Contains(out, "1 files over the cap went unread") {
 		t.Errorf("a secret in a file over the cap: want green with the file named and its size, got exit %d:\n%s%s", code, out, errb)
 	}
@@ -42,7 +42,7 @@ func TestAFileOverTheCapIsNamedAndOneUnderItIsScanned(t *testing.T) {
 	}
 	// The work tree is read as one root commit, and the same two files are held to the same cap.
 	code, out, errb = runSecrets(t, "--gitleaks", bin, "--dir", dir, "--tree", "--max-target-megabytes", "1")
-	if code != 1 || !strings.Contains(out, "skipped, not read by gitleaks: big.txt, "+itoa(len(over))+" bytes") || strings.Contains(out, "gitleaks: mid.txt") {
+	if code != 1 || !strings.Contains(out, "skipped, not read by gitleaks: \"big.txt\", "+itoa(len(over))+" bytes") || strings.Contains(out, "gitleaks: \"mid.txt\"") {
 		t.Errorf("--tree: want red for the file under the cap, and only big.txt named, got exit %d:\n%s%s", code, out, errb)
 	}
 	if DefaultMaxTargetMegabytes != 10 {
@@ -54,3 +54,39 @@ func TestAFileOverTheCapIsNamedAndOneUnderItIsScanned(t *testing.T) {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+// A copy of an over-cap blob under a new name, and a file restored after a change, are named as skipped in a range
+// and in a staged change, though the base's tree already holds the blob (finding 1 of 7764792618).
+//
+// What it costs when this fails: git's list of new objects leaves out a blob the base holds, but gitleaks still skips
+// the whole added file for its size, so a secret written there passes unread, unnamed and green.
+func TestACopyOrARestoreOfAnOverCapBlobIsNamed(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaks(t)
+	over := "token = ghp_" + plant(t) + plant(t)[:12] + "\n" + strings.Repeat("x", 2_500_000) + "\n"
+	check := func(what string, code int, out, errb, name string) {
+		t.Helper()
+		want := "skipped, not read by gitleaks: " + strconv.Quote(name) + ", " + itoa(len(over)) + " bytes, over the cap of 1 MB"
+		if code != 0 || !strings.Contains(out, want) || !strings.Contains(out, "1 files over the cap went unread") {
+			t.Errorf("%s: want green with %s named and its size, got exit %d:\n%s%s", what, name, code, out, errb)
+		}
+	}
+
+	dir := repo(t, map[string]string{"big.txt": over})
+	base := strings.TrimSpace(revParse(t, dir))
+	commit(t, dir, "copy", map[string]string{"copy.txt": over})
+	code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--range", base+"..HEAD", "--max-target-megabytes", "1")
+	check("a range that copies the base's file", code, out, errb, "copy.txt")
+
+	commit(t, dir, "shrink", map[string]string{"big.txt": "small\n"})
+	commit(t, dir, "restore", map[string]string{"big.txt": over})
+	code, out, errb = runSecrets(t, "--gitleaks", bin, "--dir", dir, "--range", "HEAD~2..HEAD", "--max-target-megabytes", "1")
+	if !strings.Contains(out, "big.txt") {
+		t.Errorf("a range that shrinks a file and restores it: big.txt is not named, exit %d:\n%s%s", code, out, errb)
+	}
+
+	write(t, dir, "staged.txt", over)
+	gitT(t, dir, "add", "staged.txt")
+	code, out, errb = runSecrets(t, "--gitleaks", bin, "--dir", dir, "--staged", "--max-target-megabytes", "1")
+	check("a staged copy of HEAD's file", code, out, errb, "staged.txt")
+}

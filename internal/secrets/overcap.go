@@ -31,32 +31,36 @@ func overCapBytes(capMB int) int64 { return (int64(capMB) + 1) * 1_000_000 }
 
 // overCap lists every file, as each commit of scope leaves it, whose blob is at least overCapBytes(capMB): the
 // files gitleaks skips with --max-target-megabytes, in a history scan where it says nothing of it at its default
-// level and exits 0. It is at most the files gitleaks skips, never fewer: gitleaks measures the added text of a
-// file, which is never more than its blob. A blob git names as over the cap and no listed path holds is
-// named by its id. capMB 0 skips none.
+// level and exits 0. It reads the blobs the scanned diff adds, as `git log -p --no-renames` prints them, and not
+// git's list of new objects: a copy of a blob the base holds, or a file restored after a change, is added text
+// that gitleaks skips for its size, though no object of it is new. It is at most the files gitleaks skips, never
+// fewer: gitleaks measures the added text of a file, which is never more than its blob. capMB 0 skips none.
 func overCap(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, capMB int) ([]skippedFile, error) {
 	if capMB <= 0 {
 		return nil, nil
 	}
 	g.MaxOutput = maxOutput
-	omitted, err := omittedBlobs(ctx, g, top, scope, capMB)
-	if err != nil || len(omitted) == 0 {
+	added, err := addedBlobs(ctx, g, top, attrs, scope)
+	if err != nil || len(added) == 0 {
 		return nil, err
 	}
-	out, err := pathsOfBlobs(ctx, g, top, attrs, scope, omitted)
-	if err != nil {
-		return nil, err
-	}
-	sizes := map[string]int64{}
-	for i := range out {
-		size, ok := sizes[out[i].blob]
-		if !ok {
-			if size, err = g.Size(ctx, top, out[i].blob); err != nil {
-				return nil, fmt.Errorf("git could not read the size of %s: %w", out[i].path, gitrun.Bare(err))
-			}
-			sizes[out[i].blob] = size
+	ids := make([]string, 0, len(added))
+	seen := map[string]bool{}
+	for _, f := range added {
+		if !seen[f.blob] {
+			seen[f.blob] = true
+			ids = append(ids, f.blob)
 		}
-		out[i].size = size
+	}
+	sizes, err := g.Sizes(ctx, top, ids)
+	if err != nil {
+		return nil, fmt.Errorf("git could not read the sizes of the files in the scan: %w", gitrun.Bare(err))
+	}
+	var out []skippedFile
+	for _, f := range added {
+		if f.size = sizes[f.blob]; f.size >= overCapBytes(capMB) {
+			out = append(out, f)
+		}
 	}
 	sort.Slice(out, func(a, b int) bool {
 		if out[a].path != out[b].path {
@@ -67,56 +71,32 @@ func overCap(ctx context.Context, g gitrun.Git, top, attrs string, scope []strin
 	return out, nil
 }
 
-// omittedBlobs is the id of each blob of scope that is at least overCapBytes(capMB), as git's own size filter
-// leaves it out.
-func omittedBlobs(ctx context.Context, g gitrun.Git, top string, scope []string, capMB int) (map[string]bool, error) {
-	limit := fmt.Sprintf("--filter=blob:limit=%d", overCapBytes(capMB))
-	res, err := g.Run(ctx, top, append([]string{"rev-list", "--objects", limit, "--filter-print-omitted"}, scope...)...)
-	if err != nil {
-		return nil, fmt.Errorf("git could not list the files over the cap: %w", gitrun.Bare(err))
-	}
-	if res.Code != 0 {
-		return nil, fmt.Errorf("git could not list the files over the cap (exit %d)", res.Code)
-	}
-	omitted := map[string]bool{}
-	for line := range strings.SplitSeq(string(res.Stdout), "\n") {
-		if id, ok := strings.CutPrefix(line, "~"); ok && id != "" {
-			omitted[id] = true
-		}
-	}
-	return omitted, nil
-}
-
-// pathsOfBlobs names each blob of omitted by the path a commit of scope leaves it at, a merge against its first
-// parent as gitleaks reads it, and by its id where no path holds it.
-func pathsOfBlobs(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, omitted map[string]bool) ([]skippedFile, error) {
+// addedBlobs is each file of scope that a commit adds or changes, by the path and the blob the commit leaves, a
+// merge against its first parent as gitleaks reads it. A path and a blob a second commit leaves again is listed once.
+func addedBlobs(ctx context.Context, g gitrun.Git, top, attrs string, scope []string) ([]skippedFile, error) {
 	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", mergeDiffs, noRenames, "--raw", "--no-abbrev", "-z", "--format="}, scope...)
 	res, err := g.Run(ctx, top, args...)
 	if err != nil {
-		return nil, fmt.Errorf("git could not list the paths over the cap: %w", gitrun.Bare(err))
+		return nil, fmt.Errorf("git could not list the files in the scan: %w", gitrun.Bare(err))
 	}
 	if res.Code != 0 {
-		return nil, fmt.Errorf("git could not list the paths over the cap (exit %d)", res.Code)
+		return nil, fmt.Errorf("git could not list the files in the scan (exit %d)", res.Code)
 	}
 	var out []skippedFile
-	named := map[string]bool{}
+	seen := map[skippedFile]bool{}
 	fields := strings.Split(string(res.Stdout), "\x00")
 	for i := 0; i+1 < len(fields); i++ {
 		meta := strings.Fields(strings.Trim(fields[i], "\n"))
 		if len(meta) != 5 || !strings.HasPrefix(meta[0], ":") {
 			continue
 		}
-		p := strings.Trim(fields[i+1], "\n")
+		f := skippedFile{path: strings.Trim(fields[i+1], "\n"), blob: meta[3]}
 		i++
-		if blob := meta[3]; omitted[blob] {
-			out = append(out, skippedFile{path: p, blob: blob})
-			named[blob] = true
+		if meta[4] == "D" || strings.Trim(f.blob, "0") == "" || seen[f] {
+			continue // a deletion adds no text
 		}
-	}
-	for blob := range omitted {
-		if !named[blob] {
-			out = append(out, skippedFile{path: "(blob " + blob + ")", blob: blob})
-		}
+		seen[f] = true
+		out = append(out, f)
 	}
 	return out, nil
 }
@@ -129,7 +109,7 @@ func reportSkipped(w io.Writer, files []skippedFile, capMB int) error {
 	}
 	var b strings.Builder
 	for _, f := range files {
-		fmt.Fprintf(&b, "hatch secrets: skipped, not read by gitleaks: %s, %d bytes, over the cap of %d MB\n", f.path, f.size, capMB)
+		fmt.Fprintf(&b, "hatch secrets: skipped, not read by gitleaks: %q, %d bytes, over the cap of %d MB\n", f.path, f.size, capMB)
 	}
 	fmt.Fprintf(&b, "hatch secrets: %d files over the cap went unread: raise --max-target-megabytes, or 0 for no cap, to read them\n", len(files))
 	if _, err := io.WriteString(w, b.String()); err != nil {

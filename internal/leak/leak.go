@@ -76,6 +76,24 @@ const AllowHooksVar = "HATCH_ALLOW_HOOKS"
 // AllowHooksVar, and neither stands for the other.
 const AllowRulesVar = "HATCH_ALLOW_LEAK_RULES"
 
+// CapVar is the variable that sets the size cap of the secrets step when no --max-target-megabytes names one: the
+// built-in push check of a library on the shim has a fixed argv, so this is its way to another cap, 0 for none.
+const CapVar = "HATCH_MAX_TARGET_MEGABYTES"
+
+// defaultCap is the cap the flag starts from: CapVar's value when it is set and not empty, else the default of
+// hatch secrets. A value that is no whole number of 0 or more is an error that names the variable.
+func defaultCap(environ []string) (int, error) {
+	v := value(environ, CapVar)
+	if v == "" {
+		return secrets.DefaultMaxTargetMegabytes, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return secrets.DefaultMaxTargetMegabytes, fmt.Errorf("%s is %q, not a whole number of megabytes of 0 or more", CapVar, v)
+	}
+	return n, nil
+}
+
 const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--secrets-config <path>] [--max-target-megabytes <n>] [--timeout <duration>]
        hatch leak --warm [--base-ref <ref>] [--timeout <duration>]
   --warm            check nothing: build the pinned gitleaks the secrets step would run, when go's cache lacks it
@@ -86,9 +104,10 @@ const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--se
                     gitleaks.toml, is exit 2. A first push has no base ref and obeys no config of the push, so the flag does not
                     change it.
   --max-target-megabytes
-                    the size cap passed to gitleaks (default 10, hatch secrets's own; 0 is no cap). gitleaks skips a file of at
-                    least n+1 MB and says nothing of it, so the secrets step names each file it skips with its size, on
-                    stdout, and passes: a push that must read every file sets 0
+                    the size cap passed to gitleaks (default 10, hatch secrets's own, or the value of HATCH_MAX_TARGET_MEGABYTES
+                    when that is set, which is how a library on the shim, whose push check has no flags, sets it; 0 is no cap).
+                    gitleaks skips a file of at least n+1 MB and says nothing of it, so the secrets step names each file it
+                    skips with its size, on stdout, and passes: a push that must read every file sets 0
   --names-list-env  the variable that holds the absolute path of the private-names list. Required: a
                     variable that is unset, or a list that cannot be read, is exit 2. Nothing of the list prints.
   --base-ref        the ref a new branch is measured from (refs/remotes/origin/main by default)
@@ -168,9 +187,11 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	fl.BoolVar(&warm, "warm", false, "")
 	fl.StringVar(&baseRef, "base-ref", "refs/remotes/origin/main", "")
 	fl.DurationVar(&timeout, "timeout", timeout, "")
-	capMB := secrets.DefaultMaxTargetMegabytes
+	capMB, err := defaultCap(environ)
 	fl.IntVar(&capMB, "max-target-megabytes", capMB, "")
-	err := fl.Parse(args)
+	if err == nil {
+		err = fl.Parse(args)
+	}
 	if err == nil && capMB < 0 {
 		err = errors.New("--max-target-megabytes is not negative")
 	}
