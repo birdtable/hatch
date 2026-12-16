@@ -11,6 +11,25 @@ import (
 	"github.com/birdtable/hatch/internal/gittest"
 )
 
+// The gate's tests download nothing: CI's setup fetches the modules the gate's tools need (prepare.sh), and a test
+// that needs one it does not have is an error, not a fetch.
+var offline = []string{"GOPROXY=off", "GOFLAGS=-mod=mod"} //nolint:gochecknoglobals // two settings a test reads
+
+// A gate that needs a module of its tools that is not in the module cache fails and names the module, where it
+// would have fetched it: a download inside a test is what ran a Windows part past a failed run with no cause.
+//
+// What it costs when this fails: a test fetches a module on a runner whose network or file locks fail it now and
+// then, and the failure names no cause.
+func TestAGateThatNeedsAModuleItDoesNotHaveFailsNamingIt(t *testing.T) {
+	t.Parallel()
+	var out, errb strings.Builder
+	env := append([]string{"GOMODCACHE=" + t.TempDir()}, offline...)
+	code := apiIn(context.Background(), filepath.Join("..", ".."), env, &out, &errb)
+	if code == 0 || !strings.Contains(out.String()+errb.String(), "golang.org/x/") {
+		t.Errorf("exit %d, want a failure naming a golang.org/x module\nstdout: %s\nstderr: %s", code, out.String(), errb.String())
+	}
+}
+
 // hatch's own api gate is hatch apigate with -before-head: at a head that carries its own tag, a name removed
 // since the tag before is still held.
 //
@@ -57,7 +76,7 @@ func TestTheAPIGateAtATagHoldsTheBreaksSinceTheTagBefore(t *testing.T) {
 	tagged("v0.2.0")
 
 	var out, errb strings.Builder
-	code := api(context.Background(), dir, &out, &errb)
+	code := apiIn(context.Background(), dir, offline, &out, &errb)
 	if code != exitRed || !strings.Contains(out.String(), "v0.1.0") || !strings.Contains(out.String(), "./p.A: removed") {
 		t.Fatalf("exit %d, want %d and the removal of A since v0.1.0\nstdout: %s\nstderr: %s", code, exitRed, out.String(), errb.String())
 	}

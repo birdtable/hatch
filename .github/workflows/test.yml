@@ -31,6 +31,8 @@ jobs:
       draft: full
       proof-from-label: true
       task: ci
+      # Fetches the modules the API gate's tools need before a test part starts: the gate's test runs offline.
+      prepare: .github/ci/prepare.sh
       race: 'off'
       no-test-packages: '["github.com/birdtable/hatch/internal/ending", "github.com/birdtable/hatch/internal/testgit"]'
       api: false
