@@ -140,8 +140,7 @@ func TestTheShimsPushRunsTheChecksAtTheTop(t *testing.T) {
 // both bare. They run the push check as --remote and --url do, with or without the flags beside them.
 //
 // What it costs when this fails: a library whose hook forwards "$@", as each library's old hook did, cannot push.
-func TestAPositionalRemoteAndUrlRunThePushCheckAsTheFlagsDo(t *testing.T) {
-	t.Parallel()
+func TestAPositionalRemoteAndUrlRunThePushCheckAsTheFlagsDo(t *testing.T) { //nolint:paralleltest // standinCheck swaps the package's selfCheck, so the test is not parallel
 	const url = "https://example.invalid/r.git"
 	for name, git := range map[string][]string{
 		"bare":                      {"origin", url},
@@ -164,8 +163,7 @@ func TestAPositionalRemoteAndUrlRunThePushCheckAsTheFlagsDo(t *testing.T) {
 // Bare values that the flags contradict, one bare value, three, and a bare value that starts with - run nothing.
 //
 // What it costs when this fails: a remote named like a flag, or a url the flags did not give, reaches the check.
-func TestABareRemoteAndUrlThatAreWrongRunNothing(t *testing.T) {
-	t.Parallel()
+func TestABareRemoteAndUrlThatAreWrongRunNothing(t *testing.T) { //nolint:paralleltest // standinCheck swaps the package's selfCheck, so the test is not parallel
 	for name, git := range map[string][]string{
 		"one":          {"origin"},
 		"three":        {"origin", "u", "v"},
