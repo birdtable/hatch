@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/birdtable/go-files/appdirs"
+	"github.com/birdtable/go-files/confine"
 	"github.com/birdtable/go-gitrun/gitenv"
 	"github.com/birdtable/go-proc/proc"
 	"github.com/birdtable/hatch/internal/gitrun"
@@ -126,6 +128,7 @@ func (r rulesScan) write(ctx context.Context, dir string, blobs []rulesChange) (
 
 // finding is the part of a gitleaks JSON report that says where a match lies.
 type finding struct {
+	RuleID             string
 	File               string
 	StartLine, EndLine int
 }
@@ -137,16 +140,37 @@ func (r rulesScan) pass(ctx context.Context, dir, config string, added map[strin
 	if err != nil {
 		return "the config path cannot be resolved: " + gitrun.Bare(err).Error()
 	}
-	// The report lives in a 0700 folder this run makes, outside dir so gitleaks does not scan it.
-	home, err := os.MkdirTemp("", "hatch-secrets-report-")
+	// The report lives in a fresh folder this run makes in the account's own temp folder, outside dir so gitleaks does
+	// not scan it. go-files makes it owner-only on every system: os.MkdirTemp's 0700 holds on Unix alone, and on
+	// Windows that folder takes the access list of the user's TEMP.
+	tmp, err := appdirs.Temp("hatch")
+	if err != nil {
+		return "a folder for the report of gitleaks cannot be made: " + gitrun.Bare(err).Error()
+	}
+	base, err := os.OpenRoot(tmp)
 	if err != nil {
 		return "a folder for the report of gitleaks cannot be made: " + gitrun.Bare(err).Error()
 	}
 	defer func() {
-		if err := os.RemoveAll(home); err != nil && reason == "" {
+		if err := base.Close(); err != nil && reason == "" {
+			reason = "the folder for the report of gitleaks could not be closed: " + gitrun.Bare(err).Error()
+		}
+	}()
+	folder, name, err := confine.MkdirFresh(base, "hatch-secrets-report-")
+	if err != nil {
+		return "a folder for the report of gitleaks cannot be made: " + gitrun.Bare(err).Error()
+	}
+	defer func() {
+		if err := confine.RemoveAll(base, name); err != nil && reason == "" {
 			reason = "the report of gitleaks could not be removed: " + gitrun.Bare(err).Error()
 		}
 	}()
+	// Nothing here uses the root MkdirFresh answers, and an open handle on the folder stops its removal on Windows,
+	// so it is closed now, before the removal above runs on any path.
+	if err := folder.Close(); err != nil {
+		return "a folder for the report of gitleaks cannot be made: " + gitrun.Bare(err).Error()
+	}
+	home := filepath.Join(tmp, name)
 	report := filepath.Join(home, "report.json")
 	res, err := proc.Run(ctx, proc.Cmd{
 		Path:      r.bin,
@@ -189,6 +213,7 @@ func reportReason(path string, code int, added map[string]map[int]bool) string {
 	if code != 0 && len(found) == 0 {
 		return fmt.Sprintf("gitleaks exited %d over the pushed %s and reports no finding: it failed", code, rulesFile)
 	}
+	var named []string
 	for _, f := range found {
 		if f.StartLine < 1 || f.EndLine < f.StartLine {
 			return "gitleaks reported a finding in the pushed " + rulesFile + " with no line, so it cannot be told from an added one"
@@ -199,9 +224,17 @@ func reportReason(path string, code int, added map[string]map[int]bool) string {
 		}
 		for n := f.StartLine; n <= f.EndLine; n++ {
 			if lines[n] {
-				return fmt.Sprintf("gitleaks exited %d over the pushed %s: it found a secret in it, or failed", max(code, 1), rulesFile)
+				named = append(named, fmt.Sprintf("rule %s at %s:%d", plain(f.RuleID), rulesFile, f.StartLine))
+				break
 			}
 		}
 	}
-	return ""
+	if len(named) == 0 {
+		return ""
+	}
+	more := ""
+	if len(named) > maxNamed {
+		more, named = fmt.Sprintf("; and %d more", len(named)-maxNamed), named[:maxNamed]
+	}
+	return fmt.Sprintf("gitleaks exited %d over the pushed %s: it found a secret in it, named by rule and line, never by value: %s%s", max(code, 1), rulesFile, strings.Join(named, "; "), more)
 }

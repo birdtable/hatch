@@ -82,11 +82,6 @@ const (
 	exitNoGit  = 3
 	maxOutput  = 64 << 20
 	gitTimeout = 2 * time.Minute
-	// maxPatch is how many bytes of git's patch the count of a range reads. The
-	// patch holds every line the scope adds or removes, so a tree or a history is
-	// at least its own text's size here. The output is held in memory while it is
-	// counted, so it has a bound, and a patch past it is red.
-	maxPatch = 1 << 30
 )
 
 const usage = `usage: hatch secrets (--all | --range <base>..<head> | --ref <ref> | --staged | --tree) [--gitleaks <path>] [--config <file>]... [--dir <folder>] [--timeout <duration>]
@@ -142,8 +137,7 @@ A --config outside the work tree is read for its [extend] path only, relative to
 gitleaks reads it: a file of the tree it leads to is held as an in-tree config is. One whose [extend]
 path is not a plain quoted string on one line, or that spells a key with an escape, is red.
 gitleaks's default allow-list still skips that file's own text, so a secret written in it is not found.
-Any mode but --all reads at most 1 GiB of git's patch to count commits,
-and is red past that, naming the bound and what it read. A shallow clone and a grafts file are
+Any mode but --all counts commits from git's patch as it is written, with no bound on its size. A shallow clone and a grafts file are
 red, since git then shows a history other than the one it holds.
 
 It runs gitleaks, with --redact, over what the mode names, and is green only when gitleaks ran,
@@ -153,7 +147,7 @@ in one line. Red, with its reason on stderr: git reports no commit (--all); the 
 sets format.pretty (gitleaks then reads no commit and exits 0); gitleaks is not found or does not
 start; gitleaks exits with anything but 0; gitleaks logs an error; its output does not hold one
 count of commits scanned; the count is 0 with --all, or is not git's. Nothing a finding holds is
-printed beyond what gitleaks prints with --redact.
+printed beyond what gitleaks prints with --redact. A red over findings names each one by rule id and file:line on its stderr line, up to 20 and then a count, and never a matched value.
 
 exit codes of hatch secrets:
   0  green: gitleaks found nothing in what it was asked to scan
@@ -337,7 +331,7 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 	}
 	want := 0
 	if !all {
-		if want, err = rangeCount(ctx, g, top, attrs, rng, maxPatch); err != nil {
+		if want, err = rangeCount(ctx, g, top, attrs, rng); err != nil {
 			return red("%v", err)
 		}
 	}
@@ -372,7 +366,7 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 			}
 		}
 		var reason string
-		if n, reason = scan(ctx, bin, config, top, attrs, scope, timeout, stdout, stderr); reason != "" {
+		if n, reason = scanner.scan(ctx, config, attrs, scope); reason != "" {
 			return pass("%s", reason)
 		}
 		if all && n < 1 {
@@ -398,8 +392,20 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 // scan is one gitleaks pass over scope with config ("" for gitleaks's own) and
 // the count of commits it scanned, or the reason the pass is red. What gitleaks
 // printed goes through as it is: --redact is its own.
-func scan(ctx context.Context, bin, config, top, attrs string, scope []string, timeout time.Duration, stdout, stderr io.Writer) (int, string) {
-	args := []string{"git", "--no-banner", "--no-color", "--redact", "--verbose", "--exit-code", "1", "--ignore-gitleaks-allow"}
+func (s rulesScan) scan(ctx context.Context, config, attrs string, scope []string) (n int, reason string) {
+	// The JSON report is how a refusal names each finding's rule and place: it is read only for those, and the match
+	// and the secret in it are never decoded.
+	folder, remove, err := reportFolder()
+	if err != nil {
+		return 0, "a folder for the report of gitleaks cannot be made: " + gitrun.Bare(err).Error()
+	}
+	defer func() {
+		if err := remove(); err != nil && reason == "" {
+			n, reason = 0, "the report of gitleaks could not be removed: "+gitrun.Bare(err).Error()
+		}
+	}()
+	report := filepath.Join(folder, "report.json")
+	args := []string{"git", "--no-banner", "--no-color", "--redact", "--verbose", "--exit-code", "1", "--ignore-gitleaks-allow", "--report-format", "json", "--report-path", report}
 	if config != "" {
 		abs, err := filepath.Abs(config)
 		if err != nil {
@@ -416,22 +422,29 @@ func scan(ctx context.Context, bin, config, top, attrs string, scope []string, t
 	}
 	args = append(args, "--log-opts="+strings.Join(opts, " "), ".")
 	res, err := proc.Run(ctx, proc.Cmd{
-		Path:      bin,
+		Path:      s.bin,
 		Args:      args,
-		Dir:       top,
+		Dir:       s.top,
 		Env:       gitenv.Env(proc.Bare(), "GIT_NO_REPLACE_OBJECTS=1", "GIT_ATTR_SOURCE="+attrs),
-		Timeout:   timeout,
+		Timeout:   s.timeout,
 		MaxOutput: maxOutput,
 		// Windows refuses a run of no Drain: it bounds each read of the output
 		// after the kill, and gitleaks's own git is waited for.
 		Drain: 2 * time.Second,
 	})
-	_, _ = stdout.Write(res.Stdout)
-	_, _ = stderr.Write(res.Stderr)
+	// What gitleaks printed goes through whatever its verdict; a write that fails is a reason only when none comes first.
+	_, outErr := s.stdout.Write(res.Stdout)
+	_, errErr := s.stderr.Write(res.Stderr)
 	if err != nil {
 		return 0, "gitleaks did not run to its end: " + gitrun.Bare(err).Error()
 	}
+	if werr := errors.Join(outErr, errErr); werr != nil && res.Code == 0 {
+		return 0, "what gitleaks printed could not be passed on: " + gitrun.Bare(werr).Error()
+	}
 	if res.Code != 0 {
+		if line := findingsLine(report); line != "" {
+			return 0, fmt.Sprintf("gitleaks exited %d: %s", res.Code, line)
+		}
 		return 0, fmt.Sprintf("gitleaks exited %d: it found a secret, or failed", res.Code)
 	}
 	if errLine.Match(res.Stderr) || errLine.Match(res.Stdout) {
@@ -441,7 +454,7 @@ func scan(ctx context.Context, bin, config, top, attrs string, scope []string, t
 	if len(counts) != 1 {
 		return 0, fmt.Sprintf("gitleaks's output holds %d counts of commits scanned, not one, so the count cannot be read", len(counts))
 	}
-	n, err := strconv.Atoi(string(counts[0][1]))
+	n, err = strconv.Atoi(string(counts[0][1]))
 	if err != nil {
 		return 0, "gitleaks's count of commits scanned cannot be read"
 	}
@@ -860,36 +873,16 @@ func callerIndex(ctx context.Context, g gitrun.Git, top string) string {
 // a binary file even under --text, so it cannot say), and the attributes are the
 // empty tree's, so none turns a file's diff off. A gitleaks bump
 // can move this set, and the real-gitleaks test shows it.
-func rangeCount(ctx context.Context, g gitrun.Git, top, tree, rng string, bound int) (int, error) {
-	g.MaxOutput = bound
-	res, err := g.Run(ctx, top, "--attr-source="+tree, "log", binaryAsText, mergeDiffs, noRenames, "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--format=commit %H", rng)
+func rangeCount(ctx context.Context, g gitrun.Git, top, tree, rng string) (int, error) {
+	var c patchCount
+	res, err := g.Stream(ctx, top, &c, "--attr-source="+tree, "log", binaryAsText, mergeDiffs, noRenames, "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--format=commit %H", rng)
 	if err != nil {
-		return 0, fmt.Errorf("git could not count the commits of the range (read %d bytes of git's patch, of at most %d): %w", len(res.Stdout), bound, gitrun.Bare(err))
+		return 0, fmt.Errorf("git could not count the commits of the range (read %d bytes of git's patch): %w", c.read, gitrun.Bare(err))
 	}
 	if res.Code != 0 {
 		return 0, errors.New("git could not read the range: name <base>..<head> as git knows them")
 	}
-	// A line of a hunk starts with +, - or a space (-U0: no space); a header
-	// line, the format's commit line and a hunk's own @@ line start with none.
-	// A commit counts at its first hunk of a file that is not deleted: gitleaks reads a commit that only
-	// removes lines from a file, and one that deletes a whole file it does not.
-	n, counted, deleted := 0, false, false
-	// The lines are read where they are: a copy of the patch would double what
-	// the bound lets it hold.
-	for line := range bytes.SplitSeq(res.Stdout, []byte("\n")) {
-		switch {
-		case bytes.HasPrefix(line, []byte("commit ")):
-			counted, deleted = false, false
-		case bytes.HasPrefix(line, []byte("diff --git ")):
-			deleted = false
-		case bytes.HasPrefix(line, []byte("deleted file mode ")):
-			deleted = true
-		case bytes.HasPrefix(line, []byte("@@")) && !deleted && !counted:
-			counted = true
-			n++
-		}
-	}
-	return n, nil
+	return c.finish(), nil
 }
 
 // history is why the repository's history cannot be scanned, or "": git
