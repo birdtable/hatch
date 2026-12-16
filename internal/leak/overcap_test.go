@@ -1,0 +1,55 @@
+package leak
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/hex"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The secrets step of hatch leak passes the cap on: a file over it is named as skipped with its size in bytes and the
+// push is not refused for it, and a planted fake secret in a file under it still refuses the push.
+//
+// What it costs when this fails: a secret in a large file passes the pre-push tier unread and unnamed, or a file
+// under the cap is no longer scanned.
+func TestTheCapIsPassedAndAFileOverItIsNamedWhileOneUnderItStillRefuses(t *testing.T) {
+	if testing.Short() {
+		t.Skip("a row on the real gitleaks: the release tier runs it")
+	}
+	bin, err := exec.LookPath("gitleaks")
+	if err != nil {
+		t.Fatalf("the real gitleaks is not on PATH: %v", err)
+	}
+	b := make([]byte, 18)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	line := "token = ghp_" + hex.EncodeToString(b) + "\n"
+	run := func(capMB int, files map[string]string) (int, string, string) {
+		dir, refs := push(t, files, "add")
+		head, base, _ := strings.Cut(refs, ":")
+		var out bytes.Buffer
+		r := &runner{ctx: t.Context(), git: openGit(t), top: dir, baseRef: "refs/remotes/origin/main", timeout: time.Minute, capMB: capMB, stdout: &out}
+		code, msg := r.scan([]span{{base: base, head: head}}, filepath.Clean(bin))
+		return code, msg, out.String()
+	}
+	over := line + strings.Repeat("x", 2_500_000) + "\n" // at a cap of 1, gitleaks skips a file of 2 MB or more
+	under := line + strings.Repeat("x", 1_500_000) + "\n"
+
+	code, msg, out := run(1, map[string]string{"big.txt": over})
+	if code != exitOK || !strings.Contains(out, "skipped, not read by gitleaks: big.txt, "+strconv.Itoa(len(over))+" bytes") {
+		t.Errorf("a file over the cap: want exit 0 with the file and its size printed, got exit %d %q:\n%s", code, msg, out)
+	}
+	code, msg, out = run(1, map[string]string{"mid.txt": under})
+	if code != exitRefused || strings.Contains(out, "skipped") || strings.Contains(msg+out, line[len("token = "):len(line)-1]) {
+		t.Errorf("a secret in a file under the cap: want refused, not named, never printed; got exit %d %q:\n%s", code, msg, out)
+	}
+	if code, msg, out = run(0, map[string]string{"big.txt": over}); code != exitRefused || strings.Contains(out, "skipped") {
+		t.Errorf("no cap: want refused with nothing skipped, got exit %d %q:\n%s", code, msg, out)
+	}
+}

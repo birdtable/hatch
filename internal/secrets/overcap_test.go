@@ -39,6 +39,11 @@ func TestAFileOverTheCapIsNamedAndOneUnderItIsScanned(t *testing.T) {
 	if code != 1 || strings.Contains(out, "skipped") || strings.Contains(out+errb, secret) {
 		t.Errorf("a planted secret in a file under the cap: want red, not named as skipped, got exit %d:\n%s%s", code, out, errb)
 	}
+	// The work tree is read as one root commit, and the same two files are held to the same cap.
+	code, out, errb = runSecrets(t, "--gitleaks", bin, "--dir", dir, "--tree", "--max-target-megabytes", "1")
+	if code != 1 || !strings.Contains(out, "skipped, not read by gitleaks: big.txt, "+itoa(len(over))+" bytes") || strings.Contains(out, "gitleaks: mid.txt") {
+		t.Errorf("--tree: want red for the file under the cap, and only big.txt named, got exit %d:\n%s%s", code, out, errb)
+	}
 	if DefaultMaxTargetMegabytes != 10 {
 		t.Errorf("the default cap is %d MB, and the usage says 10", DefaultMaxTargetMegabytes)
 	}
