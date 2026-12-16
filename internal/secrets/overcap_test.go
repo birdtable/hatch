@@ -100,8 +100,11 @@ func TestASubmoduleInARangeIsNotSizedAtACap(t *testing.T) {
 	over := "nothing\n" + strings.Repeat("x", 2_500_000) + "\n"
 	dir := repo(t, map[string]string{"a.txt": "one\n"})
 	base := strings.TrimSpace(revParse(t, dir))
-	gitT(t, dir, "update-index", "--add", "--cacheinfo", "160000,"+base+",sub")
-	commit(t, dir, "submodule and a big file", map[string]string{"big.txt": over})
+	// Not the commit helper: its add -A would drop a gitlink whose folder does not exist.
+	write(t, dir, "big.txt", over)
+	gitT(t, dir, "add", "big.txt")
+	gitT(t, dir, "update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("ab", 20)+",sub") // a commit of the submodule's own repository: no object here
+	gitT(t, dir, "commit", "-q", "-m", "submodule and a big file")
 	code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--range", base+"..HEAD", "--max-target-megabytes", "1")
 	if code != 0 || !strings.Contains(out, "skipped, not read by gitleaks: \"big.txt\", ") || strings.Contains(out, "\"sub\"") || !strings.Contains(out, "1 files over the cap went unread") {
 		t.Errorf("a range that adds a submodule and a big file: want green with only big.txt named, got exit %d:\n%s%s", code, out, errb)
