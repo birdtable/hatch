@@ -15,6 +15,8 @@ func displaySettings() [][2]string {
 		{"log.mailmap", "false"},
 		{"diff.noprefix", "false"},
 		{"diff.mnemonicPrefix", "false"},
+		{"diff.srcPrefix", "a/"},
+		{"diff.dstPrefix", "b/"},
 		{"core.quotePath", "true"},
 		{"diff.relative", "false"},
 		{"diff.ignoreSubmodules", "none"},

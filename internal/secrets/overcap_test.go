@@ -169,7 +169,7 @@ func TestNoDisplaySettingOfTheRepositoryChangesWhatIsRead(t *testing.T) {
 	bin := realGitleaks(t)
 	hostile := map[string]string{
 		"log.showRoot": "false", "log.decorate": "full", "log.abbrevCommit": "true", "log.date": "relative",
-		"log.mailmap": "true", "diff.noprefix": "true", "diff.mnemonicPrefix": "true", "core.quotePath": "false",
+		"log.mailmap": "true", "diff.noprefix": "true", "diff.mnemonicPrefix": "true", "diff.srcPrefix": "x/", "diff.dstPrefix": "y/", "core.quotePath": "false",
 		"diff.relative": "true", "diff.ignoreSubmodules": "all", "color.ui": "always", "color.diff": "always",
 	}
 	for _, s := range displaySettings() {
