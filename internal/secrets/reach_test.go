@@ -77,14 +77,21 @@ func TestAMissingObjectIsNeverFetchedByTheScan(t *testing.T) {
 	gitT(t, dir, "config", "remote.p.url", filepath.ToSlash(t.TempDir()))
 	gitT(t, dir, "config", "remote.p.promisor", "true")
 	gitT(t, dir, "config", "remote.p.uploadpack", prog)
-	for _, mode := range [][]string{{"--ref", "HEAD"}, {"--all"}, {"--range", "HEAD~2..HEAD"}} {
-		code, out, errb := runSecrets(t, append([]string{"--gitleaks", bin, "--dir", dir}, mode...)...)
-		if code == 0 {
-			t.Errorf("%v: a missing object must be red, got exit 0:\n%s%s", mode, out, errb)
+	// The repository's own allowance of the file protocol outranks a -c protocol.allow, which is all that holds a git
+	// before 2.45; the row runs with it, and the environment's own hold is asserted in the gitrun package.
+	for _, allow := range []string{"", "always"} {
+		if allow != "" {
+			gitT(t, dir, "config", "protocol.file.allow", allow)
 		}
-		if _, err := os.Stat(marker); err == nil {
-			t.Errorf("%v: the promisor's program ran", mode)
-			_ = os.Remove(marker)
+		for _, mode := range [][]string{{"--ref", "HEAD"}, {"--all"}, {"--range", "HEAD~2..HEAD"}} {
+			code, out, errb := runSecrets(t, append([]string{"--gitleaks", bin, "--dir", dir}, mode...)...)
+			if code == 0 {
+				t.Errorf("%v, protocol.file.allow=%q: a missing object must be red, got exit 0:\n%s%s", mode, allow, out, errb)
+			}
+			if _, err := os.Stat(marker); err == nil {
+				t.Errorf("%v, protocol.file.allow=%q: the promisor's program ran", mode, allow)
+				_ = os.Remove(marker)
+			}
 		}
 	}
 }

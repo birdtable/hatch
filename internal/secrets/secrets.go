@@ -440,7 +440,7 @@ func (s rulesScan) scan(ctx context.Context, config, attrs string, scope []strin
 		Path:      s.bin,
 		Args:      args,
 		Dir:       s.top,
-		Env:       gitenv.Env(proc.Bare(), append([]string{"GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1", "GIT_ATTR_SOURCE=" + attrs}, displayEnv()...)...),
+		Env:       gitenv.Env(proc.Bare(), append(append(gitrun.HoldEnv(), "GIT_ATTR_SOURCE="+attrs), displayEnv()...)...),
 		Timeout:   s.timeout,
 		MaxOutput: maxOutput,
 		// Windows refuses a run of no Drain: it bounds each read of the output
