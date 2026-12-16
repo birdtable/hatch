@@ -4,6 +4,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/birdtable/hatch/internal/testgit"
 )
 
 // A file over the cap is named as skipped, with its size, and a file under it is still scanned.
@@ -108,5 +110,82 @@ func TestASubmoduleInARangeIsNotSizedAtACap(t *testing.T) {
 	code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--range", base+"..HEAD", "--max-target-megabytes", "1")
 	if code != 0 || !strings.Contains(out, "skipped, not read by gitleaks: \"big.txt\", ") || strings.Contains(out, "\"sub\"") || !strings.Contains(out, "1 files over the cap went unread") {
 		t.Errorf("a range that adds a submodule and a big file: want green with only big.txt named, got exit %d:\n%s%s", code, out, errb)
+	}
+}
+
+// A repository's own log.showRoot=false does not hide a root commit: its secret under the cap is found, and its
+// file over the cap is named, in --ref and in --tree (finding 1 of 7766714764).
+//
+// What it costs when this fails: git prints no diff for a root commit, so gitleaks, the commit count and the cap's
+// list all see nothing, and a root commit's secret passes green with its big file unnamed.
+func TestARootCommitIsReadWhateverTheRepositorysShowRoot(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaks(t)
+	small := "token = ghp_" + plant(t) + plant(t)[:12] + "\n"
+	big := "token = ghp_" + plant(t) + plant(t)[:12] + "\n" + strings.Repeat("x", 2_500_000) + "\n"
+	dir := repo(t, map[string]string{"small.txt": small, "big.txt": big})
+	gitT(t, dir, "config", "log.showRoot", "false")
+	for _, mode := range [][]string{{"--ref", "HEAD"}, {"--tree"}} {
+		code, out, errb := runSecrets(t, append([]string{"--gitleaks", bin, "--dir", dir, "--max-target-megabytes", "1"}, mode...)...)
+		if code != 1 || !strings.Contains(out+errb, "small.txt") || !strings.Contains(out, "skipped, not read by gitleaks: \"big.txt\", "+itoa(len(big))+" bytes") {
+			t.Errorf("%v with log.showRoot=false: want red for small.txt with big.txt named, got exit %d:\n%s%s", mode, code, out, errb)
+		}
+	}
+}
+
+// The cap's list names each path as git gives it: a path that ends in a line break is not another file's name
+// (finding 2 of 7766714764). The paths are put in the index and not on disk, so every system can hold them.
+//
+// What it costs when this fails: a skip is named for the file `tail` when it was `tail` and a line break that went
+// unread, so the person looks at the wrong file.
+func TestAPathThatEndsInALineBreakIsNamedAsItIs(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaks(t)
+	over := "nothing\n" + strings.Repeat("x", 2_500_000) + "\n"
+	dir := repo(t, map[string]string{"a.txt": "one\n"})
+	base := strings.TrimSpace(revParse(t, dir))
+	write(t, dir, "blob-over", over)
+	write(t, dir, "blob-small", "tiny\n")
+	idOver := strings.TrimSpace(testgit.Out(t, dir, "hash-object", "-w", "blob-over"))
+	idSmall := strings.TrimSpace(testgit.Out(t, dir, "hash-object", "-w", "blob-small"))
+	gitT(t, dir, "update-index", "--add", "--cacheinfo", "100644,"+idOver+",tail\n")
+	gitT(t, dir, "update-index", "--add", "--cacheinfo", "100644,"+idSmall+",tail")
+	gitT(t, dir, "commit", "-q", "-m", "two tails")
+	code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--range", base+"..HEAD", "--max-target-megabytes", "1")
+	want := "skipped, not read by gitleaks: " + strconv.Quote("tail\n") + ", " + itoa(len(over)) + " bytes"
+	if code != 0 || !strings.Contains(out, want) || strings.Contains(out, "gitleaks: \"tail\",") {
+		t.Errorf("tail and tail+newline: want %q only, got exit %d:\n%s%s", want, code, out, errb)
+	}
+}
+
+// The scan reads no display setting of the repository it scans: with each setting of displaySettings given a hostile
+// value in the repository's config, a secret in the root commit and one in a later commit are both found (the
+// widened item 1 of 7766714764, one row for each setting).
+//
+// What it costs when this fails: a repository's own config changes what git prints to gitleaks and to hatch's count,
+// so a commit's text is not read and the run is green.
+func TestNoDisplaySettingOfTheRepositoryChangesWhatIsRead(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaks(t)
+	hostile := map[string]string{
+		"log.showRoot": "false", "log.decorate": "full", "log.abbrevCommit": "true", "log.date": "relative",
+		"log.mailmap": "true", "diff.noprefix": "true", "diff.mnemonicPrefix": "true", "core.quotePath": "false",
+		"diff.relative": "true", "diff.ignoreSubmodules": "all", "color.ui": "always", "color.diff": "always",
+	}
+	for _, s := range displaySettings() {
+		if _, ok := hostile[s[0]]; !ok {
+			t.Errorf("%s is forced by the scan and has no hostile row", s[0])
+		}
+	}
+	for key, value := range hostile {
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+			dir := repo(t, map[string]string{"k0é.txt": "token = ghp_" + plant(t) + plant(t)[:12] + "\n"}, map[string]string{"k1.txt": "token = ghp_" + plant(t) + plant(t)[:12] + "\n"})
+			gitT(t, dir, "config", key, value)
+			code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--ref", "HEAD")
+			if code != 1 || !strings.Contains(out+errb, "k0") || !strings.Contains(out+errb, "k1.txt") {
+				t.Errorf("%s=%s: want red for both files, got exit %d:\n%s%s", key, value, code, out, errb)
+			}
+		})
 	}
 }

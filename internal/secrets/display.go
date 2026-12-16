@@ -1,0 +1,45 @@
+package secrets
+
+import "strconv"
+
+// displaySettings are the settings of a repository's own config that change what git log prints, and so what
+// gitleaks, the count of commits and the cap's list read from it: a root commit's diff, the commit line, the paths
+// of a header, a submodule's change, colour. Every log of a scan forces each to its default, so the scan reads
+// no display setting of the repository it scans.
+func displaySettings() [][2]string {
+	return [][2]string{
+		{"log.showRoot", "true"},
+		{"log.decorate", "no"},
+		{"log.abbrevCommit", "false"},
+		{"log.date", "default"},
+		{"log.mailmap", "false"},
+		{"diff.noprefix", "false"},
+		{"diff.mnemonicPrefix", "false"},
+		{"core.quotePath", "true"},
+		{"diff.relative", "false"},
+		{"diff.ignoreSubmodules", "none"},
+		{"color.ui", "never"},
+		{"color.diff", "never"},
+	}
+}
+
+// withDisplay is args for a git log of hatch's own, behind a -c for each display setting.
+func withDisplay(args []string) []string {
+	var out []string
+	for _, s := range displaySettings() {
+		out = append(out, "-c", s[0]+"="+s[1])
+	}
+	return append(out, args...)
+}
+
+// displayEnv is the same settings for gitleaks's own git, as environment variables, which git reads over the
+// repository's config.
+func displayEnv() []string {
+	all := displaySettings()
+	out := []string{"GIT_CONFIG_COUNT=" + strconv.Itoa(len(all))}
+	for i, s := range all {
+		n := strconv.Itoa(i)
+		out = append(out, "GIT_CONFIG_KEY_"+n+"="+s[0], "GIT_CONFIG_VALUE_"+n+"="+s[1])
+	}
+	return out
+}

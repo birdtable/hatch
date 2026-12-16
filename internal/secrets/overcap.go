@@ -75,7 +75,7 @@ func overCap(ctx context.Context, g gitrun.Git, top, attrs string, scope []strin
 // merge against its first parent as gitleaks reads it. A path and a blob a second commit leaves again is listed once.
 func addedBlobs(ctx context.Context, g gitrun.Git, top, attrs string, scope []string) ([]skippedFile, error) {
 	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", mergeDiffs, noRenames, "--raw", "--no-abbrev", "-z", "--format="}, scope...)
-	res, err := g.Run(ctx, top, args...)
+	res, err := g.Run(ctx, top, withDisplay(args)...)
 	if err != nil {
 		return nil, fmt.Errorf("git could not list the files in the scan: %w", gitrun.Bare(err))
 	}
@@ -90,7 +90,7 @@ func addedBlobs(ctx context.Context, g gitrun.Git, top, attrs string, scope []st
 		if len(meta) != 5 || !strings.HasPrefix(meta[0], ":") {
 			continue
 		}
-		f := skippedFile{path: strings.Trim(fields[i+1], "\n"), blob: meta[3]}
+		f := skippedFile{path: fields[i+1], blob: meta[3]}
 		i++
 		if meta[4] == "D" || meta[1] == "160000" || strings.Trim(f.blob, "0") == "" || seen[f] {
 			continue // a deletion adds no text, and a submodule's commit id is no object of this repository

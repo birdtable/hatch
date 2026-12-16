@@ -440,7 +440,7 @@ func (s rulesScan) scan(ctx context.Context, config, attrs string, scope []strin
 		Path:      s.bin,
 		Args:      args,
 		Dir:       s.top,
-		Env:       gitenv.Env(proc.Bare(), "GIT_NO_REPLACE_OBJECTS=1", "GIT_ATTR_SOURCE="+attrs),
+		Env:       gitenv.Env(proc.Bare(), append([]string{"GIT_NO_REPLACE_OBJECTS=1", "GIT_ATTR_SOURCE=" + attrs}, displayEnv()...)...),
 		Timeout:   s.timeout,
 		MaxOutput: maxOutput,
 		// Windows refuses a run of no Drain: it bounds each read of the output
@@ -489,7 +489,7 @@ func ignoredPath(ctx context.Context, s pathScan) (string, []rulesChange) {
 	g := s.g
 	g.MaxOutput = maxOutput
 	args := append([]string{"--attr-source=" + s.attrs, "log", "--no-show-signature", pathDiffs, "--no-renames", "--raw", "--no-abbrev", "-z", "--format="}, s.scope...)
-	res, err := g.Run(ctx, s.top, args...)
+	res, err := g.Run(ctx, s.top, withDisplay(args)...)
 	if err != nil {
 		return "git could not list the paths of what is scanned: " + gitrun.Bare(err).Error(), nil
 	}
@@ -724,7 +724,7 @@ func sameAsAny(p string, held []fs.FileInfo) bool {
 func leftRegular(ctx context.Context, g gitrun.Git, top, attrs string, scope []string, name string, mayDelete, frozen bool) string {
 	g.MaxOutput = maxOutput
 	args := append([]string{"--attr-source=" + attrs, "log", "--no-show-signature", pathDiffs, "--no-renames", "--raw", "-z", "--format="}, scope...)
-	res, err := g.Run(ctx, top, args...)
+	res, err := g.Run(ctx, top, withDisplay(args)...)
 	if err != nil {
 		return fmt.Sprintf("git could not read what a commit leaves at %q: %v", name, gitrun.Bare(err))
 	}
@@ -890,7 +890,7 @@ func callerIndex(ctx context.Context, g gitrun.Git, top string) string {
 // can move this set, and the real-gitleaks test shows it.
 func rangeCount(ctx context.Context, g gitrun.Git, top, tree, rng string) (int, error) {
 	var c patchCount
-	res, err := g.Stream(ctx, top, &c, "--attr-source="+tree, "log", binaryAsText, mergeDiffs, noRenames, "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--format=commit %H", rng)
+	res, err := g.Stream(ctx, top, &c, withDisplay([]string{"--attr-source=" + tree, "log", binaryAsText, mergeDiffs, noRenames, "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--format=commit %H", rng})...)
 	if err != nil {
 		return 0, fmt.Errorf("git could not count the commits of the range (read %d bytes of git's patch): %w", c.read, gitrun.Bare(err))
 	}
