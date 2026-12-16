@@ -3,6 +3,7 @@ package secrets
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -42,7 +43,9 @@ func TestATreeScanReadsAFileEditedToTheSameSizeWithItsTimePutBack(t *testing.T) 
 			gitT(t, dir, "commit", "-q", "-m", "k")
 			gitT(t, dir, "update-index", "--refresh")
 			// Git's stat has the second only: a change in the same second as the entry's own is one it cannot tell.
-			time.Sleep(1100 * time.Millisecond)
+			for start := time.Now().Unix(); time.Now().Unix() == start; {
+				runtime.Gosched()
+			}
 			write(t, dir, "k.txt", secret)
 			if err := os.Chtimes(file, past, past); err != nil {
 				t.Fatal(err)
