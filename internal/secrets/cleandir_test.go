@@ -1,6 +1,8 @@
 package secrets
 
 import (
+	"encoding/binary"
+	"encoding/hex"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -10,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/birdtable/hatch/internal/gittest"
 	"github.com/birdtable/hatch/internal/testgit"
 )
 
@@ -310,5 +313,153 @@ func mkdir(t *testing.T, root, rel string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(rel)), 0o700); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// forgeGraph rewrites the commit-graph file at path so that the commit child names parent as its only parent: git
+// reads a commit's parents from that file before the commit object, so a history walked through it skips every
+// commit between them. The file is the format's version 1 with no generation data (git writes one with
+// commitGraph.generationVersion=1); its checksum is not read when the file is loaded.
+func forgeGraph(t *testing.T, path, child, parent string) {
+	t.Helper()
+	b, err := os.ReadFile(path) //nolint:gosec // G304: a file of the test's own repository
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks := int(b[6])
+	var oidl, cdat, n int
+	for i := 0; i < chunks; i++ {
+		e := b[8+12*i:]
+		off := int(binary.BigEndian.Uint64(e[4:12]))
+		switch string(e[:4]) {
+		case "OIDL":
+			oidl = off
+			n = (int(binary.BigEndian.Uint64(b[8+12*(i+1)+4:])) - off) / 20
+		case "CDAT":
+			cdat = off
+		}
+	}
+	if oidl == 0 || cdat == 0 {
+		t.Fatalf("the commit-graph has no OIDL and CDAT chunks")
+	}
+	index := func(id string) int {
+		raw, err := hex.DecodeString(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < n; i++ {
+			if string(b[oidl+20*i:oidl+20*i+len(raw)]) == string(raw) {
+				return i
+			}
+		}
+		t.Fatalf("the commit-graph does not list %s", id)
+		return 0
+	}
+	binary.BigEndian.PutUint32(b[cdat+36*index(child)+20:], uint32(index(parent)))
+	binary.BigEndian.PutUint32(b[cdat+36*index(child)+24:], 0x70000000)
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A repository whose commit-graph says the top commit's parent is the base, leaving out the commit between them that
+// adds a token, is scanned in full all the same: the clean dir holds no commit-graph and git is told to read none, so
+// every history the scan walks is the one in the commit objects. The row first shows the forgery works on the
+// repository's own git (the walk through it skips the commit).
+//
+// What it costs when this fails: a repository hides a commit from the scan with one file in .git, and the scan is green.
+func TestAForgedCommitGraphHidesNoCommitFromTheScan(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaks(t)
+	dir := repo(t, map[string]string{"a.txt": "one\n"})
+	base := strings.TrimSpace(revParse(t, dir))
+	commit(t, dir, "secret", map[string]string{"k1.txt": "token = ghp_" + plant(t) + plant(t)[:12] + "\n"})
+	gitT(t, dir, "rm", "-q", "k1.txt")
+	gitT(t, dir, "commit", "-q", "-m", "remove")
+	commit(t, dir, "top", map[string]string{"b.txt": "two\n"})
+	top := strings.TrimSpace(revParse(t, dir))
+	gitT(t, dir, "-c", "commitGraph.generationVersion=1", "commit-graph", "write", "--reachable")
+	graph := filepath.Join(dir, ".git", "objects", "info", "commit-graph")
+	if err := os.Chmod(graph, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	forgeGraph(t, graph, top, base)
+	if n := strings.TrimSpace(testgit.Out(t, dir, "rev-list", "--count", "HEAD")); n != "2" {
+		t.Fatalf("the forged commit-graph does not hide the commit from git (%s commits walked): the row shows nothing", n)
+	}
+	// A bare folder of the same kind as the clean dir, with the repository's objects as its alternates, is fooled
+	// as well when git is let read the graph: the setting is what holds, not the folder's lack of the file.
+	bare := t.TempDir()
+	testgit.Out(t, bare, "init", "--quiet", "--bare", "--template=")
+	if err := os.WriteFile(filepath.Join(bare, "objects", "info", "alternates"), []byte(filepath.ToSlash(filepath.Join(dir, ".git", "objects"))+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Out(t, bare, "update-ref", "refs/heads/main", top)
+	if n := strings.TrimSpace(testgit.Out(t, bare, "rev-list", "--count", "main")); n != "2" {
+		t.Fatalf("an alternates store's forged commit-graph does not fool a bare folder (%s commits walked): the row shows nothing", n)
+	}
+	if n := strings.TrimSpace(testgit.Out(t, bare, "-c", "core.commitGraph=false", "rev-list", "--count", "main")); n != "4" {
+		t.Fatalf("core.commitGraph=false does not walk the commit objects (%s commits walked)", n)
+	}
+	for name, args := range map[string][]string{"the history": {"--all"}, "a range": {"--range", base + "..HEAD"}, "a ref": {"--ref", "HEAD"}} {
+		code, out, errb := runSecrets(t, append([]string{"--gitleaks", bin, "--dir", dir}, args...)...)
+		if code != 1 || !strings.Contains(out+errb, "k1.txt") {
+			t.Errorf("%s: want red for k1.txt, got exit %d:\n%s%s", name, code, out, errb)
+		}
+	}
+}
+
+// A repository at a path with a space in it, on the drive a Windows temp folder is on, is read through its alternates
+// file: the scan finds a token in its history in each mode. The row runs on every leg, the Windows one included.
+//
+// What it costs when this fails: the clean dir cannot name the repository's objects on a path git's alternates file
+// reads badly, and the scan errors, or reads an empty history and is green.
+func TestTheAlternatesNameARepositoryAtAPathWithASpace(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaks(t)
+	dir := filepath.Join(t.TempDir(), "a folder with spaces", "the repo")
+	mkdir(t, dir, ".")
+	gittest.Init(t, dir, "-b", "main")
+	commit(t, dir, "base", map[string]string{"a.txt": "one\n"})
+	base := strings.TrimSpace(revParse(t, dir))
+	commit(t, dir, "secret", map[string]string{"k1.txt": "token = ghp_" + plant(t) + plant(t)[:12] + "\n"})
+	for name, args := range map[string][]string{"the history": {"--all"}, "a range": {"--range", base + "..HEAD"}, "a ref": {"--ref", "HEAD"}} {
+		code, out, errb := runSecrets(t, append([]string{"--gitleaks", bin, "--dir", dir}, args...)...)
+		if code != 1 || !strings.Contains(out+errb, "k1.txt") {
+			t.Errorf("%s: want red for k1.txt, got exit %d:\n%s%s", name, code, out, errb)
+		}
+	}
+}
+
+// Where the runner can write the path git reads system attributes from (git var GIT_ATTR_SYSTEM), a file there that
+// turns the diff off for every file hides none: the scan finds the token in each mode. Where it cannot, the
+// environment row (GIT_ATTR_NOSYSTEM=1) is the hold, and this row writes nothing.
+//
+// What it costs when this fails: the system's own attributes make a scan green on a secret.
+func TestASystemAttributesFileHidesNoFile(t *testing.T) {
+	bin := realGitleaks(t)
+	dir := repo(t, map[string]string{"a.txt": "one\n"})
+	base := strings.TrimSpace(revParse(t, dir))
+	commit(t, dir, "secret", map[string]string{"k1.txt": "token = ghp_" + plant(t) + plant(t)[:12] + "\n"})
+	path := strings.TrimSpace(testgit.Out(t, dir, "var", "GIT_ATTR_SYSTEM"))
+	if path == "" || !filepath.IsAbs(path) {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) //nolint:gosec // G304: git's own system attributes path, made only where it is free
+	if err != nil {
+		return
+	}
+	t.Cleanup(func() { _ = os.Remove(path) })
+	if _, err := f.WriteString("* -diff\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for name, args := range map[string][]string{"the history": {"--all"}, "a range": {"--range", base + "..HEAD"}, "a ref": {"--ref", "HEAD"}} {
+		code, out, errb := runSecrets(t, append([]string{"--gitleaks", bin, "--dir", dir}, args...)...)
+		if code != 1 || !strings.Contains(out+errb, "k1.txt") {
+			t.Errorf("%s: want red for k1.txt, got exit %d:\n%s%s", name, code, out, errb)
+		}
 	}
 }
