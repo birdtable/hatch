@@ -2,6 +2,8 @@ package gitrun
 
 import (
 	"context"
+	"io"
+	"math"
 	"time"
 
 	"github.com/birdtable/go-gitrun/gitenv"
@@ -36,5 +38,21 @@ func (g Git) Run(ctx context.Context, dir string, args ...string) (proc.Result, 
 		// Windows refuses a run of no Drain: it bounds each read of the
 		// output after the kill, and git leaves nothing behind it.
 		Drain: 2 * time.Second,
+	})
+}
+
+// Stream is Run with git's stdout given to out as it is written, so no byte of it is held and none is capped: the
+// patch of a large history is counted while it is read. Stderr is dropped, so Result holds neither stream. A run past Timeout is ended, and is an error, as in Run.
+func (g Git) Stream(ctx context.Context, dir string, out io.Writer, args ...string) (proc.Result, error) {
+	return proc.Run(ctx, proc.Cmd{
+		Path:      g.Path,
+		Args:      gitenv.ReadArgs(dir, args...),
+		Env:       gitenv.Env(proc.Bare(), "GIT_NO_REPLACE_OBJECTS=1"),
+		Timeout:   g.Timeout,
+		Stdout:    out,
+		Stderr:    io.Discard,
+		Stream:    true,
+		MaxOutput: math.MaxInt,
+		Drain:     2 * time.Second,
 	})
 }
