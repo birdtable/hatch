@@ -200,6 +200,15 @@ func trackedTree(ctx context.Context, g gitrun.Git, top, attrs string) (string, 
 		return "", "git could not read core.sharedRepository"
 	} else if res.Code == 0 {
 		shared = strings.TrimSpace(string(res.Stdout))
+		if shared == "" {
+			// A key with no value (true, which is group) and a key set to nothing (false) both print an empty line:
+			// read as a bool, as git does, the first is "true" and the second "false".
+			res, err := g.Run(ctx, top, "config", "--includes", "--type=bool", "--get", "core.sharedRepository")
+			if err != nil || res.Code != 0 {
+				return "", "git could not read core.sharedRepository"
+			}
+			shared = strings.TrimSpace(string(res.Stdout))
+		}
 	}
 	// A git directory of the run's own: no info/attributes file of the repository's is read by the record.
 	clean, removeClean, reason := cleanDir(ctx, g, top, objectFormat(attrs), false)
