@@ -330,6 +330,23 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 		}
 		rng, label = c, ref
 	}
+	if ranged {
+		// The clean dir below holds no ref: a range is named by the ids of its two ends.
+		var reason string
+		if rng, reason = rangeIDs(ctx, g, top, rng); reason != "" {
+			return red("%s", reason)
+		}
+	}
+	// From here every git of the scan, and gitleaks, reads a git directory of hatch's own, never the repository's.
+	g, removeDir, reason := cleanDir(ctx, g, top, objectFormat(attrs), all)
+	defer func() {
+		if err := removeDir(); err != nil {
+			red("the scan's git directory could not be removed: %v", gitrun.Bare(err))
+		}
+	}()
+	if reason != "" {
+		return red("%s", reason)
+	}
 	scope := []string{rng}
 	if all {
 		scope = []string{"--full-history", "--all"}
@@ -435,12 +452,12 @@ func (s rulesScan) scan(ctx context.Context, config, attrs string, scope []strin
 	} else {
 		opts = append(opts, scope...)
 	}
-	args = append(args, "--log-opts="+strings.Join(opts, " "), ".")
+	args = append(args, "--log-opts="+strings.Join(opts, " "), s.g.Over)
 	res, err := proc.Run(ctx, proc.Cmd{
 		Path:      s.bin,
 		Args:      args,
-		Dir:       s.top,
-		Env:       gitenv.Env(proc.Bare(), append(append(gitrun.HoldEnv(), "GIT_ATTR_SOURCE="+attrs), displayEnv()...)...),
+		Dir:       s.g.Over,
+		Env:       gitenv.Env(proc.Bare(), append(append(s.g.Hold(), "GIT_ATTR_SOURCE="+attrs), displayEnv()...)...),
 		Timeout:   s.timeout,
 		MaxOutput: maxOutput,
 		// Windows refuses a run of no Drain: it bounds each read of the output

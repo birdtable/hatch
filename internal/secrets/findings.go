@@ -27,6 +27,11 @@ type hit struct {
 // reportFolder makes a fresh owner-only folder in the account's own temp folder for gitleaks's report, and answers
 // its path and the call that removes it. The folder is made by go-files, outside what gitleaks scans.
 func reportFolder() (dir string, remove func() error, err error) {
+	return freshFolder("hatch-secrets-findings-")
+}
+
+// freshFolder is reportFolder's folder, named from prefix.
+func freshFolder(prefix string) (dir string, remove func() error, err error) {
 	tmp, err := appdirs.Temp("hatch")
 	if err != nil {
 		return "", nil, fmt.Errorf("the account's temp folder: %w", err)
@@ -35,7 +40,7 @@ func reportFolder() (dir string, remove func() error, err error) {
 	if err != nil {
 		return "", nil, fmt.Errorf("the account's temp folder cannot be opened: %w", err)
 	}
-	folder, name, err := confine.MkdirFresh(base, "hatch-secrets-findings-")
+	folder, name, err := confine.MkdirFresh(base, prefix)
 	if err != nil {
 		return "", nil, errors.Join(fmt.Errorf("the report folder cannot be made: %w", err), base.Close())
 	}

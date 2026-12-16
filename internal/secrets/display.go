@@ -24,6 +24,8 @@ func displaySettings() [][2]string {
 		{"diff.submodule", "short"},
 		// The file git reads a commit's tree and parents from before the commit object: the object is the history.
 		{"core.commitGraph", "false"},
+		// The same for a multi-pack index, which git reads from the object stores a repository names as alternates.
+		{"core.multiPackIndex", "false"},
 		// No remote, and no program or address a repository names for one: a missing object is an error, not a fetch.
 		{"protocol.allow", "never"},
 		{"color.ui", "never"},

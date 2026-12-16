@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -29,7 +30,7 @@ import (
 // and a list of allowed protocols that names none, which every git reads before any setting of the repository, so no
 // transport is reached and no program a repository names for one is run on any version.
 func HoldEnv() []string {
-	return []string{"GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=-"}
+	return []string{"GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=-", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_ATTR_NOSYSTEM=1"}
 }
 
 // noFetch is args behind a setting that lets git reach no remote, and no program or address a repository names for
@@ -47,8 +48,8 @@ func noFetch(args []string) []string {
 func (g Git) Run(ctx context.Context, dir string, args ...string) (proc.Result, error) {
 	return proc.Run(ctx, proc.Cmd{
 		Path:      g.Path,
-		Args:      gitenv.ReadArgs(dir, noFetch(args)...),
-		Env:       gitenv.Env(proc.Bare(), HoldEnv()...),
+		Args:      gitenv.ReadArgs(g.at(dir), noFetch(args)...),
+		Env:       gitenv.Env(proc.Bare(), g.hold()...),
 		Timeout:   g.Timeout,
 		MaxOutput: g.MaxOutput,
 		// Windows refuses a run of no Drain: it bounds each read of the
@@ -62,8 +63,8 @@ func (g Git) Run(ctx context.Context, dir string, args ...string) (proc.Result, 
 func (g Git) Stream(ctx context.Context, dir string, out io.Writer, args ...string) (proc.Result, error) {
 	res, err := proc.Run(ctx, proc.Cmd{
 		Path:      g.Path,
-		Args:      gitenv.ReadArgs(dir, noFetch(args)...),
-		Env:       gitenv.Env(proc.Bare(), HoldEnv()...),
+		Args:      gitenv.ReadArgs(g.at(dir), noFetch(args)...),
+		Env:       gitenv.Env(proc.Bare(), g.hold()...),
 		Timeout:   g.Timeout,
 		Stdout:    out,
 		Stderr:    io.Discard,
@@ -82,8 +83,8 @@ func (g Git) Stream(ctx context.Context, dir string, out io.Writer, args ...stri
 func (g Git) Sizes(ctx context.Context, dir string, ids []string) (map[string]int64, error) {
 	res, err := proc.Run(ctx, proc.Cmd{
 		Path:      g.Path,
-		Args:      gitenv.ReadArgs(dir, noFetch([]string{"cat-file", "--batch-check=%(objectname) %(objectsize)"})...),
-		Env:       gitenv.Env(proc.Bare(), HoldEnv()...),
+		Args:      gitenv.ReadArgs(g.at(dir), noFetch([]string{"cat-file", "--batch-check=%(objectname) %(objectsize)"})...),
+		Env:       gitenv.Env(proc.Bare(), g.hold()...),
 		Stdin:     strings.NewReader(strings.Join(ids, "\n") + "\n"),
 		Timeout:   g.Timeout,
 		MaxOutput: g.MaxOutput,
@@ -114,3 +115,22 @@ func (g Git) Sizes(ctx context.Context, dir string, ids []string) (map[string]in
 	}
 	return sizes, nil
 }
+
+// at is the folder a run of g reads: Over when g was given one, else dir.
+func (g Git) at(dir string) string {
+	if g.Over != "" {
+		return g.Over
+	}
+	return dir
+}
+
+// hold is HoldEnv, and with Over the same folder named as GIT_DIR, so git never looks for a repository.
+func (g Git) hold() []string {
+	if g.Over == "" {
+		return HoldEnv()
+	}
+	return append(HoldEnv(), "GIT_DIR="+g.Over)
+}
+
+// Hold is the environment of a run of g that reads Over: HoldEnv, with GIT_DIR named.
+func (g Git) Hold() []string { return g.hold() }
