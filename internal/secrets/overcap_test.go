@@ -1,6 +1,7 @@
 package secrets
 
 import (
+	"encoding/hex"
 	"strconv"
 	"strings"
 	"testing"
@@ -148,9 +149,24 @@ func TestAPathThatEndsInALineBreakIsNamedAsItIs(t *testing.T) {
 	write(t, dir, "blob-small", "tiny\n")
 	idOver := strings.TrimSpace(testgit.Out(t, dir, "hash-object", "-w", "blob-over"))
 	idSmall := strings.TrimSpace(testgit.Out(t, dir, "hash-object", "-w", "blob-small"))
-	gitT(t, dir, "update-index", "--add", "--cacheinfo", "100644,"+idOver+",tail\n")
-	gitT(t, dir, "update-index", "--add", "--cacheinfo", "100644,"+idSmall+",tail")
-	gitT(t, dir, "commit", "-q", "-m", "two tails")
+	// A raw tree, written as it is: git on Windows refuses such a path in its index, and a tree holds it all the same.
+	var raw []byte
+	for _, e := range []struct{ name, id string }{
+		{"a.txt", strings.TrimSpace(testgit.Out(t, dir, "rev-parse", "HEAD:a.txt"))},
+		{"tail", idSmall},
+		{"tail\n", idOver},
+	} {
+		id, err := hex.DecodeString(e.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw = append(raw, "100644 "+e.name+"\x00"...)
+		raw = append(raw, id...)
+	}
+	write(t, dir, "tree-raw", string(raw))
+	tree := strings.TrimSpace(testgit.Out(t, dir, "hash-object", "-t", "tree", "-w", "--literally", "tree-raw"))
+	commitID := strings.TrimSpace(testgit.Out(t, dir, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit-tree", tree, "-p", base, "-m", "two tails"))
+	gitT(t, dir, "update-ref", "HEAD", commitID)
 	code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--range", base+"..HEAD", "--max-target-megabytes", "1")
 	want := "skipped, not read by gitleaks: " + strconv.Quote("tail\n") + ", " + itoa(len(over)) + " bytes"
 	if code != 0 || !strings.Contains(out, want) || strings.Contains(out, "gitleaks: \"tail\",") {
