@@ -140,18 +140,22 @@ func (g Git) Hold() []string { return g.hold() }
 // repository's settings give it: a file is compared by every field of its stat, and a setting that names every file
 // unchanged (core.ignoreStat) is off, so a file edited to the same size, its modification time put back, is hashed.
 // Conversions of the file's text are off as well: the bytes on disk are the bytes recorded. attrs is the empty
-// tree's id, the source of attributes, so none names a filter or a line ending.
+// tree's id, the source of attributes, so none of the tree names a filter or a line ending; the git directory is
+// gitDir, one made for the run with no info/attributes file, and core.attributesFile is the null device, so no attribute
+// of the repository or the account names one either (ident, a filter, working-tree-encoding): each file is hashed raw.
+// objects is the repository's object folder, where the blobs are written, so the tree that follows is the repository's.
 //
 // index is a file of the caller's that need not exist, and listing is the repository's own index as `git ls-files -s
 // -z` prints it: the index is built from it with no stat data, so no field of a file's stat (on Windows, git reads no
 // inode and a creation time for ctime, and a file edited to the same size with its time put back differs in none)
 // can say a file is unchanged, and every file is hashed.
-func (g Git) AddTracked(ctx context.Context, top, index, attrs, listing string) error {
-	run := func(stdin string, args ...string) (int, error) {
+func (g Git) AddTracked(ctx context.Context, in Tracked) error {
+	top, index, attrs, gitDir, objects, listing := in.Top, in.Index, in.Attrs, in.GitDir, in.Objects, in.Listing
+	run := func(stdin string, env []string, args ...string) (int, error) {
 		res, err := proc.Run(ctx, proc.Cmd{
 			Path:      g.Path,
 			Args:      gitenv.ReadArgs(top, noFetch(args)...),
-			Env:       gitenv.Env(proc.Bare(), append(HoldEnv(), "GIT_INDEX_FILE="+index)...),
+			Env:       gitenv.Env(proc.Bare(), append(append(HoldEnv(), "GIT_INDEX_FILE="+index), env...)...),
 			Stdin:     strings.NewReader(stdin),
 			Timeout:   g.Timeout,
 			MaxOutput: g.MaxOutput,
@@ -162,17 +166,18 @@ func (g Git) AddTracked(ctx context.Context, top, index, attrs, listing string) 
 		}
 		return res.Code, nil
 	}
-	code, err := run(listing, "update-index", "-z", "--index-info")
+	code, err := run(listing, nil, "update-index", "-z", "--index-info")
 	if err != nil {
 		return fmt.Errorf("git, forgetting the stat of the index: %w", err)
 	}
 	if code != 0 {
 		return fmt.Errorf("git update-index --index-info exited %d", code)
 	}
-	code, err = run("",
+	code, err = run("", []string{"GIT_DIR=" + gitDir, "GIT_WORK_TREE=" + top, "GIT_OBJECT_DIRECTORY=" + objects},
 		"-c", "core.ignoreStat=false", "-c", "core.checkStat=default", "-c", "core.trustctime=true",
 		"-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "core.fileMode=true",
 		"-c", "core.sparseCheckout=false", "-c", "core.sparseCheckoutCone=false",
+		"-c", "core.attributesFile="+os.DevNull,
 		"--attr-source="+attrs, "add", "--update", "--sparse")
 	if err != nil {
 		return fmt.Errorf("git, recording the work tree: %w", err)
@@ -181,4 +186,11 @@ func (g Git) AddTracked(ctx context.Context, top, index, attrs, listing string) 
 		return fmt.Errorf("git add --update exited %d", code)
 	}
 	return nil
+}
+
+// Tracked is what AddTracked is given: the work tree (Top), the copy of the index to fill (Index), the empty tree's id
+// (Attrs), the git directory made for the run (GitDir), the repository's object folder (Objects), and the repository's
+// index as `git ls-files --stage -z` printed it (Listing).
+type Tracked struct {
+	Top, Index, Attrs, GitDir, Objects, Listing string
 }

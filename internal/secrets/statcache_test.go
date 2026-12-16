@@ -131,3 +131,47 @@ func TestATreeScanLeavesTheCallersIndexAlone(t *testing.T) {
 		t.Errorf("the staged names were %q, and are %q after a --tree scan", before, after)
 	}
 }
+
+// A tracked file whose text git would convert on the way in (the ident attribute, or a working-tree-encoding) is read
+// by --tree as the bytes on disk, whichever file names the attribute: the repository's info/attributes, or the file its
+// config names as core.attributesFile. The empty attribute source holds back the committed tree's attributes only.
+//
+// What it costs when this fails: --tree is green on a work tree whose file holds a token inside text git rewrites
+// (`$Id: <token> $` is recorded as `$Id$`).
+func TestATreeScanReadsAFileWhateverAnAttributeOfTheRepositoryConverts(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaks(t)
+	token := "ghp_" + plant(t) + plant(t)[:12]
+	for name, c := range map[string]struct{ attr, body string }{
+		"ident":                 {"k.txt ident\n", "$Id: " + token + " $\n"},
+		"working-tree-encoding": {"k.txt working-tree-encoding=UTF-16BE\n", "token = " + token + "\n"},
+	} {
+		for where, place := range map[string]func(t *testing.T, dir, attr string){
+			"info attributes": func(t *testing.T, dir, attr string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(dir, ".git", "info", "attributes"), []byte(attr), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			"core.attributesFile": func(t *testing.T, dir, attr string) {
+				t.Helper()
+				file := filepath.Join(t.TempDir(), "attributes")
+				if err := os.WriteFile(file, []byte(attr), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				gitT(t, dir, "config", "core.attributesFile", file)
+			},
+		} {
+			t.Run(name+" in "+where, func(t *testing.T) {
+				t.Parallel()
+				dir := repo(t, map[string]string{"a.txt": "one\n", "k.txt": "clean\n"})
+				place(t, dir, c.attr)
+				write(t, dir, "k.txt", c.body)
+				code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--tree")
+				if code != 1 || !strings.Contains(out+errb, "k.txt") {
+					t.Errorf("want red for k.txt, got exit %d:\n%s%s", code, out, errb)
+				}
+			})
+		}
+	}
+}

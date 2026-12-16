@@ -190,13 +190,23 @@ func trackedTree(ctx context.Context, g gitrun.Git, top, attrs string) (string, 
 	if err != nil || listing.Code != 0 {
 		return "", "git could not list the index"
 	}
+	objects, err := g.Read(ctx, top, []string{"rev-parse", "--path-format=absolute", "--git-path", "objects"}, gitrun.Expr)
+	if err != nil {
+		return "", "git could not say where the repository's objects are: " + gitrun.Bare(err).Error()
+	}
+	// A git directory of the run's own: no info/attributes file of the repository's is read by the record.
+	clean, removeClean, reason := cleanDir(ctx, g, top, objectFormat(attrs), false)
+	if reason != "" {
+		return "", errors.Join(errors.New(reason), removeClean()).Error()
+	}
 	folder, remove, err := freshFolder("hatch-secrets-index-")
 	if err != nil {
-		return "", "a folder for a copy of the index cannot be made: " + gitrun.Bare(err).Error()
+		return "", errors.Join(fmt.Errorf("a folder for a copy of the index cannot be made: %w", gitrun.Bare(err)), removeClean()).Error()
 	}
 	tree, reason := func() (string, string) {
 		copyOf := filepath.Join(folder, "index")
-		if err := g.AddTracked(ctx, top, copyOf, attrs, string(listing.Stdout)); err != nil {
+		in := gitrun.Tracked{Top: top, Index: copyOf, Attrs: attrs, GitDir: clean.Over, Objects: strings.TrimSpace(objects), Listing: string(listing.Stdout)}
+		if err := g.AddTracked(ctx, in); err != nil {
 			return "", "git could not record the work tree: " + gitrun.Bare(err).Error()
 		}
 		t, err := g.R.WriteTree(ctx, top, copyOf)
@@ -205,7 +215,7 @@ func trackedTree(ctx context.Context, g gitrun.Git, top, attrs string) (string, 
 		}
 		return strings.TrimSpace(t), ""
 	}()
-	if err := remove(); err != nil && reason == "" {
+	if err := errors.Join(remove(), removeClean()); err != nil && reason == "" {
 		return "", "the copy of the index could not be removed: " + gitrun.Bare(err).Error()
 	}
 	return tree, reason
