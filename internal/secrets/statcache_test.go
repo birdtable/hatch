@@ -43,7 +43,9 @@ func TestATreeScanReadsAFileEditedToTheSameSizeWithItsTimePutBack(t *testing.T) 
 			gitT(t, dir, "commit", "-q", "-m", "k")
 			gitT(t, dir, "update-index", "--refresh")
 			// Git's stat has the second only: a change in the same second as the entry's own is one it cannot tell.
-			for start := time.Now().Unix(); time.Now().Unix() == start; {
+			// The second is the file system's own, read from a file it stamps: its clock runs behind the process's
+			// (a coarse tick on Linux and Windows), so the process's next second is not yet the file's.
+			for start := fsSecond(t, dir); fsSecond(t, dir) == start; {
 				runtime.Gosched()
 			}
 			write(t, dir, "k.txt", secret)
@@ -56,6 +58,21 @@ func TestATreeScanReadsAFileEditedToTheSameSizeWithItsTimePutBack(t *testing.T) 
 			}
 		})
 	}
+}
+
+// fsSecond is the second the file system of dir stamps on a file written now: a probe file in the git directory,
+// which no scan reads.
+func fsSecond(t *testing.T, dir string) int64 {
+	t.Helper()
+	probe := filepath.Join(dir, ".git", "probe")
+	if err := os.WriteFile(probe, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.ModTime().Unix()
 }
 
 // --tree leaves the caller's index as it was: the scan of a file that differs from the index stages nothing and
