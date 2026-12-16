@@ -151,7 +151,11 @@ func (r rulesScan) pass(ctx context.Context, dir, config string, added map[strin
 	if err != nil {
 		return "a folder for the report of gitleaks cannot be made: " + gitrun.Bare(err).Error()
 	}
-	defer base.Close()
+	defer func() {
+		if err := base.Close(); err != nil && reason == "" {
+			reason = "the folder for the report of gitleaks could not be closed: " + gitrun.Bare(err).Error()
+		}
+	}()
 	folder, name, err := confine.MkdirFresh(base, "hatch-secrets-report-")
 	if err != nil {
 		return "a folder for the report of gitleaks cannot be made: " + gitrun.Bare(err).Error()

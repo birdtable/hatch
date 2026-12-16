@@ -2,6 +2,7 @@ package secrets
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -28,29 +29,22 @@ type hit struct {
 func reportFolder() (dir string, remove func() error, err error) {
 	tmp, err := appdirs.Temp("hatch")
 	if err != nil {
-		return "", nil, err
+		return "", nil, fmt.Errorf("the account's temp folder: %w", err)
 	}
 	base, err := os.OpenRoot(tmp)
 	if err != nil {
-		return "", nil, err
+		return "", nil, fmt.Errorf("the account's temp folder cannot be opened: %w", err)
 	}
 	folder, name, err := confine.MkdirFresh(base, "hatch-secrets-findings-")
 	if err != nil {
-		_ = base.Close()
-		return "", nil, err
+		return "", nil, errors.Join(fmt.Errorf("the report folder cannot be made: %w", err), base.Close())
 	}
 	// Nothing uses the root MkdirFresh answers, and an open handle stops the removal on Windows.
 	if err := folder.Close(); err != nil {
-		_ = confine.RemoveAll(base, name)
-		_ = base.Close()
-		return "", nil, err
+		return "", nil, errors.Join(fmt.Errorf("the report folder cannot be closed: %w", err), confine.RemoveAll(base, name), base.Close())
 	}
 	return filepath.Join(tmp, name), func() error {
-		err := confine.RemoveAll(base, name)
-		if cerr := base.Close(); err == nil {
-			err = cerr
-		}
-		return err
+		return errors.Join(confine.RemoveAll(base, name), base.Close())
 	}, nil
 }
 
