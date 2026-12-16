@@ -271,8 +271,11 @@ func TestEachCheckOfTheGateIsRedUnderItsBreak(t *testing.T) {
 				r.write(map[string]string{"bad_windows.go": "package m\n\nfunc bad() int { return \"x\" }\n"})
 				r.commit()
 			},
-			code:  1,
-			lines: []string{"api: apidiff cannot write the module's export data for windows, so nothing is held"},
+			code: 1,
+			lines: []string{
+				"api: apidiff for windows: exited 1",
+				"api: apidiff cannot write the module's export data for windows, so nothing is held",
+			},
 		},
 		{
 			name: "a mark naming a name go doc does not find",
