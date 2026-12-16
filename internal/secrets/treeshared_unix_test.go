@@ -25,22 +25,29 @@ func TestATreeScanKeepsTheModesOfASharedRepository(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		share func(*testing.T, string)
+		// notShared: git reads the last value as not shared, so the row reads that the scan ran, not a mode.
+		notShared bool
 	}{
-		{"group", func(t *testing.T, dir string) { t.Helper(); gitT(t, dir, "config", "core.sharedRepository", "group") }},
-		{"0660", func(t *testing.T, dir string) { t.Helper(); gitT(t, dir, "config", "core.sharedRepository", "0660") }},
+		{"group", func(t *testing.T, dir string) { t.Helper(); gitT(t, dir, "config", "core.sharedRepository", "group") }, false},
+		{"0660", func(t *testing.T, dir string) { t.Helper(); gitT(t, dir, "config", "core.sharedRepository", "0660") }, false},
 		// A line of the config with a key and no value, which git reads as true, and true is group. Only a hand edit
 		// writes it, so the row writes it by hand.
 		{"a bare key", func(t *testing.T, dir string) {
 			t.Helper()
-			f, err := os.OpenFile(filepath.Join(dir, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer f.Close()
-			if _, err := f.WriteString("[core]\n\tsharedRepository\n"); err != nil {
-				t.Fatal(err)
-			}
-		}},
+			appendTo(t, filepath.Join(dir, ".git", "config"), "[core]\n\tsharedRepository\n")
+		}, false},
+		// The last value of the key is the one git reads: group in the repository's config, then a bare key (true) or an
+		// empty value (false) in config.worktree. Reading every value as a bool is refused by git on the first.
+		{"group, then a bare key in config.worktree", func(t *testing.T, dir string) {
+			t.Helper()
+			groupThenWorktree(t, dir)
+			appendTo(t, filepath.Join(dir, ".git", "config.worktree"), "[core]\n\tsharedRepository\n")
+		}, false},
+		{"group, then an empty value in config.worktree", func(t *testing.T, dir string) {
+			t.Helper()
+			groupThenWorktree(t, dir)
+			gitT(t, dir, "config", "--worktree", "core.sharedRepository", "")
+		}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -67,6 +74,11 @@ func TestATreeScanKeepsTheModesOfASharedRepository(t *testing.T) {
 			}
 			if code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--tree"); code != 1 {
 				t.Fatalf("want red, got exit %d:\n%s%s", code, out, errb)
+			} else if strings.Contains(out+errb, "core.sharedRepository") {
+				t.Fatalf("the scan was refused over the setting:\n%s%s", out, errb)
+			}
+			if tc.notShared {
+				return
 			}
 			mode, ok := objectFolders(t, objects)[blob]
 			if !ok {
@@ -93,4 +105,25 @@ func objectFolders(t *testing.T, objects string) map[string]os.FileMode {
 		}
 	}
 	return out
+}
+
+// groupThenWorktree sets core.sharedRepository=group in the repository's config and turns config.worktree on, so a
+// later value of the key can be written there.
+func groupThenWorktree(t *testing.T, dir string) {
+	t.Helper()
+	gitT(t, dir, "config", "core.sharedRepository", "group")
+	gitT(t, dir, "config", "extensions.worktreeConfig", "true")
+}
+
+// appendTo writes text at the end of the file at path, as a hand edit does.
+func appendTo(t *testing.T, path, text string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(text); err != nil {
+		t.Fatal(err)
+	}
 }

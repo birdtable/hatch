@@ -196,19 +196,10 @@ func trackedTree(ctx context.Context, g gitrun.Git, top, attrs string) (string, 
 	}
 	// The one setting of the repository that the run's directory cannot give the add: the modes of what it writes.
 	shared := ""
-	if res, err := g.Run(ctx, top, "config", "--includes", "--get", "core.sharedRepository"); err != nil || res.Code > 1 {
+	if res, err := g.Run(ctx, top, "config", "--includes", "--null", "--get-regexp", `^core\.sharedrepository$`); err != nil || res.Code > 1 {
 		return "", "git could not read core.sharedRepository"
 	} else if res.Code == 0 {
-		shared = strings.TrimSpace(string(res.Stdout))
-		if shared == "" {
-			// A key with no value (true, which is group) and a key set to nothing (false) both print an empty line:
-			// read as a bool, as git does, the first is "true" and the second "false".
-			res, err := g.Run(ctx, top, "config", "--includes", "--type=bool", "--get", "core.sharedRepository")
-			if err != nil || res.Code != 0 {
-				return "", "git could not read core.sharedRepository"
-			}
-			shared = strings.TrimSpace(string(res.Stdout))
-		}
+		shared = lastShared(string(res.Stdout))
 	}
 	// A git directory of the run's own: no info/attributes file of the repository's is read by the record.
 	clean, removeClean, reason := cleanDir(ctx, g, top, objectFormat(attrs), false)
@@ -235,4 +226,20 @@ func trackedTree(ctx context.Context, g gitrun.Git, top, attrs string) (string, 
 		return "", "the copy of the index could not be removed: " + gitrun.Bare(err).Error()
 	}
 	return tree, reason
+}
+
+// lastShared is the value of core.sharedRepository that git acts on, from the records `git config --null
+// --get-regexp` printed: the last one alone, as git reads it. A record is `key\nvalue` and ends in a NUL; a key set
+// with no value is the key alone, which git reads as true, and a value of nothing is false.
+func lastShared(out string) string {
+	records := strings.Split(strings.TrimRight(out, "\x00"), "\x00")
+	last := records[len(records)-1]
+	_, value, hasValue := strings.Cut(last, "\n")
+	switch {
+	case !hasValue:
+		return "true"
+	case value == "":
+		return "false"
+	}
+	return value
 }
