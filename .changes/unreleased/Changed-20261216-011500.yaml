@@ -1,0 +1,3 @@
+kind: Changed
+body: A refusal over findings in a pushed root .gitleaks.toml names each finding's rule id and the line it is on, read from gitleaks's JSON report (up to 20, then a count), and never a matched value or any part of one.
+time: 2026-12-16T01:15:00.000000+00:00
