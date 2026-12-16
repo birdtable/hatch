@@ -42,6 +42,11 @@ func cleanDir(ctx context.Context, g gitrun.Git, top, format string, refs bool) 
 			return g, remove, "git could not list the repository's work trees"
 		}
 		listed += workTreeHeads(string(trees.Stdout))
+		main, reason := commonHead(ctx, g, top)
+		if reason != "" {
+			return g, remove, reason
+		}
+		listed += main
 	}
 	folder, rm, err := freshFolder("hatch-secrets-gitdir-")
 	if err != nil {
@@ -89,6 +94,25 @@ func workTreeHeads(porcelain string) string {
 		fmt.Fprintf(&b, "%s refs/hatch/worktree-%d\n", id, n)
 	}
 	return b.String()
+}
+
+// commonHead is the HEAD of the repository's common directory, the main work tree's, as a ref line of hatch's own, read
+// from the directory itself: the work tree list prints no HEAD for a main work tree that git calls bare, and the log
+// of --all reads it all the same. A HEAD on no commit gives no line.
+func commonHead(ctx context.Context, g gitrun.Git, top string) (line, reason string) {
+	common, err := g.Read(ctx, top, []string{"rev-parse", "--path-format=absolute", "--git-common-dir"}, gitrun.Expr)
+	if err != nil {
+		return "", "git could not say where the repository's common directory is: " + gitrun.Bare(err).Error()
+	}
+	g.Over = strings.TrimSpace(common) // named as GIT_DIR, as the clean dir is: no search, so safe.bareRepository holds nothing back
+	id, err := g.Commit(ctx, top, "HEAD")
+	if errors.Is(err, gitrun.ErrNoCommit) {
+		return "", ""
+	}
+	if err != nil {
+		return "", "git could not read the HEAD of the repository's common directory: " + gitrun.Bare(err).Error()
+	}
+	return id + " refs/hatch/worktree-main\n", ""
 }
 
 // writeRefs fills folder with the refs listed (a ref a line, as for-each-ref printed them) in one packed-refs file, as

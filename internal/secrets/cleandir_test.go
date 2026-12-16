@@ -497,6 +497,75 @@ func TestAnotherWorkTreesHeadIsInTheHistoryOfAll(t *testing.T) {
 	}
 }
 
+// bareMain makes a repository whose main work tree git calls bare, in the two ways one is: a bare repository with
+// linked work trees, and an ordinary one with core.bare set. Its HEAD is detached on a commit no ref reaches, which
+// holds files; it returns a linked work tree to scan from.
+func bareMain(t *testing.T, layout string, files map[string]string) (linked string) {
+	t.Helper()
+	dir := repo(t, map[string]string{"a.txt": "one\n"})
+	gitDir := dir
+	if layout == "a bare repository" {
+		gitDir = filepath.Join(t.TempDir(), "main.git")
+		gitT(t, dir, "clone", "--quiet", "--bare", dir, gitDir)
+	}
+	linked = filepath.Join(t.TempDir(), "linked")
+	gitT(t, gitDir, "worktree", "add", "--quiet", "--detach", linked)
+	other := filepath.Join(t.TempDir(), "other")
+	gitT(t, gitDir, "worktree", "add", "--quiet", "--detach", other)
+	commit(t, other, "secret", files)
+	tip := strings.TrimSpace(revParse(t, other))
+	gitT(t, gitDir, "worktree", "remove", "--force", other)
+	gitT(t, gitDir, "update-ref", "--no-deref", "HEAD", tip)
+	if layout != "a bare repository" {
+		gitT(t, dir, "config", "core.bare", "true")
+	}
+	if out := testgit.Out(t, linked, "log", "--all", "--format=%H"); !strings.Contains(out, tip) {
+		t.Fatalf("git's own log of --all, from the linked work tree, does not list the commit the main HEAD names: %s", out)
+	}
+	return linked
+}
+
+// A token on the detached HEAD of a main work tree that git calls bare is in --all's history, scanned from a linked
+// work tree: the work tree list prints no HEAD for a bare entry, so the dir reads the common directory's HEAD itself.
+//
+// What it costs when this fails: a bare repository with linked work trees, a common layout, or one key of an
+// ordinary repository's config, turns a red scan green.
+func TestABareMainWorkTreesHeadIsInTheHistoryOfAllFromALinkedOne(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaks(t)
+	for _, layout := range []string{"a bare repository", "core.bare set on an ordinary one"} {
+		t.Run(layout, func(t *testing.T) {
+			t.Parallel()
+			linked := bareMain(t, layout, map[string]string{"k6.txt": "token = ghp_" + plant(t) + plant(t)[:12] + "\n"})
+			code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", linked, "--all")
+			if code != 1 || !strings.Contains(out+errb, "k6.txt") {
+				t.Errorf("want red for k6.txt, got exit %d:\n%s%s", code, out, errb)
+			}
+		})
+	}
+}
+
+// The commits the clean dir's --all lists are the repository's own, from a linked work tree, where the main work tree
+// is bare and its HEAD is detached.
+//
+// What it costs when this fails: the bare layout leaves a commit out of the clean dir that git's --all lists.
+func TestTheCleanDirListsTheCommitsOfAllWhereTheMainWorkTreeIsBare(t *testing.T) {
+	t.Parallel()
+	for _, layout := range []string{"a bare repository", "core.bare set on an ordinary one"} {
+		t.Run(layout, func(t *testing.T) {
+			t.Parallel()
+			linked := bareMain(t, layout, map[string]string{"k7.txt": "x\n"})
+			want := strings.Fields(testgit.Out(t, linked, "--no-replace-objects", "rev-list", "--all"))
+			slices.Sort(want)
+			got := strings.Split(cleanRun(t, linked, "--all")["revlist"][0], "|")
+			slices.Sort(got)
+			if !slices.Equal(got, want) {
+				t.Errorf("the clean dir lists\n%s\nwhere the repository lists\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+		})
+	}
+}
+
 // A commit only a refs/replace/ ref reaches is in --all's history, as it is in a push of every ref: the clean dir
 // holds the ref as a tip, where the replacing it could do stays off with GIT_NO_REPLACE_OBJECTS.
 //
