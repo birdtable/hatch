@@ -60,6 +60,45 @@ func TestATreeScanReadsAFileEditedToTheSameSizeWithItsTimePutBack(t *testing.T) 
 	}
 }
 
+// A tracked file outside a sparse checkout's patterns, present on disk with a token the commit does not hold, is read
+// by --tree: the repository's sparse settings leave no file out of the snapshot, whether the checkout is a cone one or
+// its patterns were written by hand.
+//
+// What it costs when this fails: --tree is green on a work tree whose out-of-pattern file holds a secret.
+func TestATreeScanReadsATrackedFileOutsideASparseCheckout(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaks(t)
+	secret := "token = ghp_" + plant(t) + plant(t)[:12] + "\n"
+	for name, setup := range map[string]func(t *testing.T, dir string){
+		"a cone checkout": func(t *testing.T, dir string) {
+			t.Helper()
+			gitT(t, dir, "sparse-checkout", "set", "--cone", "keep")
+		},
+		"patterns written by hand": func(t *testing.T, dir string) {
+			t.Helper()
+			gitT(t, dir, "config", "core.sparseCheckout", "true")
+			if err := os.WriteFile(filepath.Join(dir, ".git", "info", "sparse-checkout"), []byte("/keep/\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			gitT(t, dir, "read-tree", "-mu", "HEAD")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := repo(t, map[string]string{"keep/a.txt": "one\n", "other/k.txt": strings.Repeat("x", len(secret)-1) + "\n"})
+			setup(t, dir)
+			if err := os.MkdirAll(filepath.Join(dir, "other"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			write(t, dir, "other/k.txt", secret)
+			code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--tree")
+			if code != 1 || !strings.Contains(out+errb, "k.txt") {
+				t.Errorf("want red for k.txt, got exit %d:\n%s%s", code, out, errb)
+			}
+		})
+	}
+}
+
 // fsSecond is the second the file system of dir stamps on a file written now: a probe file in the git directory,
 // which no scan reads.
 func fsSecond(t *testing.T, dir string) int64 {

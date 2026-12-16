@@ -172,7 +172,8 @@ func (g Git) AddTracked(ctx context.Context, top, index, attrs, listing string) 
 	code, err = run("",
 		"-c", "core.ignoreStat=false", "-c", "core.checkStat=default", "-c", "core.trustctime=true",
 		"-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "core.fileMode=true",
-		"--attr-source="+attrs, "add", "--update")
+		"-c", "core.sparseCheckout=false", "-c", "core.sparseCheckoutCone=false",
+		"--attr-source="+attrs, "add", "--update", "--sparse")
 	if err != nil {
 		return fmt.Errorf("git, recording the work tree: %w", err)
 	}
