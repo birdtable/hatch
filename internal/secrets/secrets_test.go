@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,7 +29,7 @@ import (
 // one word, so a row picks it with no environment.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "git" {
-		os.Exit(fakeGitleaks(os.Args[2:]))
+		os.Exit(fakeGitleaks(os.Args[2:], os.Stdout, os.Stderr)) //nolint:forbidigo // the stand-in is a child process: its own stdout and stderr are the streams the scan reads
 	}
 	code := m.Run()
 	if hatchDir != "" {
@@ -37,7 +38,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func fakeGitleaks(args []string) int {
+func fakeGitleaks(args []string, stdout, stderr io.Writer) int {
 	mode := "clean"
 	for i, a := range args {
 		if a == "--config" && i+1 < len(args) {
@@ -49,7 +50,7 @@ func fakeGitleaks(args []string) int {
 			mode, _, _ = strings.Cut(strings.TrimSpace(string(b)), "\n")
 		}
 	}
-	say := func(s string) { fmt.Fprintln(os.Stderr, s) }
+	say := func(s string) { fmt.Fprintln(stderr, s) }
 	// "record <path>": the arguments gitleaks was started with go to the file, one
 	// a line, and its GIT_NO_REPLACE_OBJECTS to <path>.env, and one commit is
 	// scanned (guards_test.go reads them).
@@ -99,13 +100,13 @@ func fakeGitleaks(args []string) int {
 		if report == "" || os.WriteFile(report, []byte(body), 0o600) != nil {
 			return 98
 		}
-		fmt.Fprintln(os.Stdout, "Finding:     REDACTED")
+		fmt.Fprintln(stdout, "Finding:     REDACTED")
 		say("INF 3 commits scanned.")
 		say("WRN leaks found: 2")
 		return 1
 	case "finding":
 		// What gitleaks prints with --redact: the secret is REDACTED.
-		fmt.Fprintln(os.Stdout, "Finding:     key = REDACTED\nSecret:      REDACTED\nRuleID:      generic-api-key\nFile:        a.txt\nLine:        1")
+		fmt.Fprintln(stdout, "Finding:     key = REDACTED\nSecret:      REDACTED\nRuleID:      generic-api-key\nFile:        a.txt\nLine:        1")
 		say("INF 3 commits scanned.")
 		say("WRN leaks found: 1")
 		return 1

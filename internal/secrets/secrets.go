@@ -432,10 +432,14 @@ func (s rulesScan) scan(ctx context.Context, config, attrs string, scope []strin
 		// after the kill, and gitleaks's own git is waited for.
 		Drain: 2 * time.Second,
 	})
-	_, _ = s.stdout.Write(res.Stdout)
-	_, _ = s.stderr.Write(res.Stderr)
+	// What gitleaks printed goes through whatever its verdict; a write that fails is a reason only when none comes first.
+	_, outErr := s.stdout.Write(res.Stdout)
+	_, errErr := s.stderr.Write(res.Stderr)
 	if err != nil {
 		return 0, "gitleaks did not run to its end: " + gitrun.Bare(err).Error()
+	}
+	if werr := errors.Join(outErr, errErr); werr != nil && res.Code == 0 {
+		return 0, "what gitleaks printed could not be passed on: " + gitrun.Bare(werr).Error()
 	}
 	if res.Code != 0 {
 		if line := findingsLine(report); line != "" {
