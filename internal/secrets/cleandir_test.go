@@ -244,8 +244,7 @@ func TestACleanDirHasTheObjectFormatOfTheRepository(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	if res := testgit.Run(t, dir, "init", "-q", "--object-format=sha256", "-b", "main"); res.Code != 0 {
-		t.Logf("this git has no sha256 repository, so there is nothing to read: %s", res.Stderr)
-		return
+		t.Fatalf("this git makes no sha256 repository (every git since 2.29 does): %s", res.Stderr)
 	}
 	write(t, dir, "a.txt", "one\n")
 	gitT(t, dir, "add", "a.txt")
