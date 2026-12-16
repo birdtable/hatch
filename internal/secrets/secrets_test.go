@@ -99,13 +99,13 @@ func fakeGitleaks(args []string) int {
 		if report == "" || os.WriteFile(report, []byte(body), 0o600) != nil {
 			return 98
 		}
-		fmt.Println("Finding:     REDACTED")
+		fmt.Fprintln(os.Stdout, "Finding:     REDACTED")
 		say("INF 3 commits scanned.")
 		say("WRN leaks found: 2")
 		return 1
 	case "finding":
 		// What gitleaks prints with --redact: the secret is REDACTED.
-		fmt.Println("Finding:     key = REDACTED\nSecret:      REDACTED\nRuleID:      generic-api-key\nFile:        a.txt\nLine:        1")
+		fmt.Fprintln(os.Stdout, "Finding:     key = REDACTED\nSecret:      REDACTED\nRuleID:      generic-api-key\nFile:        a.txt\nLine:        1")
 		say("INF 3 commits scanned.")
 		say("WRN leaks found: 1")
 		return 1

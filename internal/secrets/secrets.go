@@ -366,7 +366,7 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 			}
 		}
 		var reason string
-		if n, reason = scan(ctx, bin, config, top, attrs, scope, timeout, stdout, stderr); reason != "" {
+		if n, reason = scanner.scan(ctx, config, attrs, scope); reason != "" {
 			return pass("%s", reason)
 		}
 		if all && n < 1 {
@@ -392,7 +392,7 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 // scan is one gitleaks pass over scope with config ("" for gitleaks's own) and
 // the count of commits it scanned, or the reason the pass is red. What gitleaks
 // printed goes through as it is: --redact is its own.
-func scan(ctx context.Context, bin, config, top, attrs string, scope []string, timeout time.Duration, stdout, stderr io.Writer) (n int, reason string) {
+func (s rulesScan) scan(ctx context.Context, config, attrs string, scope []string) (n int, reason string) {
 	// The JSON report is how a refusal names each finding's rule and place: it is read only for those, and the match
 	// and the secret in it are never decoded.
 	folder, remove, err := reportFolder()
@@ -422,18 +422,18 @@ func scan(ctx context.Context, bin, config, top, attrs string, scope []string, t
 	}
 	args = append(args, "--log-opts="+strings.Join(opts, " "), ".")
 	res, err := proc.Run(ctx, proc.Cmd{
-		Path:      bin,
+		Path:      s.bin,
 		Args:      args,
-		Dir:       top,
+		Dir:       s.top,
 		Env:       gitenv.Env(proc.Bare(), "GIT_NO_REPLACE_OBJECTS=1", "GIT_ATTR_SOURCE="+attrs),
-		Timeout:   timeout,
+		Timeout:   s.timeout,
 		MaxOutput: maxOutput,
 		// Windows refuses a run of no Drain: it bounds each read of the output
 		// after the kill, and gitleaks's own git is waited for.
 		Drain: 2 * time.Second,
 	})
-	_, _ = stdout.Write(res.Stdout)
-	_, _ = stderr.Write(res.Stderr)
+	_, _ = s.stdout.Write(res.Stdout)
+	_, _ = s.stderr.Write(res.Stderr)
 	if err != nil {
 		return 0, "gitleaks did not run to its end: " + gitrun.Bare(err).Error()
 	}
