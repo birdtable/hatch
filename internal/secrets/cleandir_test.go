@@ -566,6 +566,46 @@ func TestTheCleanDirListsTheCommitsOfAllWhereTheMainWorkTreeIsBare(t *testing.T)
 	}
 }
 
+// A bare main whose HEAD names no commit: a HEAD that is a branch not yet born is no commit to scan, and the scan
+// goes on green; a HEAD of any other kind that names no commit (a detached one on an object the repository lacks) is
+// red by its name, as the base is, and never a green over a HEAD that was not read.
+//
+// What it costs when this fails: a bare repository whose HEAD names a missing object scans green from a linked work
+// tree, or a repository with an unborn branch is refused.
+func TestABareMainWorkTreesHeadThatNamesNoCommit(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaks(t)
+	setup := func(t *testing.T) (gitDir, linked string) {
+		t.Helper()
+		dir := repo(t, map[string]string{"a.txt": "one\n"})
+		gitDir = filepath.Join(t.TempDir(), "main.git")
+		gitT(t, dir, "clone", "--quiet", "--bare", dir, gitDir)
+		linked = filepath.Join(t.TempDir(), "linked")
+		gitT(t, gitDir, "worktree", "add", "--quiet", "--detach", linked, "main")
+		return gitDir, linked
+	}
+	t.Run("a HEAD detached on an object the repository lacks is red by name", func(t *testing.T) {
+		t.Parallel()
+		gitDir, linked := setup(t)
+		if err := os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte(strings.Repeat("ab", 20)+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", linked, "--all")
+		if code != 1 || !strings.Contains(out+errb, "HEAD") {
+			t.Errorf("want red naming HEAD, got exit %d:\n%s%s", code, out, errb)
+		}
+	})
+	t.Run("a HEAD on a branch not yet born is skipped", func(t *testing.T) {
+		t.Parallel()
+		gitDir, linked := setup(t)
+		gitT(t, gitDir, "symbolic-ref", "HEAD", "refs/heads/unborn")
+		code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", linked, "--all")
+		if code != 0 {
+			t.Errorf("want green, got exit %d:\n%s%s", code, out, errb)
+		}
+	})
+}
+
 // A commit only a refs/replace/ ref reaches is in --all's history, as it is in a push of every ref: the clean dir
 // holds the ref as a tip, where the replacing it could do stays off with GIT_NO_REPLACE_OBJECTS.
 //

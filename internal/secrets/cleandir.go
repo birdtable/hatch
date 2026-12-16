@@ -107,12 +107,30 @@ func commonHead(ctx context.Context, g gitrun.Git, top string) (line, reason str
 	g.Over = strings.TrimSpace(common) // named as GIT_DIR, as the clean dir is: no search, so safe.bareRepository holds nothing back
 	id, err := g.Commit(ctx, top, "HEAD")
 	if errors.Is(err, gitrun.ErrNoCommit) {
-		return "", ""
+		if unbornBranch(ctx, g, top) {
+			return "", ""
+		}
+		return "", "the HEAD of the repository's common directory names no commit, and is no branch not yet born"
 	}
 	if err != nil {
 		return "", "git could not read the HEAD of the repository's common directory: " + gitrun.Bare(err).Error()
 	}
 	return id + " refs/hatch/worktree-main\n", ""
+}
+
+// unbornBranch is whether the HEAD g reads is a branch (or other ref) that does not exist yet: the only HEAD that
+// names no commit and leaves nothing unscanned.
+func unbornBranch(ctx context.Context, g gitrun.Git, top string) bool {
+	sym, err := g.Run(ctx, top, "symbolic-ref", "--quiet", "HEAD")
+	if err != nil || sym.Code != 0 {
+		return false
+	}
+	name := strings.TrimSpace(string(sym.Stdout))
+	if name == "" || strings.HasPrefix(name, "-") {
+		return false
+	}
+	res, err := g.Run(ctx, top, "rev-parse", "--verify", "--quiet", "--end-of-options", name)
+	return err == nil && res.Code == 1
 }
 
 // writeRefs fills folder with the refs listed (a ref a line, as for-each-ref printed them) in one packed-refs file, as
