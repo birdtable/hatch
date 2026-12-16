@@ -166,19 +166,32 @@ func (g Git) AddTracked(ctx context.Context, in Tracked) error {
 		}
 		return res.Code, nil
 	}
-	code, err := run(listing, nil, "update-index", "-z", "--index-info")
+	// Two settings are forced for both calls: the names are the index's own, compared as they are written (no
+	// core.ignoreCase, which the run's directory takes from a probe of the temp folder, not from the repository), and
+	// the copy of the index is one file (no core.splitIndex, whose shared index the add could not find beside it).
+	forced := []string{"-c", "core.ignoreCase=false", "-c", "core.splitIndex=false"}
+	code, err := run(listing, nil, append(forced, "update-index", "-z", "--index-info")...)
 	if err != nil {
 		return fmt.Errorf("git, forgetting the stat of the index: %w", err)
 	}
 	if code != 0 {
 		return fmt.Errorf("git update-index --index-info exited %d", code)
 	}
-	code, err = run("", []string{"GIT_DIR=" + gitDir, "GIT_WORK_TREE=" + top, "GIT_OBJECT_DIRECTORY=" + objects},
+	args := append(forced,
 		"-c", "core.ignoreStat=false", "-c", "core.checkStat=default", "-c", "core.trustctime=true",
 		"-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "core.fileMode=true",
 		"-c", "core.sparseCheckout=false", "-c", "core.sparseCheckoutCone=false",
-		"-c", "core.attributesFile="+os.DevNull,
-		"--attr-source="+attrs, "add", "--update", "--sparse")
+		"-c", "core.attributesFile="+os.DevNull)
+	// The run's directory has none of the repository's settings, and two of them are about what the add writes or
+	// reads: who may write the folders of the objects it makes, and whether a path past MAX_PATH can be read.
+	if in.Shared != "" {
+		args = append(args, "-c", "core.sharedRepository="+in.Shared)
+	}
+	if in.LongPaths != "" {
+		args = append(args, "-c", "core.longpaths="+in.LongPaths)
+	}
+	code, err = run("", []string{"GIT_DIR=" + gitDir, "GIT_WORK_TREE=" + top, "GIT_OBJECT_DIRECTORY=" + objects},
+		append(args, "--attr-source="+attrs, "add", "--update", "--sparse")...)
 	if err != nil {
 		return fmt.Errorf("git, recording the work tree: %w", err)
 	}
@@ -190,7 +203,8 @@ func (g Git) AddTracked(ctx context.Context, in Tracked) error {
 
 // Tracked is what AddTracked is given: the work tree (Top), the copy of the index to fill (Index), the empty tree's id
 // (Attrs), the git directory made for the run (GitDir), the repository's object folder (Objects), and the repository's
-// index as `git ls-files --stage -z` printed it (Listing).
+// index as `git ls-files --stage -z` printed it (Listing). Shared and LongPaths are the repository's own core.sharedRepository
+// and core.longpaths, as written there, or empty where it sets none.
 type Tracked struct {
-	Top, Index, Attrs, GitDir, Objects, Listing string
+	Top, Index, Attrs, GitDir, Objects, Listing, Shared, LongPaths string
 }
