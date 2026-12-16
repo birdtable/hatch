@@ -64,7 +64,7 @@ func TestTheCapIsPassedAndAFileOverItIsNamedWhileOneUnderItStillRefuses(t *testi
 // size, and a person reads a skip that does not say how big the file was.
 func TestAnOverCapPathWithANewlineIsOneQuotedLineWithItsSize(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" { //nolint:forbidigo // only the file system's refusal of the name is tested for, and this row cannot be made there
 		t.Skip("a path with a newline cannot exist on windows") //nolint:forbidigo // the file system refuses the name, so there is no row
 	}
 	if testing.Short() {

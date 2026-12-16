@@ -215,7 +215,7 @@ func TestTheShimsPushHandsTheRulesSwitchOn(t *testing.T) {
 //
 // What it costs when this fails: a library on the shim reads no file past the default cap of 10 MB and has no way
 // to a push that reads every file.
-func TestTheShimsPushHandsTheCapOn(t *testing.T) {
+func TestTheShimsPushHandsTheCapOn(t *testing.T) { //nolint:paralleltest // standinCheck swaps the package's selfCheck, so the test is not parallel
 	tr, head := shimTree(t, standinCfg{show: []string{leak.CapVar}}, releasePin)
 	standinCheck(t, tr, time.Minute)
 	for _, c := range []struct{ name, env, want string }{
