@@ -1,10 +1,12 @@
 package secrets
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/hex"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -64,6 +66,10 @@ func recordDir(args []string) string {
 	put("info", names("info"))
 	put("refs", names("refs"))
 	put("packed", read("packed-refs"))
+	list := exec.CommandContext(context.Background(), "git", "--no-replace-objects", "rev-list", "--all")
+	list.Dir = dir
+	listed, _ := list.Output()
+	put("revlist", string(listed))
 	return b.String()
 }
 
@@ -211,12 +217,12 @@ func TestTheCleanDirsEnvironmentHoldsWhatItCannotMake(t *testing.T) {
 	}
 }
 
-// --all reads the refs the repository has, and only those that are history: a heads, tags and remotes ref, HEAD
-// where it is detached, and no replace ref. A replace ref made in the repository does not reach the clean dir.
+// --all reads the refs the repository has: a heads, tags and remotes ref, a replace ref as one more tip, and HEAD
+// where it is detached. A replace ref made in the repository does not replace anything in the clean dir.
 //
-// What it costs when this fails: a replace ref gives a commit other text than the one the repository holds, or a
-// ref goes unread.
-func TestTheCleanDirHoldsTheRefsOfAllAndNoReplaceRef(t *testing.T) {
+// What it costs when this fails: a ref goes unread, or a replace ref gives a commit other text than the one the
+// repository holds.
+func TestTheCleanDirHoldsTheRefsOfAll(t *testing.T) {
 	t.Parallel()
 	dir := repo(t, map[string]string{"a.txt": "one\n"}, map[string]string{"b.txt": "two\n"})
 	first := strings.TrimSpace(testgit.Out(t, dir, "rev-parse", "HEAD~1"))
@@ -226,13 +232,10 @@ func TestTheCleanDirHoldsTheRefsOfAllAndNoReplaceRef(t *testing.T) {
 	gitT(t, dir, "replace", second, first)
 	got := cleanRun(t, dir, "--all")
 	refs := strings.Join(got["refs"], "|") + "|" + strings.Join(got["packed"], "|")
-	for _, name := range []string{"refs/heads/main", "refs/heads/side", "refs/tags/v1"} {
+	for _, name := range []string{"refs/heads/main", "refs/heads/side", "refs/tags/v1", "refs/replace/" + second} {
 		if !strings.Contains(refs, name) {
 			t.Errorf("the clean dir holds no %s: %s", name, refs)
 		}
-	}
-	if strings.Contains(refs, "refs/replace") {
-		t.Errorf("the clean dir holds a replace ref: %s", refs)
 	}
 }
 
@@ -458,5 +461,93 @@ func TestASystemAttributesFileHidesNoFile(t *testing.T) {
 		if code != 1 || !strings.Contains(out+errb, "k1.txt") {
 			t.Errorf("%s: want red for k1.txt, got exit %d:\n%s%s", name, code, out, errb)
 		}
+	}
+}
+
+// A token on the detached HEAD of a work tree other than the one scanned is in --all's history: git's log of --all
+// reads the HEAD of every work tree, so the clean dir has each of them as a ref of its own.
+//
+// What it costs when this fails: a commit that only another work tree's HEAD reaches is never read, and the run is
+// green over a token that the scan of the repository itself finds.
+func TestAnotherWorkTreesHeadIsInTheHistoryOfAll(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaks(t)
+	secret := func() map[string]string {
+		return map[string]string{"k2.txt": "token = ghp_" + plant(t) + plant(t)[:12] + "\n"}
+	}
+	for name, onLinked := range map[string]bool{"a linked work tree's HEAD, scanned from the main one": true, "the main work tree's HEAD, scanned from a linked one": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := repo(t, map[string]string{"a.txt": "one\n"})
+			linked := filepath.Join(t.TempDir(), "linked")
+			gitT(t, dir, "worktree", "add", "--quiet", "--detach", linked)
+			scan := dir
+			if onLinked {
+				commit(t, linked, "secret", secret())
+			} else {
+				gitT(t, dir, "checkout", "--quiet", "--detach")
+				commit(t, dir, "secret", secret())
+				scan = linked
+			}
+			code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", scan, "--all")
+			if code != 1 || !strings.Contains(out+errb, "k2.txt") {
+				t.Errorf("want red for k2.txt, got exit %d:\n%s%s", code, out, errb)
+			}
+		})
+	}
+}
+
+// A commit only a refs/replace/ ref reaches is in --all's history, as it is in a push of every ref: the clean dir
+// holds the ref as a tip, where the replacing it could do stays off with GIT_NO_REPLACE_OBJECTS.
+//
+// What it costs when this fails: a token in a commit that a replace ref alone names is never read.
+func TestACommitOnlyAReplaceRefReachesIsInTheHistoryOfAll(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaks(t)
+	dir := repo(t, map[string]string{"a.txt": "one\n"})
+	first := strings.TrimSpace(revParse(t, dir))
+	gitT(t, dir, "switch", "--quiet", "-c", "side")
+	commit(t, dir, "secret", map[string]string{"k4.txt": "token = ghp_" + plant(t) + plant(t)[:12] + "\n"})
+	tip := strings.TrimSpace(revParse(t, dir))
+	gitT(t, dir, "switch", "--quiet", "main")
+	gitT(t, dir, "branch", "-q", "-D", "side")
+	gitT(t, dir, "update-ref", "refs/replace/"+first, tip)
+	if out := testgit.Out(t, dir, "--no-replace-objects", "log", "--all", "--format=%H"); !strings.Contains(out, tip) {
+		t.Fatalf("git's own log of --all does not list the commit only the replace ref reaches: %s", out)
+	}
+	code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--all")
+	if code != 1 || !strings.Contains(out+errb, "k4.txt") {
+		t.Errorf("want red for k4.txt, got exit %d:\n%s%s", code, out, errb)
+	}
+}
+
+// The commits the clean dir's --all lists are the commits the repository's own --all lists, in a repository with a
+// branch, a tag, a detached linked work tree, a detached HEAD and a replace ref.
+//
+// What it costs when this fails: a kind of ref that git's --all reads is left out of the clean dir, and what it
+// names goes unscanned.
+func TestTheCleanDirListsTheCommitsTheRepositoryListsForAll(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, map[string]string{"a.txt": "one\n"}, map[string]string{"b.txt": "two\n"})
+	first := strings.TrimSpace(testgit.Out(t, dir, "rev-parse", "HEAD~1"))
+	gitT(t, dir, "tag", "v1", first)
+	gitT(t, dir, "branch", "side", first)
+	linked := filepath.Join(t.TempDir(), "linked")
+	gitT(t, dir, "worktree", "add", "--quiet", "--detach", linked)
+	commit(t, linked, "on the linked tree", map[string]string{"c.txt": "three\n"})
+	gitT(t, dir, "switch", "--quiet", "-c", "gone")
+	commit(t, dir, "on a branch to be gone", map[string]string{"d.txt": "four\n"})
+	gone := strings.TrimSpace(revParse(t, dir))
+	gitT(t, dir, "switch", "--quiet", "main")
+	gitT(t, dir, "branch", "-q", "-D", "gone")
+	gitT(t, dir, "update-ref", "refs/replace/"+first, gone)
+	gitT(t, dir, "checkout", "--quiet", "--detach")
+	commit(t, dir, "on the detached HEAD", map[string]string{"e.txt": "five\n"})
+	want := strings.Fields(testgit.Out(t, dir, "--no-replace-objects", "rev-list", "--all"))
+	slices.Sort(want)
+	got := strings.Split(cleanRun(t, dir, "--all")["revlist"][0], "|")
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("the clean dir lists\n%s\nwhere the repository lists\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
