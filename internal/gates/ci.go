@@ -57,15 +57,11 @@ func ciRun(ctx context.Context, stdout, stderr io.Writer) int {
 	if timeout == "" {
 		timeout = "10m"
 	}
-	// The rows on the real gitleaks run in `gates gitleaks`, a job of their own, from the same list.
-	rows, err := realTests(secretsFolder)
-	if err != nil {
-		say(stderr, "gates: ci: %v", err)
-		return exitRed
-	}
-	skip := append(append([]string{rootTest}, parity...), rows...)
+	// Only the root-only row is left out, and it runs as root below. Every other test runs here, in the one job
+	// whose packages hold it, which is what go-lib's parts check counts. The two parity tests read the shared
+	// public-text folder, so it is fetched when a package of this job is internal/leak's.
 	args := []string{"test", "-json", "-shuffle=on", "-count=1", "-timeout=" + timeout,
-		"-skip=^(" + strings.Join(skip, "|") + ")$"}
+		"-skip=^" + rootTest + "$"}
 	var env []string
 	if runner == "Linux" {
 		args = append(args, "-race")
@@ -75,6 +71,14 @@ func ciRun(ctx context.Context, stdout, stderr io.Writer) int {
 	if len(pkgs) == 0 {
 		pkgs = []string{"./..."}
 	}
+	if readsLeak(pkgs) {
+		dir, code, err := sharedFolder(ctx, stdout, stderr)
+		if err != nil || code != 0 {
+			return finish(max(code, exitRed), err, stderr)
+		}
+		defer os.RemoveAll(dir) //nolint:errcheck // a temporary folder
+		env = append(env, "HATCH_PUBLIC_TEXT_DIR="+filepath.Join(dir, "public-text"))
+	}
 	code, err := start(ctx, "go", "", env, time.Hour, f, stderr, append(args, pkgs...)...)
 	status = max(status, finish(code, err, stderr))
 
@@ -82,6 +86,17 @@ func ciRun(ctx context.Context, stdout, stderr io.Writer) int {
 		status = max(status, asRoot(ctx, events, f, stdout, stderr))
 	}
 	return status
+}
+
+// readsLeak says whether the packages a job tests hold internal/leak: named, or by a pattern that reaches it.
+func readsLeak(pkgs []string) bool {
+	for _, p := range pkgs {
+		p = strings.TrimPrefix(filepath.ToSlash(p), "./")
+		if p == "..." || p == "internal/..." || p == "internal/leak" || p == "github.com/birdtable/hatch/internal/leak" {
+			return true
+		}
+	}
+	return false
 }
 
 // wholeHistory fetches the history and tags a shallow checkout leaves out, which tests read. go-lib.yml's

@@ -59,25 +59,14 @@ func lintOthers(ctx context.Context, stdout, stderr io.Writer) int {
 // as test.yml's checks job did: red when either test skipped or did not pass. Both skip without the folder,
 // which is why a skip is red here.
 func parityRun(ctx context.Context, stdout, stderr io.Writer) int {
-	dir, err := os.MkdirTemp("", "hatch-parity-")
-	if err != nil {
-		say(stderr, "gates: parity: %v", err)
-		return exitRed
+	dir, code, err := sharedFolder(ctx, stdout, stderr)
+	if err != nil || code != 0 {
+		return finish(max(code, exitRed), err, stderr)
 	}
 	defer os.RemoveAll(dir) //nolint:errcheck // a temporary folder; the result is already decided
-	for _, args := range [][]string{
-		{"init", "-q"},
-		{"fetch", "-q", "--depth", "1", sharedRepo, leak.PatternsSHA},
-		{"checkout", "-q", "FETCH_HEAD"},
-	} {
-		if code, err := start(ctx, "git", dir, nil, 5*time.Minute, stdout, stderr, args...); err != nil || code != 0 {
-			say(stderr, "gates: parity: git %s, for %s at %s", args[0], sharedRepo, leak.PatternsSHA)
-			return finish(max(code, exitRed), err, stderr)
-		}
-	}
 	var out bytes.Buffer
 	env := []string{"HATCH_PUBLIC_TEXT_DIR=" + filepath.Join(dir, "public-text")}
-	code, err := start(ctx, "go", "", env, 10*time.Minute, io.MultiWriter(stdout, &out), stderr,
+	code, err = start(ctx, "go", "", env, 10*time.Minute, io.MultiWriter(stdout, &out), stderr,
 		"test", "-count=1", "-v", "-run", "^("+strings.Join(parity, "|")+")$", "./internal/leak")
 	if err != nil || code != 0 {
 		return finish(max(code, exitRed), err, stderr)
@@ -87,6 +76,29 @@ func parityRun(ctx context.Context, stdout, stderr io.Writer) int {
 		return exitRed
 	}
 	return exitOK
+}
+
+// sharedFolder checks out birdtable/.github at the commit leak.PatternsSHA names into a new temporary folder and
+// returns it, which the caller removes. A non-zero code or an error means the folder was not made, and it is removed.
+func sharedFolder(ctx context.Context, stdout, stderr io.Writer) (string, int, error) {
+	dir, err := os.MkdirTemp("", "hatch-parity-")
+	if err != nil {
+		return "", exitRed, fmt.Errorf("the shared public-text folder: %w", err)
+	}
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"fetch", "-q", "--depth", "1", sharedRepo, leak.PatternsSHA},
+		{"checkout", "-q", "FETCH_HEAD"},
+	} {
+		if code, err := start(ctx, "git", dir, nil, 5*time.Minute, stdout, stderr, args...); err != nil || code != 0 {
+			say(stderr, "gates: parity: git %s, for %s at %s", args[0], sharedRepo, leak.PatternsSHA)
+			if rmErr := os.RemoveAll(dir); rmErr != nil {
+				say(stderr, "gates: parity: %v", rmErr)
+			}
+			return "", max(code, exitRed), err
+		}
+	}
+	return dir, exitOK, nil
 }
 
 // parityJudged is nil when go test -v's output shows each parity test passed and none skipped.

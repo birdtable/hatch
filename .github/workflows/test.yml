@@ -34,20 +34,16 @@ jobs:
       race: 'off'
       no-test-packages: '["github.com/birdtable/hatch/internal/ending", "github.com/birdtable/hatch/internal/testgit"]'
       api: false
-      # The rows on the real gitleaks (46 of internal/secrets, each building and running the pinned tool) are the
-      # extra check `gitleaks` on each system, and the ci task leaves them out by the same list: every test runs once.
-      # The deadline is the default, 10m.
       gragas: blocking
-      checks-os: '["ubuntu-latest", "windows-latest", "macos-latest"]'
-      # Windows's os leg ran 12m46s as one job with the 46 rows out: it runs as 3 parts by package, and go-lib's parts job
-      # is red unless every reached package is in one part and every test ran once. The other systems' legs run whole,
-      # under 10m (macos 7m, ubuntu 4m).
-      split: '{"windows": {"by": "packages", "parts": 3}}'
+      # Windows's os leg ran 12m46s as one job: it runs as 4 parts by package, and go-lib's parts job is red unless
+      # every reached package is in one part and every test ran once, with no test left out. The other systems' legs
+      # run whole, under 10m.
+      split: '{"windows": {"by": "packages", "parts": 4}}'
       # The whole history: ci-lint's golangci-lint reads issues.new-from-rev, and ci-checks' api gate holds the
       # breaks since the last v* tag; each is red on a shallow clone, as the lint and checks jobs said.
       fetch-depth: 0
       build-targets: '["darwin/arm64", "windows/amd64"]'
-      extra-checks: '[{"task":"ci-lint","timeout":10,"paths":["**"]}, {"task":"ci-checks","timeout":10,"paths":["**"]}, {"task":"gitleaks","timeout":10,"systems":["ubuntu-latest","windows-latest","macos-latest"]}]'
+      extra-checks: '[{"task":"ci-lint","timeout":10,"paths":["**"]}, {"task":"ci-checks","timeout":10,"paths":["**"]}]'
   verdict:
     if: ${{ !github.event.repository.private && always() && github.event_name != 'push' }}
     needs: [ci]

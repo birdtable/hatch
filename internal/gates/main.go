@@ -35,7 +35,7 @@ const (
 	maxOutput = 1 << 28
 )
 
-const usage = `usage: gates <fmt [folder]|api|vet|build|test|ci|gitleaks|tier<pre-commit>|lint-others|parity|now|load|budget <tier> <start> [<load>]>
+const usage = `usage: gates <fmt [folder]|api|vet|build|test|ci|tier<pre-commit>|lint-others|parity|now|load|budget <tier> <start> [<load>]>
 `
 
 // systems are the six systems vet and build run for, in the order the Taskfile's matrix gave them.
@@ -90,11 +90,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			break
 		}
 		return ciRun(ctx, stdout, stderr)
-	case "gitleaks":
-		if len(rest) != 0 {
-			break
-		}
-		return gitleaksRun(ctx, stdout, stderr)
 	case "lint-others":
 		if len(rest) != 0 {
 			break
