@@ -39,6 +39,9 @@ type Git struct {
 	// run through it, so a Git made as a struct literal has none and they
 	// refuse. Run (legacy.go) does not use it.
 	R *gg.Git
+	// Over, when set, is the folder every run of this Git reads in place of the one a call names: a bare git
+	// directory hatch made, which holds no configuration of the repository it reads through its alternates.
+	Over string
 }
 
 // maxDeadline is the longest a go-gitrun run may take, which its New holds.

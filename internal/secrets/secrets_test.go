@@ -61,6 +61,9 @@ func fakeGitleaks(args []string, stdout, stderr io.Writer) int {
 		if err := os.WriteFile(path+".env", []byte("GIT_NO_REPLACE_OBJECTS="+os.Getenv("GIT_NO_REPLACE_OBJECTS")+"\n"), 0o600); err != nil {
 			return 97
 		}
+		if err := os.WriteFile(path+".dir", []byte(recordDir(args)), 0o600); err != nil {
+			return 97
+		}
 		say("INF 1 commits scanned.")
 		return 0
 	}
