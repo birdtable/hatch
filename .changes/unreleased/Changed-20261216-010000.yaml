@@ -1,3 +1,0 @@
-kind: Changed
-body: A refusal of hatch secrets, and of hatch leak over it, names each finding's rule id and file:line (up to 20, then a count), read from gitleaks's JSON report, and never a matched value or any part of one.
-time: 2026-12-16T01:00:00.000000+00:00
