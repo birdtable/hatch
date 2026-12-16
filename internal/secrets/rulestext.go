@@ -155,12 +155,16 @@ func (r rulesScan) pass(ctx context.Context, dir, config string, added map[strin
 	if err != nil {
 		return "a folder for the report of gitleaks cannot be made: " + gitrun.Bare(err).Error()
 	}
-	defer folder.Close()
 	defer func() {
 		if err := confine.RemoveAll(base, name); err != nil && reason == "" {
 			reason = "the report of gitleaks could not be removed: " + gitrun.Bare(err).Error()
 		}
 	}()
+	// Nothing here uses the root MkdirFresh answers, and an open handle on the folder stops its removal on Windows,
+	// so it is closed now, before the removal above runs on any path.
+	if err := folder.Close(); err != nil {
+		return "a folder for the report of gitleaks cannot be made: " + gitrun.Bare(err).Error()
+	}
 	home := filepath.Join(tmp, name)
 	report := filepath.Join(home, "report.json")
 	res, err := proc.Run(ctx, proc.Cmd{
