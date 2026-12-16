@@ -34,7 +34,8 @@ func TestARangeIsCountedWithNoBoundOnItsPatch(t *testing.T) {
 // What it costs when this fails: a commit is counted twice or not at all where a chunk ends inside a line, or the
 // count holds the patch it reads, so a large history costs its size in memory.
 func TestAPatchOverTheOldBoundIsCountedWithoutBeingHeld(t *testing.T) {
-	t.Parallel()
+	// Not parallel: TotalAlloc is the whole process's, and parallel tests are paused until the serial ones finish, so
+	// nothing else allocates while this one reads its figure.
 	// One commit: its line, a deleted file (no count), then a file with two hunks (counts once).
 	one := "commit 0123456789abcdef0123456789abcdef01234567\n" +
 		"diff --git a/gone.txt b/gone.txt\ndeleted file mode 100644\n@@ -1 +0,0 @@\n-gone\n" +
