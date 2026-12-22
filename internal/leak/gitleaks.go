@@ -7,16 +7,18 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 
+	"github.com/birdtable/go-proc/proc"
 	"golang.org/x/mod/modfile"
 
 	"github.com/birdtable/hatch/internal/built"
 )
 
 // scannerPin is what a gitleaks.mod says the scanner is: its tool's package, the module that holds it and the
-// version required of it.
-type scannerPin struct{ tool, module, version string }
+// version required of it, with the h1: sum the go.sum beside it holds for that version, or "".
+type scannerPin struct{ tool, module, version, sum string }
 
 // readScannerPin reads the pin in the go.mod at path.
 func readScannerPin(path string) (scannerPin, error) {
@@ -54,7 +56,24 @@ func readScannerPin(path string) (scannerPin, error) {
 			return scannerPin{}, errors.New("the gitleaks pin replaces its module, so --gitleaks cannot be held to it")
 		}
 	}
+	if p.sum, err = sumBeside(path, p.module, p.version); err != nil {
+		return scannerPin{}, err
+	}
 	return p, nil
+}
+
+// sumBeside is the h1: sum the go.sum beside the go.mod at path holds for the module at version, or "".
+func sumBeside(path, module, version string) (string, error) {
+	sums, err := os.ReadFile(filepath.Join(filepath.Dir(path), "go.sum"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("the gitleaks pin's sum cannot be read: %w", err)
+	}
+	for line := range strings.Lines(string(sums)) {
+		if f := strings.Fields(line); len(f) == 3 && f[0] == module && f[1] == version {
+			return f[2], nil
+		}
+	}
+	return "", nil
 }
 
 // quoted is s, which a file that is not ours holds, cut and on one line.
@@ -73,8 +92,25 @@ func (p scannerPin) differs(bi *debug.BuildInfo) string {
 		return "no version"
 	case bi.Main.Version != p.version:
 		return "version " + quoted(bi.Main.Version)
+	case p.sum == "":
+		return "no line for it in the pin's gitleaks.sum"
+	case bi.Main.Sum == "":
+		return "no sum in the program, as a local build has none"
+	case bi.Main.Sum != p.sum:
+		return "the sum " + quoted(bi.Main.Sum)
+	}
+	for _, d := range bi.Deps {
+		if d.Replace != nil {
+			return "a replaced dependency, " + quoted(d.Path)
+		}
 	}
 	return ""
+}
+
+// startable is whether the file bin names is the one the system would start, where programs end in suffix: Windows
+// starts name.exe for name.
+func startable(suffix, bin string) bool {
+	return suffix == "" || strings.EqualFold(filepath.Ext(bin), suffix)
 }
 
 // named is the program --gitleaks names, as an absolute path, once its build info says it is the scanner the go.mod
@@ -101,6 +137,9 @@ func (r *runner) named(pinPath string) (string, error) {
 	if tracked {
 		return "", refused("a path the pushed commit tracks")
 	}
+	if !startable(filepath.Ext(proc.LocalFileName("gitleaks")), bin) {
+		return "", refused("a name without .exe, for which Windows starts another file")
+	}
 	bi, err := built.Read(bin)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -114,17 +153,25 @@ func (r *runner) named(pinPath string) (string, error) {
 	return bin, nil
 }
 
-// tracked is whether a pushed commit holds bin, or a link or submodule on the way to it: as bin is spelled, and as
-// its links lead. Case is not told apart, as some file systems do not.
+// tracked is whether a pushed commit holds any step on the way to bin: each folder and link as bin is spelled, and
+// as each link leads, one at a time. A step is matched by its name, case not told apart, and by the file system's
+// identity, since a file system can take two spellings that no rule here matches for one file.
 func (r *runner) tracked(bin string) (bool, error) {
-	paths := []string{bin}
-	if to, err := filepath.EvalSymlinks(bin); err == nil {
-		paths = append(paths, to)
+	steps, err := way(bin)
+	if err != nil {
+		return false, err
 	}
 	var rels []string
-	for _, p := range paths {
-		if rel, ok := below(r.top, p); ok {
-			rels = append(rels, rel)
+	var files []fs.FileInfo
+	for _, p := range steps {
+		rel, ok := below(r.top, p)
+		if !ok {
+			continue
+		}
+		rels = append(rels, rel)
+		// A link is itself, not what it leads to.
+		if fi, err := os.Lstat(p); err == nil {
+			files = append(files, fi)
 		}
 	}
 	if len(rels) == 0 {
@@ -135,24 +182,65 @@ func (r *runner) tracked(bin string) (bool, error) {
 		if err != nil {
 			return false, fmt.Errorf("the pushed commit's files cannot be listed: %w", err)
 		}
-		if holdsAny(out, rels) {
+		if holdsStep(out, r.top, rels, files) {
 			return true, nil
 		}
 	}
 	return false, nil
 }
 
-// holdsAny is whether the ls-tree listing names one of rels, or an entry that is not a folder on the way to one.
-func holdsAny(listing string, rels []string) bool {
+// maxLinks is how many links way follows before it gives the path up.
+const maxLinks = 40
+
+// way is every path the system goes through to open p, an absolute path: each folder, each link and what it leads
+// to, and the file.
+func way(p string) ([]string, error) {
+	vol := filepath.VolumeName(p)
+	at := vol + string(filepath.Separator)
+	rest := strings.Split(filepath.ToSlash(p[len(vol):]), "/")
+	var steps []string
+	for links := 0; len(rest) > 0; {
+		name := rest[0]
+		rest = rest[1:]
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			at = filepath.Dir(at)
+			continue
+		}
+		next := filepath.Join(at, name)
+		steps = append(steps, next)
+		to, err := os.Readlink(next)
+		if err != nil { // not a link, or not there
+			at = next
+			continue
+		}
+		if links++; links > maxLinks {
+			return nil, errors.New("--gitleaks leads through too many links")
+		}
+		if v := filepath.VolumeName(to); v != "" || filepath.IsAbs(to) {
+			at, to = v+string(filepath.Separator), to[len(v):]
+		}
+		rest = append(strings.Split(filepath.ToSlash(to), "/"), rest...)
+	}
+	return steps, nil
+}
+
+// holdsStep is whether an entry of the ls-tree listing, which names files, links and submodules and no folder, is one
+// of rels by name or one of files by identity in the work tree at top.
+func holdsStep(listing, top string, rels []string, files []fs.FileInfo) bool {
 	for entry := range strings.SplitSeq(listing, "\x00") {
 		_, name, ok := strings.Cut(entry, "\t")
 		if !ok {
 			continue
 		}
-		for _, rel := range rels {
-			if len(rel) >= len(name) && strings.EqualFold(rel[:len(name)], name) && (len(rel) == len(name) || rel[len(name)] == '/') {
-				return true
-			}
+		if slices.ContainsFunc(rels, func(rel string) bool { return strings.EqualFold(rel, name) }) {
+			return true
+		}
+		fi, err := os.Lstat(filepath.Join(top, filepath.FromSlash(name)))
+		if err == nil && slices.ContainsFunc(files, func(f fs.FileInfo) bool { return os.SameFile(fi, f) }) {
+			return true
 		}
 	}
 	return false

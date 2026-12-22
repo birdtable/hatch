@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/birdtable/go-proc/proc"
+
 	"github.com/birdtable/hatch/internal/built"
 )
 
@@ -53,7 +55,7 @@ func TestANamedGitleaksIsHeldToThePin(t *testing.T) {
 	head, _, _ := strings.Cut(refs, ":")
 	git(t, dir, "update-ref", "refs/remotes/origin/main", head)
 	refs += ":" + topic
-	text := filepath.Join(t.TempDir(), "gitleaks")
+	text := filepath.Join(t.TempDir(), proc.LocalFileName("gitleaks"))
 	if err := os.WriteFile(text, []byte("#!/bin/sh\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -66,10 +68,10 @@ func TestANamedGitleaksIsHeldToThePin(t *testing.T) {
 			t.Errorf("%s: exit %d\nout %s\nerr %s", name, code, out, errb)
 		}
 		for path, want := range map[string]string{
-			filepath.Join(t.TempDir(), "gitleaks"): "found nothing there",
-			"gitleaks":                             "found nothing there",
-			text:                                   "no Go program",
-			self:                                   "found the command",
+			filepath.Join(t.TempDir(), proc.LocalFileName("gitleaks")): "found nothing there",
+			proc.LocalFileName("gitleaks"):                             "found nothing there",
+			text:                                                       "no Go program",
+			self:                                                       "found the command",
 		} {
 			code, _, errb := scanWith(t, c.dir, c.refs, path)
 			if code != exitError || !strings.Contains(errb, want) || !strings.Contains(errb, "wanted github.com/zricethezav/gitleaks/v8") {
@@ -81,6 +83,14 @@ func TestANamedGitleaksIsHeldToThePin(t *testing.T) {
 		if code, _, errb := scanWith(t, dir, refs, path); code != exitError || (!strings.Contains(errb, "tracks") && !strings.Contains(errb, "nothing there")) {
 			t.Errorf("%s: exit %d\nerr %s", path, code, errb)
 		}
+	}
+	// Another name of a tracked file, which no comparing of names would match.
+	alias := filepath.Join(dir, "alias")
+	if err := os.Link(filepath.Join(dir, "tools", "bin", "other"), alias); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errb := scanWith(t, dir, refs, alias); code != exitError || !strings.Contains(errb, "tracks") {
+		t.Errorf("a second name of a tracked file: exit %d\nerr %s", code, errb)
 	}
 	link := filepath.Join(t.TempDir(), "gitleaks")
 	if err := os.Symlink(filepath.Join(dir, "tools", "bin", "other"), link); err != nil {
@@ -102,12 +112,16 @@ func TestOnlyThePinsOwnBuildPasses(t *testing.T) {
 	if err := os.WriteFile(path, []byte(mod), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	sum := m + " v8.1.0/go.mod h1:other=\n" + m + " v8.1.0 h1:pinned=\n"
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "go.sum"), []byte(sum), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	pin, err := readScannerPin(path)
-	if err != nil || pin != (scannerPin{m, m, "v8.1.0"}) {
+	if err != nil || pin != (scannerPin{m, m, "v8.1.0", "h1:pinned="}) {
 		t.Fatalf("pin %+v, %v", pin, err)
 	}
 	build := func(command, module, version string, replace *debug.Module) *debug.BuildInfo {
-		return &debug.BuildInfo{Path: command, Main: debug.Module{Path: module, Version: version, Replace: replace}}
+		return &debug.BuildInfo{Path: command, Main: debug.Module{Path: module, Version: version, Sum: "h1:pinned=", Replace: replace}}
 	}
 	for want, bi := range map[string]*debug.BuildInfo{
 		"":                  build(m, m, "v8.1.0", nil),
@@ -122,10 +136,89 @@ func TestOnlyThePinsOwnBuildPasses(t *testing.T) {
 			t.Errorf("%q, want %q", got, want)
 		}
 	}
+	other := build(m, m, "v8.1.0", nil)
+	other.Main.Sum = "h1:changed="
+	local := build(m, m, "v8.1.0", nil)
+	local.Main.Sum = ""
+	dep := build(m, m, "v8.1.0", nil)
+	dep.Deps = []*debug.Module{{Path: "example.com/d", Replace: &debug.Module{Path: "../d"}}}
+	for want, bi := range map[string]*debug.BuildInfo{"the sum": other, "no sum": local, "a replaced dependency": dep} {
+		if got := pin.differs(bi); !strings.HasPrefix(got, want) {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+	unsummed := pin
+	unsummed.sum = ""
+	if got := unsummed.differs(build(m, m, "v8.1.0", nil)); !strings.HasPrefix(got, "no line") {
+		t.Errorf("a pin with no sum: %q", got)
+	}
 	if err := os.WriteFile(path, []byte(mod+"\nreplace "+m+" => ../g\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := readScannerPin(path); err == nil {
 		t.Error("a pin that replaces its module is taken")
+	}
+}
+
+// A tracked name that the file system takes for the program's name is the program: the Kelvin sign is k on a Mac,
+// and three bytes where k is one. Where the two are told apart, the name asked for holds nothing.
+//
+// What it costs when this fails: a branch brings its own scanner under a name the refusal does not match.
+func TestATrackedFileUnderAnotherSpellingIsRefused(t *testing.T) {
+	t.Parallel()
+	dir, refs := push(t, map[string]string{
+		"tools/gitleaks.mod": string(ownMod), "tools/gitleaks.sum": string(ownSum), "tools/bin/gitlea\u212as": "#!/bin/sh\n",
+	}, "pin")
+	head, _, _ := strings.Cut(refs, ":")
+	git(t, dir, "update-ref", "refs/remotes/origin/main", head)
+	if _, err := os.Stat(filepath.Join(dir, "tools", "bin", "gitleaks")); err != nil {
+		return // this file system tells the two apart
+	}
+	if code, _, errb := scanWith(t, dir, refs+":"+topic, "tools/bin/gitleaks"); code != exitError || !strings.Contains(errb, "tracks") {
+		t.Errorf("exit %d\nerr %s", code, errb)
+	}
+}
+
+// A link outside the tree to a tracked link in it that leads outside again: the pushed commit's link picks the
+// program.
+//
+// What it costs when this fails: a branch points the caller's link at a scanner of its choosing.
+func TestATrackedLinkOnTheWayIsRefused(t *testing.T) {
+	t.Parallel()
+	dir, refs := push(t, map[string]string{"tools/gitleaks.mod": string(ownMod), "tools/gitleaks.sum": string(ownSum)}, "pin")
+	base, _, _ := strings.Cut(refs, ":")
+	git(t, dir, "update-ref", "refs/remotes/origin/main", base)
+	outside := filepath.Join(t.TempDir(), "gitleaks")
+	if err := os.WriteFile(outside, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	hop := filepath.Join(dir, "tools", "hop")
+	if err := os.Symlink(outside, hop); err != nil {
+		return // no links here (Windows without the privilege)
+	}
+	git(t, dir, "add", "tools/hop")
+	git(t, dir, "commit", "-q", "-m", "hop")
+	named := filepath.Join(t.TempDir(), "gitleaks")
+	if err := os.Symlink(hop, named); err != nil {
+		t.Fatal(err)
+	}
+	refs = git(t, dir, "rev-parse", "HEAD") + ":" + base + ":" + topic
+	if code, _, errb := scanWith(t, dir, refs, named); code != exitError || !strings.Contains(errb, "tracks") {
+		t.Errorf("exit %d\nerr %s", code, errb)
+	}
+}
+
+// Windows starts name.exe for name, so there the name checked ends in .exe.
+//
+// What it costs when this fails: the file read is not the file run.
+func TestOnWindowsTheNameEndsInExe(t *testing.T) {
+	t.Parallel()
+	for bin, want := range map[string]bool{"a/gitleaks": false, "a/gitleaks.exe": true, "a/gitleaks.EXE": true, "a/gitleaks.bat": false} {
+		if got := startable(".exe", bin); got != want {
+			t.Errorf("%s: %v", bin, got)
+		}
+	}
+	if !startable("", "a/gitleaks") {
+		t.Error("elsewhere the name is the file")
 	}
 }

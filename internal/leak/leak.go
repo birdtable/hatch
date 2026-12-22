@@ -115,7 +115,9 @@ const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--se
   --gitleaks        run this gitleaks and build none. It is a path, never looked up on PATH, and no pushed commit may
                     track it. It runs only when its build info, read without running it, says it is the tool of
                     the --base-ref's tools/gitleaks.mod (on a first push, of hatch's own pin) at exactly that
-                    version, with no replace; anything else is exit 2. Build info is what a file says of itself:
+                    version, with the sum the pin's tools/gitleaks.sum gives it and no module or dependency
+                    replaced; anything else is exit 2. On Windows the name ends in .exe. Build info is what a
+                    file says of itself:
                     whoever sets the command is trusted with the path
   --secrets-config  a file of the work tree, a slash path below its top, that the secrets step reads as its rules in
                     place of the root .gitleaks.toml. The file is read from the --base-ref
