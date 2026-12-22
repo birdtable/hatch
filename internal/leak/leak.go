@@ -20,7 +20,8 @@
 //	             neither the ref's sha on the remote nor the base ref reaches. A merge is read
 //	             for the lines it adds that no file of any parent holds whole; a root commit over the empty tree. An exemption holds
 //	             at a commit only where the file has the exempted blob. Messages and identities are read for each
-//	             commit of the range
+//	             commit of the range, and so is every header of its stored object past its tree and parents, a merged
+//	             tag's and a signature's among them
 //	             Each binary file the range adds or changes (git's rule, attributes of the empty tree) is read raw by blob
 //	             id, in the same pieces, under 60 MiB, and kept out of the patch, whose 4 MiB cap a binary would meet; a
 //	             binary past 60 MiB is refused by place and size. A root commit of a first push keeps its binary files
@@ -611,12 +612,21 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 		if err != nil {
 			return exitError, fmt.Sprintf("the range's commits cannot be read: %v", gitrun.Bare(err))
 		}
-		// Log answers each commit after its parents; the hits are listed newest first, as git log did.
-		for _, e := range slices.Backward(entries) {
+		ids := make([]string, len(entries))
+		for i, e := range entries {
 			if !full(e.ID) {
 				return exitError, "git log wrote a record the check cannot read"
 			}
+			ids[i] = e.ID
+		}
+		objs, err := r.commitObjects(ids)
+		if err != nil {
+			return exitError, err.Error()
+		}
+		// Log answers each commit after its parents; the hits are listed newest first, as git log did.
+		for i, e := range slices.Backward(entries) {
 			ncommits++
+			read := map[string]map[string]bool{"author": {}, "committer": {}}
 			author := e.Author.Name + " <" + e.Author.Email + ">"
 			committer := e.Committer.Name + " <" + e.Committer.Email + ">"
 			for _, t := range []struct{ place, text string }{{"author", author}, {"committer", committer}, {"message", e.Message}} {
@@ -626,8 +636,16 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 				}
 				for _, h := range hs {
 					found = append(found, fmt.Sprintf("commit %s, %s line %d: %s", e.ID, t.place, h.line, h.cls.what))
+					if read[t.place] != nil {
+						read[t.place][h.cls.what] = true
+					}
 				}
 			}
+			more, err := headerHits(classes, e.ID, objs[i], read)
+			if err != nil {
+				return exitError, err.Error()
+			}
+			found = append(found, more...)
 		}
 	}
 	note := leftOutNote(left) + r.lineNote()
