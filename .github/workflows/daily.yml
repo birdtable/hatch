@@ -87,7 +87,7 @@ jobs:
     needs: nightly
     runs-on: ubuntu-latest
     steps:
-      - uses: birdtable/ci/actions/verdict@main
+      - uses: birdtable/ci/actions/verdict@8d904117d48a494267015dec96ef792ecc9946b6 # main
         with:
           needs: ${{ toJSON(needs) }}
           proof: true
@@ -99,7 +99,7 @@ jobs:
       issues: write
       actions: write
     steps:
-      - uses: birdtable/ci/actions/nightly-report@main
+      - uses: birdtable/ci/actions/nightly-report@8d904117d48a494267015dec96ef792ecc9946b6 # main
         with:
           result: ${{ needs.nightly.result }}
           moved: ${{ needs.nightly.outputs.moved }}

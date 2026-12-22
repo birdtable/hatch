@@ -137,8 +137,7 @@ func TestWhatCannotBeReadIsNotJudged(t *testing.T) {
 }
 
 // hatch's own workflows read no secret but the one public-text.yml passes. The secrets rule alone is
-// looked at: birdtable/ci's own-ci holds the rest of those files, and reads the secrets: key only. This
-// goes when own-ci holds the rule.
+// looked at: birdtable/ci's own-ci holds the rest of those files.
 //
 // What it costs when this fails: a with: or an if: hands one of the repository's secrets on.
 func TestHatchsOwnWorkflowsReadNoOtherSecret(t *testing.T) {
