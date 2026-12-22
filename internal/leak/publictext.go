@@ -26,10 +26,11 @@ var patternsJSON []byte
 // matchTimeout bounds one match of one line: a pattern that runs on is a refusal, never a pass.
 var matchTimeout = 5 * time.Second
 
-// class is one pattern of patterns.json, compiled in ECMAScript mode, which reads the lookbehind and
-// the \w, \s and \b of the JavaScript the file is written in.
+// class is one pattern of patterns.json, compiled in ECMAScript mode, which reads the lookbehind, the \w and the \s
+// of the JavaScript the file is written in; compile reads its \b.
 type class struct {
 	name, what string
+	src        string // the expression as written
 	re         *regexp2.Regexp
 	opts       regexp2.RegexOptions // the options re was compiled with, as the matcher's alternation needs them
 	allow      []*regexp2.Regexp
@@ -103,7 +104,7 @@ func lineExprs(class, key string, written []string) ([]*regexp2.Regexp, error) {
 		if !anchored.MatchString(a) {
 			return nil, fmt.Errorf("patterns: class %s: %s is a list of expressions anchored by ^ and $", class, key)
 		}
-		re, err := regexp2.Compile("^(?:"+a+")$", regexp2.ECMAScript)
+		re, err := compile("^(?:"+a+")$", regexp2.ECMAScript)
 		if err != nil {
 			return nil, fmt.Errorf("patterns: class %s: %w", class, err)
 		}
@@ -158,14 +159,14 @@ func loadClasses(text []byte) ([]class, error) {
 		if c.AllowGroup < 0 {
 			return nil, fmt.Errorf("patterns: class %s: allowGroup is a group number", c.Name)
 		}
-		re, err := regexp2.Compile(c.Pattern, opts)
+		re, err := compile(c.Pattern, opts)
 		if err != nil {
 			return nil, fmt.Errorf("patterns: class %s: %w", c.Name, err)
 		}
 		re.MatchTimeout = matchTimeout
-		cl := class{name: c.Name, what: c.What, re: re, opts: opts, group: c.AllowGroup}
+		cl := class{name: c.Name, what: c.What, src: c.Pattern, re: re, opts: opts, group: c.AllowGroup}
 		for _, a := range c.Allow {
-			are, err := regexp2.Compile(a, regexp2.ECMAScript|regexp2.IgnoreCase)
+			are, err := compile(a, regexp2.ECMAScript|regexp2.IgnoreCase)
 			if err != nil {
 				return nil, fmt.Errorf("patterns: class %s: %w", c.Name, err)
 			}

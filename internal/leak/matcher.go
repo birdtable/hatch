@@ -53,7 +53,7 @@ func newMatcher(classes []class, names bool) (*matcher, error) {
 	var exactLits, foldLits []string
 	var exactCls, foldCls []int
 	for i, c := range classes {
-		src := c.re.String()
+		src := c.src
 		if names && plainName.MatchString(src) {
 			lits, litCls = append(lits, strings.ToLower(src)), append(litCls, i)
 			continue
@@ -84,6 +84,11 @@ func newMatcher(classes []class, names bool) (*matcher, error) {
 		}
 		if c.opts&regexp2.Singleline != 0 {
 			flags += "s"
+		}
+		if names {
+			src = listEdges(src)
+		} else {
+			src = jsEdges(src)
 		}
 		if flags != "" {
 			alts = append(alts, "(?"+flags+":"+src+")")
