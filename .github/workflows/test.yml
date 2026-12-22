@@ -25,7 +25,7 @@ permissions:
 jobs:
   ci:
     if: ${{ !github.event.repository.private && (github.event_name == 'merge_group' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:full') || startsWith(github.head_ref, 'drain-') && github.event.pull_request.draft != true && github.event.action != 'synchronize')) }}
-    uses: birdtable/ci/.github/workflows/go-lib.yml@4fd87015dc8c24fac38f2cf29ba79f15dc496982 # main
+    uses: birdtable/ci/.github/workflows/go-lib.yml@main
     with:
       select: 'off'
       draft: full
@@ -37,10 +37,11 @@ jobs:
       no-test-packages: '["github.com/birdtable/hatch/internal/ending", "github.com/birdtable/hatch/internal/testgit"]'
       api: false
       gragas: blocking
-      # Windows's os leg ran 12m46s as one job: it runs as 6 parts by the test files' size, so that internal/secrets and internal/leak, the two
-      # slowest packages, do not share a runner (together they went past the job's time at fac50fce), and go-lib's parts job is red unless
-      # every reached package is in one part and every test ran once, with no test left out. The other systems' legs
-      # run whole, under 10m.
+      # Windows's os leg ran 12m46s as one job: it runs as 6 parts by the test files' size, so that
+      # internal/secrets and internal/leak, the two slowest packages (312 s and 175 s in run 50996626736),
+      # do not share a runner (together they went past the job's time at fac50fce), and go-lib's parts job
+      # is red unless every reached package is in one part and every test ran once, with no test left out.
+      # The other systems' legs run whole, under 10m.
       split: '{"windows": {"by": "size", "parts": 6}}'
       # The whole history: ci-lint's golangci-lint reads issues.new-from-rev, and ci-checks' api gate holds the
       # breaks since the last v* tag; each is red on a shallow clone, as the lint and checks jobs said.
@@ -53,8 +54,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # A commit of birdtable/ci's main, which Dependabot moves on.
-      - uses: birdtable/ci/actions/verdict@4fd87015dc8c24fac38f2cf29ba79f15dc496982 # main
+      - uses: birdtable/ci/actions/verdict@8d904117d48a494267015dec96ef792ecc9946b6 # main
         with:
           needs: ${{ toJSON(needs) }}
           proof: true
