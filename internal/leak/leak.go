@@ -679,7 +679,7 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 	}
 	allow.count()
 	if c.merge {
-		if hits, err = r.ownHits(c, files, hits); err != nil {
+		if hits, err = r.ownHits(c, got.paths, files, hits); err != nil {
 			return 0, nil, nil, err
 		}
 	}
@@ -734,7 +734,7 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 // ownHits keeps of a merge's hits over its first parent those on a line no parent holds: a line any file of a parent
 // has whole is that parent's, published or read at its own commit, wherever the merge moved it. A hit on a path
 // stays.
-func (r *runner) ownHits(c change, files []string, hits []placed) ([]placed, error) {
+func (r *runner) ownHits(c change, paths, files []string, hits []placed) ([]placed, error) {
 	lines := map[string][]string{} // each file of the merge with a hit, by line
 	var own []placed
 	for _, h := range hits {
@@ -746,7 +746,7 @@ func (r *runner) ownHits(c change, files []string, hits []placed) ([]placed, err
 		if lines[path] == nil {
 			text, err := r.fileAt(c.head, path)
 			if err != nil {
-				return nil, fmt.Errorf("a merge's file cannot be read at commit %s: %w", c.head, err)
+				return nil, fmt.Errorf("a merge's file cannot be read at commit %s: %s: %s", c.head, fileOf(paths, path), why(err))
 			}
 			lines[path] = strings.Split(text, "\n")
 		}
@@ -755,7 +755,7 @@ func (r *runner) ownHits(c change, files []string, hits []placed) ([]placed, err
 		}
 		held, err := r.held(append([]string{c.base}, c.others...), lines[path][h.line-1])
 		if err != nil {
-			return nil, fmt.Errorf("whether a parent holds a line cannot be read at commit %s: %w", c.head, err)
+			return nil, fmt.Errorf("whether a parent holds a line cannot be read at commit %s: %s", c.head, why(err))
 		}
 		if !held {
 			own = append(own, h)

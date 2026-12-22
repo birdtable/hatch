@@ -455,3 +455,57 @@ func TestAMergeLineIsHeldByAParentOnlyWhole(t *testing.T) {
 		}
 	}
 }
+
+// unread wants a step stopped with exit 2, the merge's commit and reason named, and the listed word in neither output.
+func unread(t *testing.T, merge, want string, code int, out, errb string) {
+	t.Helper()
+	if code != 2 || !strings.Contains(errb, merge) || !strings.Contains(errb, want) {
+		t.Errorf("want exit 2 naming commit %s and %q: exit %d\nout %s\nerr %.600s", merge, want, code, out, errb)
+	}
+	if strings.Contains(strings.ToLower(out+errb), planted) {
+		t.Errorf("a path that is a hit was printed:\nout %.600s\nerr %.600s", out, errb)
+	}
+}
+
+// A merge's file past the cap stops the push, and the file's name, a hit itself, is not printed.
+//
+// What it costs when this fails: the refusal prints the word the step exists to keep unprinted.
+func TestAMergeReadPastTheCapPrintsNoPath(t *testing.T) {
+	t.Parallel()
+	name := planted + ".txt"
+	dir, _ := based(t, map[string]*string{"g.txt": new("a\n")})
+	ours := apply(t, dir, "ours", map[string]*string{"g.txt": new("b\n")})
+	git(t, dir, "switch", "-q", "main")
+	sha := apply(t, dir, "theirs", map[string]*string{"f.txt": new("c\n")})
+	git(t, dir, "update-ref", "refs/remotes/origin/main", sha)
+	git(t, dir, "switch", "-q", "topic")
+	git(t, dir, "merge", "-q", "--no-commit", "--no-ff", "main")
+	merge := apply(t, dir, "merge", map[string]*string{name: new(strings.Repeat("x\n", 3<<20))})
+	apply(t, dir, "remove", map[string]*string{name: nil})
+	code, out, errb := pushed(t, dir, ours)
+	unread(t, merge, "file 1 of the merge's paths: past the cap", code, out, errb)
+}
+
+// A merge's own path that cannot be asked for stops the push, and is not printed. The path is made through git's
+// index alone, so that no system's file names matter.
+//
+// What it costs when this fails: the refusal prints the word the step exists to keep unprinted.
+func TestAMergePathThatCannotBeAskedForIsNotPrinted(t *testing.T) {
+	t.Parallel()
+	dir, _ := based(t, map[string]*string{"g.txt": new("a\n")})
+	ours := apply(t, dir, "ours", map[string]*string{"g.txt": new("b\n")})
+	git(t, dir, "switch", "-q", "main")
+	sha := apply(t, dir, "theirs", map[string]*string{"f.txt": new("c\n")})
+	git(t, dir, "update-ref", "refs/remotes/origin/main", sha)
+	git(t, dir, "switch", "-q", "topic")
+	git(t, dir, "merge", "-q", "--no-commit", "--no-ff", "main")
+	blob := git(t, dir, "rev-parse", "HEAD:g.txt")
+	git(t, dir, "-c", "core.protectNTFS=false", "update-index", "--add", "--cacheinfo", "100644,"+blob+`,a\`+planted+".txt")
+	git(t, dir, "-c", "core.protectNTFS=false", "commit", "-q", "-m", "merge")
+	merge := git(t, dir, "rev-parse", "HEAD")
+	// Removed again, so that the net diff, which the hooks step lists, holds no such path.
+	git(t, dir, "-c", "core.protectNTFS=false", "update-index", "--force-remove", `a\`+planted+".txt")
+	git(t, dir, "commit", "-q", "-m", "remove")
+	code, out, errb := pushed(t, dir, ours)
+	unread(t, merge, "the merge's paths cannot be read: a path that cannot be asked for", code, out, errb)
+}

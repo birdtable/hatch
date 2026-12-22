@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	gg "github.com/birdtable/go-gitrun/gitrun"
 
@@ -125,7 +126,7 @@ func (r *runner) ownPaths(merge string, parents []string) ([]string, error) {
 	for i, p := range parents {
 		names, err := r.git.R.Names(r.ctx, r.top, p, merge, gg.NoRenames)
 		if err != nil {
-			return nil, fmt.Errorf("commit %s: the merge's paths cannot be read: %w", merge, gitrun.Bare(err))
+			return nil, fmt.Errorf("commit %s: the merge's paths cannot be read: %s", merge, why(err))
 		}
 		if i == 0 {
 			own = names
@@ -177,7 +178,7 @@ func (r *runner) readChange(c change) (reading, error) {
 	var got reading
 	var err error
 	if got.paths, err = r.git.R.Names(r.ctx, r.top, c.base, c.head, gg.NewPaths); err != nil {
-		return got, fmt.Errorf("the range's paths cannot be read%s: %w", at(c), gitrun.Bare(err))
+		return got, fmt.Errorf("the range's paths cannot be read%s: %s", at(c), why(err))
 	}
 	if c.merge {
 		got.paths = slices.DeleteFunc(got.paths, func(p string) bool { return !slices.Contains(c.only, p) })
@@ -220,28 +221,57 @@ func (r *runner) patch(c change, paths []string, left []exemption) ([]byte, erro
 		// Patch takes two commits; a root commit's patch is against the empty tree, which CommitPatch reads.
 		return wrapped(r.git.R.CommitPatch(r.ctx, r.top, c.head))
 	case c.merge:
-		var diff []byte
-		var batch []string
-		size := 0
-		for i, p := range paths {
-			if !slices.Contains(skip, p) {
-				batch = append(batch, p)
-				size += len(":(literal)") + len(p) + 1
-			}
-			if len(batch) > 0 && (size >= mergeBatch || i == len(paths)-1) {
-				part, err := r.git.R.PatchPaths(r.ctx, r.top, c.base, c.head, gg.Paths{Include: batch})
-				if err != nil {
-					return wrapped(nil, err)
-				}
-				diff = append(diff, part...)
-				batch, size = nil, 0
-			}
-		}
-		return diff, nil
+		return r.mergePatch(c, paths, skip)
 	case len(skip) > 0:
 		return r.patchWithout(c.base, c.head, skip)
 	}
 	return wrapped(r.git.R.Patch(r.ctx, r.top, c.base, c.head))
+}
+
+// mergePatch is a merge's patch of its own paths less skip, read in batches.
+func (r *runner) mergePatch(c change, paths, skip []string) ([]byte, error) {
+	var diff []byte
+	var batch []string
+	size := 0
+	for i, p := range paths {
+		if !slices.Contains(skip, p) {
+			batch = append(batch, p)
+			size += len(":(literal)") + len(p) + 1
+		}
+		if len(batch) > 0 && (size >= mergeBatch || i == len(paths)-1) {
+			part, err := r.git.R.PatchPaths(r.ctx, r.top, c.base, c.head, gg.Paths{Include: batch})
+			if err != nil {
+				// go-gitrun's text can quote a path, and a path that is a hit is never printed.
+				if len(batch) == 1 {
+					return nil, fmt.Errorf("%s: %s", fileOf(paths, batch[0]), why(err))
+				}
+				return nil, fmt.Errorf("the merge's paths: %s", why(err))
+			}
+			diff = append(diff, part...)
+			batch, size = nil, 0
+		}
+	}
+	return diff, nil
+}
+
+// fileOf names a merge's path by its place among its paths, for an error, which never holds the path.
+func fileOf(paths []string, p string) string {
+	return fmt.Sprintf("file %d of the merge's paths", slices.Index(paths, p)+1)
+}
+
+// why is why a read of a change's paths failed, in fixed words: go-gitrun's own text can quote a path.
+func why(err error) string {
+	failed, ok := errors.AsType[*gg.Failed](err)
+	switch {
+	case errors.Is(err, gg.ErrPastCap):
+		return "past the cap"
+	case errors.Is(err, gg.ErrDeadline):
+		return "git did not end in time"
+	case errors.Is(err, gg.ErrBadPath), errors.Is(err, gg.ErrValue),
+		ok && strings.HasSuffix(failed.What, "printed what it does not print"):
+		return "a path that cannot be asked for"
+	}
+	return "git could not read it"
 }
 
 // wrapped is a patch read's answer, its error with what was read.
