@@ -18,7 +18,7 @@
 //	             It reads the range's net diff, and each commit of the range as its own change, so a line one commit
 //	             adds and a later one removes is read, and refused by that commit's id. The commits read are the ones
 //	             neither the ref's sha on the remote nor the base ref reaches. A merge is read
-//	             for the lines it adds over every parent; a root commit over the empty tree. An exemption holds
+//	             for the lines it adds that no file of any parent holds whole; a root commit over the empty tree. An exemption holds
 //	             at a commit only where the file has the exempted blob. Messages and identities are read for each
 //	             commit of the range
 //	             Each binary file the range adds or changes (git's rule, attributes of the empty tree) is read raw by blob
@@ -679,7 +679,7 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 	}
 	allow.count()
 	if c.merge {
-		if hits, err = r.ownHits(classes, c, got, files, hits); err != nil {
+		if hits, err = r.ownHits(c, files, hits); err != nil {
 			return 0, nil, nil, err
 		}
 	}
@@ -731,36 +731,81 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 	return len(files), found, left, nil
 }
 
-// ownHits keeps of a merge's hits over its first parent those every other parent's patch has too, by path, line of
-// the merged file and class: a line any parent holds is that parent's, published or read at its own commit.
-func (r *runner) ownHits(classes []class, c change, got reading, files []string, hits []placed) ([]placed, error) {
-	// The diff also shows the paths a parent has and the merge does not: none is a path the merge wrote.
-	hits = slices.DeleteFunc(hits, func(h placed) bool { return h.line == 0 && !slices.Contains(c.only, files[h.file]) })
-	type place struct {
-		path string
-		line int
-		what string
-	}
-	for _, o := range got.others {
-		// The lines the lists let pass are counted over the first parent alone.
-		allow, err := r.lineAllow(classes, c)
+// ownHits keeps of a merge's hits over its first parent those on a line no parent holds: a line any file of a parent
+// has whole is that parent's, published or read at its own commit, wherever the merge moved it. A hit on a path
+// stays.
+func (r *runner) ownHits(c change, files []string, hits []placed) ([]placed, error) {
+	lines := map[string][]string{} // each file of the merge with a hit, by line
+	var own []placed
+	for _, h := range hits {
+		if h.line == 0 {
+			own = append(own, h)
+			continue
+		}
+		path := files[h.file]
+		if lines[path] == nil {
+			text, err := r.fileAt(c.head, path)
+			if err != nil {
+				return nil, fmt.Errorf("a merge's file cannot be read at commit %s: %w", c.head, err)
+			}
+			lines[path] = strings.Split(text, "\n")
+		}
+		if h.line > len(lines[path]) {
+			return nil, fmt.Errorf("a merge's patch and its file differ at commit %s", c.head)
+		}
+		held, err := r.held(append([]string{c.base}, c.others...), lines[path][h.line-1])
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("whether a parent holds a line cannot be read at commit %s: %w", c.head, err)
 		}
-		theirs, more, err := scanDiffAllowing(classes, string(o.diff), allow.passes)
-		if err != nil {
-			return nil, err
+		if !held {
+			own = append(own, h)
 		}
-		added := map[place]bool{}
-		for _, h := range more {
-			added[place{theirs[h.file], h.line, h.cls.what}] = true
-		}
-		hits = slices.DeleteFunc(hits, func(h placed) bool {
-			path := files[h.file]
-			return h.line > 0 && !slices.Contains(o.binary, path) && !added[place{path, h.line, h.cls.what}]
-		})
 	}
-	return hits, nil
+	return own, nil
+}
+
+// fileAt is the bytes of the file at path in the commit rev.
+func (r *runner) fileAt(rev, path string) (string, error) {
+	meta, err := r.entry(rev, path)
+	if err != nil {
+		return "", err
+	}
+	_, kind, id, ok := splitEntry(meta)
+	if !ok || kind != "blob" {
+		return "", errors.New("it is no file")
+	}
+	text, err := r.git.Blob(r.ctx, r.top, id)
+	if err != nil {
+		return "", fmt.Errorf("its blob: %w", gitrun.Bare(err))
+	}
+	return text, nil
+}
+
+// held says whether any file of any of the commits has line as a whole line. The line goes to git on stdin alone,
+// since a process list shows arguments, and is in no error.
+func (r *runner) held(commits []string, line string) (bool, error) {
+	// A pattern holds no NUL: such a line is taken as no parent's, which refuses it.
+	if strings.ContainsRune(line, 0) {
+		return false, nil
+	}
+	// Escaped: what a basic regular expression reads as more than itself.
+	basic := strings.NewReplacer(`\`, `\\`, `.`, `\.`, `*`, `\*`, `[`, `\[`, `^`, `\^`, `$`, `\$`)
+	pattern := "^" + basic.Replace(line) + "$\n"
+	for _, commit := range commits {
+		res, err := r.git.RunInput(r.ctx, r.top, strings.NewReader(pattern),
+			"grep", "-q", "-a", "-G", "--no-textconv", "--no-recurse-submodules", "-f", "-", commit)
+		if err != nil {
+			return false, fmt.Errorf("git grep: %w", gitrun.Bare(err))
+		}
+		switch res.Code {
+		case 0:
+			return true, nil
+		case 1:
+		default:
+			return false, fmt.Errorf("git grep exited %d", res.Code)
+		}
+	}
+	return false, nil
 }
 
 // names reads what each range adds against the private-names list the caller's variable names, in the list's

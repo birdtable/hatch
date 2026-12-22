@@ -413,3 +413,45 @@ func TestAMergeAcrossARenameStaysGreen(t *testing.T) {
 		}
 	}
 }
+
+// A line a merge writes is held by a parent only whole: moved to another file it is the parent's, and a part of a
+// parent's longer line is the merge's own. A line with a pattern's characters, or a carriage return, is found too.
+//
+// What it costs when this fails: a merge that only moved published text never pushes, or one that wrote a listed word
+// publishes it unread.
+func TestAMergeLineIsHeldByAParentOnlyWhole(t *testing.T) {
+	t.Parallel()
+	odd := planted + ` a.b*c[d]^e$f\g(h){i}+?|`
+	for _, tc := range []struct {
+		name, parent, written string
+		refuse                bool
+	}{
+		{"moved", planted, planted, false},
+		{"part of a longer line", "x" + planted + "y", planted, true},
+		{"pattern characters held", odd, odd, false},
+		{"pattern characters not held", strings.Replace(odd, "a.b", "aXb", 1), odd, true},
+		{"carriage return held", planted + "\r", planted + "\r", false},
+		{"carriage return not held", planted, planted + "\r", true},
+	} {
+		dir, _ := based(t, map[string]*string{"g.txt": new("a\n")})
+		apply(t, dir, "ours", map[string]*string{"g.txt": new("b\n")})
+		git(t, dir, "switch", "-q", "main")
+		sha := apply(t, dir, "theirs", map[string]*string{"f.txt": new(tc.parent + "\n")})
+		git(t, dir, "update-ref", "refs/remotes/origin/main", sha)
+		git(t, dir, "switch", "-q", "topic")
+		git(t, dir, "merge", "-q", "--no-commit", "--no-ff", "main")
+		files := map[string]*string{"g.txt": new("b\n" + tc.written + "\n")}
+		if !tc.refuse {
+			// Moved, not copied: the net diff adds no line, so the merge's own read alone could refuse it.
+			git(t, dir, "rm", "-q", "-f", "f.txt")
+			files = map[string]*string{"h.txt": new(tc.written + "\n")}
+		}
+		merge := apply(t, dir, "merge", files)
+		code, out, errb := pushed(t, dir, "")
+		if tc.refuse {
+			refused(t, "names", merge, code, out+errb, "g.txt, line 2")
+		} else if !strings.Contains(out, "names ok") {
+			t.Errorf("%s: a parent holds the line:\nout %s\nerr %s", tc.name, out, errb)
+		}
+	}
+}

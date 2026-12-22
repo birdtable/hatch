@@ -46,7 +46,13 @@ func noFetch(args []string) []string {
 // monitor of the folder's runs. An error is a git that did not start, or a
 // run that was ended at its bounds.
 func (g Git) Run(ctx context.Context, dir string, args ...string) (proc.Result, error) {
+	return g.RunInput(ctx, dir, nil, args...)
+}
+
+// RunInput is Run with stdin as what git reads, for what must not be an argument.
+func (g Git) RunInput(ctx context.Context, dir string, stdin io.Reader, args ...string) (proc.Result, error) {
 	return proc.Run(ctx, proc.Cmd{
+		Stdin:     stdin,
 		Path:      g.Path,
 		Args:      gitenv.ReadArgs(g.at(dir), noFetch(args)...),
 		Env:       gitenv.Env(proc.Bare(), g.hold()...),

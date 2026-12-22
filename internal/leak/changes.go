@@ -145,14 +145,6 @@ type reading struct {
 	paths   []string
 	ex, raw []exemption
 	diff    []byte
-	others  []parentReading // a merge's patch over each other parent
-}
-
-// parentReading is a merge's patch over one parent past the first, and the paths it shows no lines of, being binary
-// there: that parent is not asked whether it holds a line of those.
-type parentReading struct {
-	diff   []byte
-	binary []string
 }
 
 // read reads the paths one change adds, the files an exemption leaves out, the binary files to read raw and the
@@ -210,32 +202,7 @@ func (r *runner) readChange(c change) (reading, error) {
 	if got.diff, err = r.patch(c, got.paths, slices.Concat(got.ex, got.raw)); err != nil {
 		return got, fmt.Errorf("the range's diff cannot be read%s: %w", at(c), gitrun.Bare(err))
 	}
-	for _, p := range c.others {
-		o, err := r.overParent(c, p, got)
-		if err != nil {
-			return got, err
-		}
-		got.others = append(got.others, o)
-	}
 	return got, nil
-}
-
-// overParent is the merge c's patch over its parent p, of the paths got reads over the first parent.
-func (r *runner) overParent(c change, p string, got reading) (parentReading, error) {
-	c.base = p
-	bins, err := r.binaries(c)
-	if err != nil {
-		return parentReading{}, err
-	}
-	var o parentReading
-	for _, b := range bins {
-		o.binary = append(o.binary, b.path)
-	}
-	left := slices.Concat(got.ex, got.raw, bins)
-	if o.diff, err = r.patch(c, got.paths, left); err != nil {
-		return o, fmt.Errorf("the range's diff cannot be read%s: %w", at(c), gitrun.Bare(err))
-	}
-	return o, nil
 }
 
 // mergeBatch is the bytes of pathspec past which one read of a merge's patch names no more, well under Windows's
@@ -253,31 +220,21 @@ func (r *runner) patch(c change, paths []string, left []exemption) ([]byte, erro
 		// Patch takes two commits; a root commit's patch is against the empty tree, which CommitPatch reads.
 		return wrapped(r.git.R.CommitPatch(r.ctx, r.top, c.head))
 	case c.merge:
-		// The paths the parent has and the merge does not go with every read, so that git sees a rename and a line
-		// the parent holds under the old name is not read as added.
-		gone, err := r.gone(c.base, c.head)
-		if err != nil {
-			return nil, err
-		}
-		fixed := 0
-		for _, p := range gone {
-			fixed += len(":(literal)") + len(p) + 1
-		}
 		var diff []byte
 		var batch []string
-		size := fixed
+		size := 0
 		for i, p := range paths {
 			if !slices.Contains(skip, p) {
 				batch = append(batch, p)
 				size += len(":(literal)") + len(p) + 1
 			}
 			if len(batch) > 0 && (size >= mergeBatch || i == len(paths)-1) {
-				part, err := r.git.R.PatchPaths(r.ctx, r.top, c.base, c.head, gg.Paths{Include: slices.Concat(batch, gone)})
+				part, err := r.git.R.PatchPaths(r.ctx, r.top, c.base, c.head, gg.Paths{Include: batch})
 				if err != nil {
 					return wrapped(nil, err)
 				}
 				diff = append(diff, part...)
-				batch, size = nil, fixed
+				batch, size = nil, 0
 			}
 		}
 		return diff, nil
@@ -285,19 +242,6 @@ func (r *runner) patch(c change, paths []string, left []exemption) ([]byte, erro
 		return r.patchWithout(c.base, c.head, skip)
 	}
 	return wrapped(r.git.R.Patch(r.ctx, r.top, c.base, c.head))
-}
-
-// gone is the paths base has and head does not, a renamed file's old name among them.
-func (r *runner) gone(base, head string) ([]string, error) {
-	all, err := r.git.R.Names(r.ctx, r.top, base, head, gg.NoRenames)
-	if err != nil {
-		return nil, fmt.Errorf("the merge's paths: %w", gitrun.Bare(err))
-	}
-	written, err := r.git.R.Names(r.ctx, r.top, base, head, gg.NewPaths)
-	if err != nil {
-		return nil, fmt.Errorf("the merge's paths: %w", gitrun.Bare(err))
-	}
-	return slices.DeleteFunc(all, func(p string) bool { return slices.Contains(written, p) }), nil
 }
 
 // wrapped is a patch read's answer, its error with what was read.
