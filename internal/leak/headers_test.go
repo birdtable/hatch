@@ -68,6 +68,7 @@ func TestACommitsOtherHeadersAreRead(t *testing.T) {
 			continue
 		}
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			public, private := headerRead(t, dir, side, commitText(side, c.extra, c.tail, base, side))
 			found(t, c.step, c.want, public, private)
 		})

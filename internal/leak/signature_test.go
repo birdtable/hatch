@@ -54,7 +54,7 @@ func TestTheIDClassesAreNotReadOnASignaturesBase64(t *testing.T) {
 		{"a listed name on a base64 line", "names", continued("gpgsig", block("PGP", "ab/"+planted+"/cd")),
 			"header gpgsig line 2: a name on the private list"},
 	} {
-		// The first goes through the whole check, which holds that the steps read a commit's headers; the rest are
+		// The first goes through the whole check, which holds the signature exemption on a stored commit; the rest are
 		// read as headers alone.
 		if c.name == "a PGP gpgsig" {
 			id := rewritten(t, dir, c.extra, "", base, side)
@@ -66,6 +66,7 @@ func TestTheIDClassesAreNotReadOnASignaturesBase64(t *testing.T) {
 			continue
 		}
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			public, private := headerRead(t, dir, side, commitText(side, c.extra, "", base, side))
 			found(t, c.step, c.want, public, private)
 		})

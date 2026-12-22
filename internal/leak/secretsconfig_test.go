@@ -148,7 +148,8 @@ func TestTheSecretsConfigAppliesTheNamedRulesFromTheBase(t *testing.T) {
 		}
 		// A push with a whole in its arguments goes through the whole check; the rest run the secrets step, over the
 		// range made here, printed as Run prints it.
-		if rest, whole := strings.CutPrefix(strings.Join(args, " "), "whole"); !whole {
+		rest, whole := strings.CutPrefix(strings.Join(args, " "), "whole")
+		if !whole {
 			r, out, errb := stepRunner(t, dir, []string{"NAMES_FILE=" + privateList(t, "zzqx-no-such-name")})
 			if len(args) == 2 {
 				r.secretsConfig = args[1]
@@ -164,9 +165,8 @@ func TestTheSecretsConfigAppliesTheNamedRulesFromTheBase(t *testing.T) {
 				fmt.Fprintf(errb, "hatch leak: secrets: %s\n", line)
 			}
 			return code, out.String(), errb.String()
-		} else {
-			args = strings.Fields(rest)
 		}
+		args = strings.Fields(rest)
 		var out, errb strings.Builder
 		environ := append(os.Environ(), RefsVar+"="+spans[0].head+":"+spans[0].base+":"+topic, "NAMES_FILE="+privateList(t, "zzqx-no-such-name"))
 		code := Run(context.Background(), dir, environ, append([]string{"--names-list-env", "NAMES_FILE"}, args...), &out, &errb)

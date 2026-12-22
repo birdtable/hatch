@@ -41,6 +41,7 @@ func stepRunner(t *testing.T, dir string, env []string) (*runner, *bytes.Buffer,
 // stepped reads the pushed range as Run does and runs the named steps of the check alone, in Run's order, printing
 // what Run prints of each. It is for a test of those steps: the steps before them, and the gitleaks build of the
 // secrets step, are not paid for. That Run calls each step is held by the tests that call leak.
+// The step table here is a copy of Run's: a step added to Run is added here too.
 func stepped(t *testing.T, dir string, steps []string, env ...string) (int, string, string) {
 	t.Helper()
 	r, out, errb := stepRunner(t, dir, env)
@@ -85,6 +86,12 @@ func steppedPush(t *testing.T, dir, remote string, steps ...string) (int, string
 	return stepped(t, dir, steps, RefsVar+"="+git(t, dir, "rev-parse", "HEAD")+":"+remote, "NAMES_FILE="+namesFile(t))
 }
 
+// logRead is what scanRange hands headerHits as already found in a commit the log read: nothing, under the two
+// headers the log reads. Without it a find on the committer line past the time is never compared with it.
+func logRead() map[string]map[string]bool {
+	return map[string]map[string]bool{"author": {}, "committer": {}}
+}
+
 // headerRead is what each text step's classes find in the headers of the commit object obj: public-text's, then the
 // names step's. No object is written and the range is not walked.
 func headerRead(t *testing.T, dir, id, obj string) (public, private []string) {
@@ -95,14 +102,14 @@ func headerRead(t *testing.T, dir, id, obj string) (public, private []string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if public, err = r.headerHits(classes, id, []byte(obj), nil); err != nil {
+	if public, err = r.headerHits(classes, id, []byte(obj), logRead()); err != nil {
 		t.Fatal(err)
 	}
 	if classes, err = loadNames(list, r.top); err != nil {
 		t.Fatal(err)
 	}
 	r.onNames = true
-	if private, err = r.headerHits(classes, id, []byte(obj), nil); err != nil {
+	if private, err = r.headerHits(classes, id, []byte(obj), logRead()); err != nil {
 		t.Fatal(err)
 	}
 	return public, private
