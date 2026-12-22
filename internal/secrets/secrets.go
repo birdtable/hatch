@@ -152,7 +152,7 @@ the work tree holds more than useDefault under [extend], or the word extend else
 A --config outside the work tree is read for its [extend] path only, relative to the work tree's top as
 gitleaks reads it: a file of the tree it leads to is held as an in-tree config is. One whose [extend]
 path is not a plain quoted string on one line, or that spells a key with an escape, is red.
-With --all or --ref, gitleaks's default allow-list skips the root .gitleaks.toml's own text, so a secret written
+With --all, --ref or --tree, gitleaks's default allow-list skips the root .gitleaks.toml's own text, so a secret written
 in it is not found; with --range or --staged and a --config named, its changed text is scanned apart.
 Any mode but --all counts commits from git's patch as it is written, with no bound on its size. A shallow clone and a grafts file are
 red, since git then shows a history other than the one it holds.
