@@ -380,3 +380,36 @@ func TestALineAMergeWritesOverABinaryIsRead(t *testing.T) {
 	code, out, errb := pushed(t, dir, "")
 	refused(t, "names", merge, code, out+errb, "f.dat, line 2")
 }
+
+// A line a parent holds is not the merge's when the file was renamed on either side of it.
+//
+// What it costs when this fails: a branch that renamed a file, or merged a base that did, cannot be pushed.
+func TestAMergeAcrossARenameStaysGreen(t *testing.T) {
+	t.Parallel()
+	lines := "a\nb\nc\nd\ne\nf\ng\n"
+	for _, onBranch := range []bool{true, false} {
+		dir, _ := based(t, map[string]*string{"f.txt": new(lines)})
+		if onBranch {
+			git(t, dir, "mv", "f.txt", "g.txt")
+			apply(t, dir, "rename", nil)
+		} else {
+			apply(t, dir, "ours", map[string]*string{"f.txt": new("A\n" + lines[2:])})
+		}
+		git(t, dir, "switch", "-q", "main")
+		if !onBranch {
+			git(t, dir, "mv", "f.txt", "g.txt")
+		}
+		name := "f.txt"
+		if !onBranch {
+			name = "g.txt"
+		}
+		sha := apply(t, dir, "theirs", map[string]*string{name: new(lines + planted + "\n")})
+		git(t, dir, "update-ref", "refs/remotes/origin/main", sha)
+		git(t, dir, "switch", "-q", "topic")
+		git(t, dir, "merge", "-q", "--no-ff", "-m", "merge main", "main")
+		_, out, errb := pushed(t, dir, "")
+		if !strings.Contains(out, "public-text ok") || !strings.Contains(out, "names ok") {
+			t.Errorf("renamed on the branch %t: a parent's line is not the merge's:\nout %s\nerr %s", onBranch, out, errb)
+		}
+	}
+}

@@ -65,7 +65,7 @@ func (r *runner) history(s span) ([]change, error) {
 		}
 		// A first push reads every parent's own commit, so a merge is read over its first parent alone, and a
 		// root's base is the span's.
-		c.merge, c.only, c.others = false, nil, nil
+		c.merge, c.only, c.others, c.older = false, nil, nil, false
 		if c.root {
 			c.base = s.base
 		}
@@ -253,21 +253,31 @@ func (r *runner) patch(c change, paths []string, left []exemption) ([]byte, erro
 		// Patch takes two commits; a root commit's patch is against the empty tree, which CommitPatch reads.
 		return wrapped(r.git.R.CommitPatch(r.ctx, r.top, c.head))
 	case c.merge:
+		// The paths the parent has and the merge does not go with every read, so that git sees a rename and a line
+		// the parent holds under the old name is not read as added.
+		gone, err := r.gone(c.base, c.head)
+		if err != nil {
+			return nil, err
+		}
+		fixed := 0
+		for _, p := range gone {
+			fixed += len(":(literal)") + len(p) + 1
+		}
 		var diff []byte
 		var batch []string
-		size := 0
+		size := fixed
 		for i, p := range paths {
 			if !slices.Contains(skip, p) {
 				batch = append(batch, p)
 				size += len(":(literal)") + len(p) + 1
 			}
 			if len(batch) > 0 && (size >= mergeBatch || i == len(paths)-1) {
-				part, err := r.git.R.PatchPaths(r.ctx, r.top, c.base, c.head, gg.Paths{Include: batch})
+				part, err := r.git.R.PatchPaths(r.ctx, r.top, c.base, c.head, gg.Paths{Include: slices.Concat(batch, gone)})
 				if err != nil {
 					return wrapped(nil, err)
 				}
 				diff = append(diff, part...)
-				batch, size = nil, 0
+				batch, size = nil, fixed
 			}
 		}
 		return diff, nil
@@ -275,6 +285,19 @@ func (r *runner) patch(c change, paths []string, left []exemption) ([]byte, erro
 		return r.patchWithout(c.base, c.head, skip)
 	}
 	return wrapped(r.git.R.Patch(r.ctx, r.top, c.base, c.head))
+}
+
+// gone is the paths base has and head does not, a renamed file's old name among them.
+func (r *runner) gone(base, head string) ([]string, error) {
+	all, err := r.git.R.Names(r.ctx, r.top, base, head, gg.NoRenames)
+	if err != nil {
+		return nil, fmt.Errorf("the merge's paths: %w", gitrun.Bare(err))
+	}
+	written, err := r.git.R.Names(r.ctx, r.top, base, head, gg.NewPaths)
+	if err != nil {
+		return nil, fmt.Errorf("the merge's paths: %w", gitrun.Bare(err))
+	}
+	return slices.DeleteFunc(all, func(p string) bool { return slices.Contains(written, p) }), nil
 }
 
 // wrapped is a patch read's answer, its error with what was read.

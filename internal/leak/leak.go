@@ -734,6 +734,8 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 // ownHits keeps of a merge's hits over its first parent those every other parent's patch has too, by path, line of
 // the merged file and class: a line any parent holds is that parent's, published or read at its own commit.
 func (r *runner) ownHits(classes []class, c change, got reading, files []string, hits []placed) ([]placed, error) {
+	// The diff also shows the paths a parent has and the merge does not: none is a path the merge wrote.
+	hits = slices.DeleteFunc(hits, func(h placed) bool { return h.line == 0 && !slices.Contains(c.only, files[h.file]) })
 	type place struct {
 		path string
 		line int
