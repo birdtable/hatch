@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -18,6 +19,7 @@ import (
 
 	"github.com/birdtable/hatch/internal/built"
 	"github.com/birdtable/hatch/internal/gitrun"
+	"github.com/birdtable/hatch/internal/shim"
 )
 
 // worktreeName is the file of the install that records --worktree-hatch: its path on the first line, the words
@@ -69,17 +71,55 @@ func readWorktreeHatch(installed string) (worktreeHatch, error) {
 	return w, nil
 }
 
-// versioned is whether the hatch among built, the files arm installs, names a version of its module.
-func versioned(built []hookFile) bool {
+// worktreeHatchSince is the first release whose pre-push knows the setting: arm takes it for no older hatch. It is
+// the tag this ships in.
+const worktreeHatchSince = "v0.23.0"
+
+// worktreeSince is worktreeHatchSince.
+var worktreeSince = worktreeHatchSince //nolint:gochecknoglobals // a test raises it, as it can build no older hatch
+
+// tooOld is why a hatch at version cannot hold a worktree's hatch to anything, or "".
+func tooOld(version string) string {
+	switch {
+	case !semver.IsValid(version):
+		return "names no version"
+	case semver.Compare(version, worktreeSince) < 0:
+		return fmt.Sprintf("is %s, from before %s, the first that looks at it", version, worktreeSince)
+	}
+	return ""
+}
+
+// builtVersion is the version the hatch among built, the files arm installs, names of its module.
+func builtVersion(built []hookFile) string {
 	for _, f := range built {
 		if f.name != binaryName() {
 			continue
 		}
-		bi, err := buildinfo.Read(bytes.NewReader(f.body))
-		return err == nil && semver.IsValid(bi.Main.Version)
+		if bi, err := buildinfo.Read(bytes.NewReader(f.body)); err == nil {
+			return bi.Main.Version
+		}
 	}
-	return false
+	return ""
 }
+
+// isShim is whether the ref's pre-push, among files, is the library shim, which runs the checkout's own pin.
+func isShim(files []hookFile) bool {
+	return slices.ContainsFunc(files, func(f hookFile) bool { return f.name == "pre-push" && string(f.body) == shim.Text })
+}
+
+// isRunning is whether the program at path is the one running.
+func isRunning(path string) bool {
+	self, err := runningProgram()
+	if err != nil {
+		return false
+	}
+	a, errA := os.Stat(self)
+	b, errB := os.Stat(path) //nolint:gosec // the install's own file, only looked at
+	return errA == nil && errB == nil && os.SameFile(a, b)
+}
+
+// runningProgram is os.Executable.
+var runningProgram = os.Executable //nolint:gochecknoglobals // an in-process test is not the installed program
 
 // readBuild is built.Read; a test sets it to say what a file was built from.
 var readBuild = built.Read //nolint:gochecknoglobals // a test reads a build no test can make
@@ -95,6 +135,11 @@ func (h *hook) oldWorktreeHatch(ctx context.Context) error {
 	w, err := readWorktreeHatch(installed)
 	if err != nil || w.path == "" {
 		return err
+	}
+	// The bar is this hatch's own version, so it has to be the one arm installed: a hook line that starts the
+	// worktree's pin would hold the worktree to itself.
+	if !isRunning(filepath.Join(installed, binaryName())) {
+		return errors.New("with a worktree hatch set, the push is checked by the hatch installed beside the hook alone, and this is not it: the ref's pre-push must start that one, as hatch's own hooks/pre-push does")
 	}
 	armed := selfVersion()
 	if armed == "" {
