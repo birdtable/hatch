@@ -193,7 +193,13 @@ func TestATrackedLinkOnTheWayIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	hop := filepath.Join(dir, "tools", "hop")
-	if err := os.Symlink(outside, hop); err != nil {
+	// The committed link's target is relative: an absolute one holds the temporary folder's path, under a user's home on
+	// Windows, and the public-text step refuses that commit before the link is looked at.
+	to, err := filepath.Rel(filepath.Dir(hop), outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(to, hop); err != nil {
 		return // no links here (Windows without the privilege)
 	}
 	git(t, dir, "add", "tools/hop")
