@@ -22,7 +22,7 @@ func sharedDir(t *testing.T) string {
 	t.Helper()
 	dir := os.Getenv(publicTextDir)
 	if dir == "" {
-		t.Skipf("%s names the public-text folder of birdtable/ci at %s; CI sets it", publicTextDir, PatternsSHA)
+		t.Skipf("%s names the public-text folder of birdtable/ci at %s; CI sets it", publicTextDir, PatternsSHA) //nolint:forbidigo // on daily.yml's allow-list: it runs only under gates parity, which sets the folder
 	}
 	return dir
 }

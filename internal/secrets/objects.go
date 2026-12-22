@@ -107,11 +107,26 @@ func (s rulesScan) objects(ctx context.Context, passes, scope []string, tags []t
 			reason = "a copy of the objects could not be removed: " + gitrun.Bare(err).Error()
 		}
 	}()
+	kinds, reason := s.writeObjects(ctx, g, dir, commits, tags)
+	if reason != "" {
+		return reason
+	}
+	for _, config := range passes {
+		if reason := s.objectsPass(ctx, dir, config, kinds); reason != "" {
+			return reason
+		}
+	}
+	return ""
+}
+
+// writeObjects writes each commit of commits and each of tags into dir, a file an object, named by its id. It gives
+// the kind of each by that name, or why they cannot all be written.
+func (s rulesScan) writeObjects(ctx context.Context, g gitrun.Git, dir string, commits []string, tags []tagObject) (map[string]string, string) {
 	kinds := map[string]string{}
 	put := func(kind, id string, obj []byte) string {
-		// gitleaks skips a file it takes for binary.
-		if strings.IndexByte(string(obj), 0) >= 0 {
-			return fmt.Sprintf("%s %s holds a NUL byte, which gitleaks reads as a binary file and skips", kind, id)
+		// git's own tools cut a message at a NUL byte, so what follows one is hidden from whoever reads it there.
+		if bytes.IndexByte(obj, 0) >= 0 {
+			return fmt.Sprintf("%s %s holds a NUL byte, past which git's own tools show a reader nothing", kind, id)
 		}
 		kinds[id] = kind
 		if err := os.WriteFile(filepath.Join(dir, id), padded(withoutGitIDs(kind, obj)), 0o600); err != nil {
@@ -121,24 +136,19 @@ func (s rulesScan) objects(ctx context.Context, passes, scope []string, tags []t
 	}
 	objs, err := g.Objects(ctx, s.top, "commit", commits)
 	if err != nil {
-		return err.Error()
+		return nil, err.Error()
 	}
 	for i, id := range commits {
 		if reason := put("commit", id, objs[i]); reason != "" {
-			return reason
+			return nil, reason
 		}
 	}
 	for _, t := range tags {
 		if reason := put("tag", t.id, t.text); reason != "" {
-			return reason
+			return nil, reason
 		}
 	}
-	for _, config := range passes {
-		if reason := s.objectsPass(ctx, dir, config, kinds); reason != "" {
-			return reason
-		}
-	}
-	return ""
+	return kinds, ""
 }
 
 // gitleaks takes a file whose first chunk carries another file type's mark for a binary one, and ends green without
@@ -232,7 +242,7 @@ func annotatedTags(ctx context.Context, g gitrun.Git, top string) ([]string, err
 	g.MaxOutput = maxOutput
 	res, err := g.Run(ctx, top, "for-each-ref", "--format=%(objecttype) %(objectname)")
 	if err != nil {
-		return nil, gitrun.Bare(err)
+		return nil, fmt.Errorf("git for-each-ref: %w", gitrun.Bare(err))
 	}
 	if res.Code != 0 {
 		return nil, errors.New("git for-each-ref failed")
@@ -289,19 +299,24 @@ func (s rulesScan) objectsPass(ctx context.Context, dir, config string, kinds ma
 	if err != nil || (res.Code != 0 && len(found) == 0) {
 		return fmt.Sprintf("gitleaks exited %d over the commit and tag objects and no report of it can be read: it failed", res.Code)
 	}
-	if len(found) == 0 && !readWhole(res, dir) {
-		// A second run, at debug level, is where the file passed over is named; none of its output is shown.
-		again, err := run("--log-level", "debug")
-		if m := skippedLine.FindSubmatch(again.Stderr); err == nil && m != nil {
-			if id := filepath.Base(string(m[1])); kinds[id] != "" {
-				return fmt.Sprintf("gitleaks did not read %s %s, so it is not known to be clean", kinds[id], id)
-			}
-		}
-		return "gitleaks did not read all of the commit and tag objects, so they are not known to be clean"
+	if len(found) > 0 {
+		return namedByObject(res.Code, found, kinds)
 	}
-	if len(found) == 0 {
+	if readWhole(res, dir) {
 		return ""
 	}
+	// A second run, at debug level, is where the file passed over is named; none of its output is shown.
+	again, err := run("--log-level", "debug")
+	if m := skippedLine.FindSubmatch(again.Stderr); err == nil && m != nil {
+		if id := filepath.Base(string(m[1])); kinds[id] != "" {
+			return fmt.Sprintf("gitleaks did not read %s %s, so it is not known to be clean", kinds[id], id)
+		}
+	}
+	return "gitleaks did not read all of the commit and tag objects, so they are not known to be clean"
+}
+
+// namedByObject is the red reason for what gitleaks found in the objects, each finding by its rule and object.
+func namedByObject(code int, found []finding, kinds map[string]string) string {
 	var named []string
 	for i, f := range found {
 		if i == maxNamed {
@@ -315,7 +330,7 @@ func (s rulesScan) objectsPass(ctx context.Context, dir, config string, kinds ma
 		}
 		named = append(named, fmt.Sprintf("rule %s in %s %s", plain(f.RuleID), kind, id))
 	}
-	return fmt.Sprintf("gitleaks exited %d: it found a secret: %d finding(s), named by rule and object, never by value: %s", max(res.Code, 1), len(found), strings.Join(named, "; "))
+	return fmt.Sprintf("gitleaks exited %d: it found a secret: %d finding(s), named by rule and object, never by value: %s", max(code, 1), len(found), strings.Join(named, "; "))
 }
 
 // readFindings is the JSON report at path, a file this run asked gitleaks to write in a folder of its own.

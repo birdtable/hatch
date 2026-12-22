@@ -50,8 +50,6 @@ func TestTheIDClassesAreNotReadOnASignaturesBase64(t *testing.T) {
 			"header gpgsig line 2: "},
 		{"text after a block in a mergetag", "public-text", signedTag(block("PGP", chance) + "\nafter"),
 			"header mergetag line 7: "},
-		{"text after a block in a gpgsig", "public-text", continued("gpgsig", block("PGP", chance)+"\nafter"),
-			"header gpgsig line 2: "},
 		{"a block in another header", "public-text", continued("x-note", block("PGP", chance)), "header x-note line 2: "},
 		{"a listed name on a base64 line", "names", continued("gpgsig", block("PGP", "ab/"+planted+"/cd")),
 			"header gpgsig line 2: a name on the private list"},
@@ -59,6 +57,7 @@ func TestTheIDClassesAreNotReadOnASignaturesBase64(t *testing.T) {
 		id := rewritten(t, dir, c.extra, "", base, side)
 		code, text := run(t, id+":"+zero)
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			if c.want != "" {
 				refused(t, c.step, id, code, text, c.want)
 			} else if !strings.Contains(text, "public-text ok") || !strings.Contains(text, "names ok") {
@@ -82,13 +81,30 @@ func TestTheIDClassesAreNotReadOnASignaturesBase64(t *testing.T) {
 			t.Errorf("a %s signed tag: exit %d\n%s", kind, code, text)
 		}
 	}
-	if code, text := tagged("no-end", "a release\n-----BEGIN PGP SIGNATURE-----\n"+chance); code != 1 || !strings.Contains(text, "public-text refused") {
-		t.Errorf("a tag's block with no end: exit %d\n%s", code, text)
-	}
-	if code, text := tagged("other-kind", "a release\n-----BEGIN SSH SIGNATURE-----\n"+chance+"\n-----END PGP SIGNATURE-----"); code != 1 || !strings.Contains(text, "public-text refused") {
-		t.Errorf("a tag's block that ends as another kind: exit %d\n%s", code, text)
-	}
 	if code, text := tagged("after", block("PGP", chance)+"\nafter"); code != 1 || !strings.Contains(text, "public-text refused") {
 		t.Errorf("text after a tag's block: exit %d\n%s", code, text)
+	}
+}
+
+// A signature's base64 lines are those of one whole block that ends the text it is in.
+//
+// What it costs when this fails: a line that only looks like a signature's is not read for ids.
+func TestASignatureBlockIsWholeAndAlone(t *testing.T) {
+	t.Parallel()
+	whole := block("PGP", "abcd")
+	open := "-----BEGIN PGP SIGNATURE-----\nabcd"
+	mixed := "-----BEGIN SSH SIGNATURE-----\nabcd\n-----END PGP SIGNATURE-----"
+	for name, c := range map[string]struct {
+		text string
+		want int
+	}{
+		"whole": {whole, 1}, "no end": {open, 0}, "ends as another kind": {mixed, 0}, "text after it": {whole + "\nafter", 0},
+	} {
+		if got := tagSignature("a release\n" + c.text + "\n"); len(got) != c.want {
+			t.Errorf("a tag, %s: %d base64 lines, want %d", name, len(got), c.want)
+		}
+		if got := headerSignature(header{name: "gpgsig", text: "gpgsig " + c.text + "\n"}); len(got) != c.want {
+			t.Errorf("a gpgsig, %s: %d base64 lines, want %d", name, len(got), c.want)
+		}
 	}
 }

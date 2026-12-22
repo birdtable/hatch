@@ -8,13 +8,17 @@ import (
 // A signature is random base64, where the letters and digits of a short id come by chance: about 1 signed commit or
 // tag in 200 holds one. The classes of those ids are not read on the base64 lines of a signature that stands where
 // git puts one. Every other class reads them, the names list and the secrets step too, and every other line of a
-// signature is read by all. A class added to patterns.json is read everywhere until it is named here.
-var idClasses = map[string]bool{"plan": true, "milestone": true, "bare-decision": true}
-
+// signature is read by all. A class added to patterns.json is read everywhere until chance names it.
 var base64Line = regexp.MustCompile(`^[A-Za-z0-9+/=]+$`)
 
 // chance says whether a hit of cls is left out on a line that is, or is not, a base64 line of a signature.
-func chance(cls *class, signature bool) bool { return signature && idClasses[cls.name] }
+func chance(cls *class, signature bool) bool {
+	switch cls.name {
+	case "plan", "milestone", "bare-decision":
+		return signature
+	}
+	return false
+}
 
 // armour is the kind of signature line opens or closes, edge being BEGIN or END, or "".
 func armour(line, edge string) string {

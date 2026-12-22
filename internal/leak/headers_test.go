@@ -55,23 +55,18 @@ func TestACommitsOtherHeadersAreRead(t *testing.T) {
 	} {
 		bad := rewritten(t, dir, c.extra, c.tail, base, side)
 		code, out, errb := pushed(t, dir, "")
-		t.Run(c.name, func(t *testing.T) { refused(t, c.step, bad, code, out+errb, c.want) })
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			refused(t, c.step, bad, code, out+errb, c.want)
+		})
 		git(t, dir, "reset", "-q", "--soft", side)
 	}
-}
-
-// A merge of a signed tag that holds nothing listed passes both steps.
-//
-// What it costs when this fails: no signed tag can be merged.
-func TestAMergeOfACleanSignedTagPasses(t *testing.T) {
-	t.Parallel()
-	dir, base := based(t, nil)
-	side := apply(t, dir, "side", map[string]*string{"a.txt": new("fine\n")})
+	// A merge of a signed tag that holds nothing listed passes both steps, or no signed tag could be merged.
 	rewritten(t, dir, mergetag(side, "a release"), "", base, side)
 	_, out, errb := pushed(t, dir, "")
 	for _, step := range []string{"public-text", "names"} {
 		if !strings.Contains(out, "hatch leak: "+step+" ok") {
-			t.Fatalf("want %s ok:\n%s%s", step, out, errb)
+			t.Errorf("a clean signed tag, want %s ok:\n%s%s", step, out, errb)
 		}
 	}
 }

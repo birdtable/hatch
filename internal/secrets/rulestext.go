@@ -28,7 +28,7 @@ type rulesScan struct {
 }
 
 // run scans each blob of blobs with each of passes (the base's rules) as the config. A blob that holds a NUL byte is
-// red, since gitleaks skips a binary file, and so is one whose [extend] holds more than useDefault, which is the
+// red, since git's own tools show a reader nothing past one, and so is one whose [extend] holds more than useDefault, which is the
 // file's check as a base. A reason is why the scan is red.
 func (r rulesScan) run(ctx context.Context, passes []string, blobs []rulesChange) (reason string) {
 	if len(blobs) == 0 {
@@ -109,7 +109,7 @@ func (r rulesScan) write(ctx context.Context, dir string, blobs []rulesChange) (
 			return nil, fmt.Sprintf("the pushed %s cannot be read: %v", rulesFile, gitrun.Bare(err))
 		}
 		if strings.ContainsRune(body, 0) {
-			return nil, fmt.Sprintf("the pushed %s holds a NUL byte, which gitleaks reads as a binary file and skips", rulesFile)
+			return nil, fmt.Sprintf("the pushed %s holds a NUL byte, past which git's own tools show a reader nothing", rulesFile)
 		}
 		if err := NoExtendPath([]byte(body)); err != nil {
 			return nil, fmt.Sprintf("the pushed %s would loosen the rules of the push after it: %v", rulesFile, err)

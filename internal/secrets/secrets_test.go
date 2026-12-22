@@ -37,7 +37,7 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "dir" {
 		for i, a := range os.Args {
 			if a == "--report-path" && i+1 < len(os.Args) && os.WriteFile(os.Args[i+1], []byte("[]"), 0o600) != nil {
-				os.Exit(98) //nolint:forbidigo // the stand-in is a child process
+				os.Exit(98)
 			}
 		}
 		standInCount(os.Stderr, os.Args[len(os.Args)-1]) //nolint:forbidigo // the stand-in is a child process: its own stderr is the stream the scan reads

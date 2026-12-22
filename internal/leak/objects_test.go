@@ -19,7 +19,7 @@ func TestASecretInACommitOrTagObjectIsRefused(t *testing.T) {
 	t.Parallel()
 	token := "token = " + "ghp" + "_" + "q7Yt2LmX9vRb4KcN8pWz3HsD6fJg1AeU5oTi"
 	list := "NAMES_FILE=" + namesFile(t)
-	files := map[string]*string{"a.txt": holds("fine\n")}
+	files := map[string]*string{"a.txt": new("fine\n")}
 	for _, name := range []string{"tools/gitleaks.mod", "tools/gitleaks.sum"} {
 		pin, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(name)))
 		if err != nil {

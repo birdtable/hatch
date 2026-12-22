@@ -7,7 +7,7 @@ import (
 )
 
 // Every string here the check refuses is put together at run time, so the file holds none of them.
-var (
+const (
 	homeAt    = "/ho" + "me/"
 	milestone = "G" + "12"
 	bareID    = "D" + "34"

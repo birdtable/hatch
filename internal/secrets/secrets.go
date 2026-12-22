@@ -247,7 +247,9 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 	}
 	for _, id := range tags {
 		if !objectID(id) {
-			fmt.Fprintln(stderr, "hatch secrets: --tag takes the full object id of an annotated tag")
+			if _, err := fmt.Fprintln(stderr, "hatch secrets: --tag takes the full object id of an annotated tag"); err != nil {
+				return exitRed
+			}
 			return exitUsage
 		}
 	}
@@ -312,7 +314,9 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 	// A tag that is not there, or is no tag, is a wrong call, told before anything is scanned.
 	held, err := tagObjects(ctx, g, top, tags)
 	if err != nil {
-		fmt.Fprintf(stderr, "hatch secrets: %v\n", err)
+		if _, werr := fmt.Fprintf(stderr, "hatch secrets: %v\n", err); werr != nil {
+			return exitRed
+		}
 		return exitUsage
 	}
 	attrs, err := attrTree(ctx, g, top)

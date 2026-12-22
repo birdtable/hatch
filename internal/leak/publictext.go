@@ -67,20 +67,15 @@ type rawClass struct {
 	BinaryLine []string `json:"binaryLine"`
 }
 
-// patternsKeys and classKeys are every key this scanner reads. Any other is an error: a key it passed over would
+// knownKeys holds a patterns.json to the keys this scanner reads. Any other is an error: a key it passed over would
 // change what the shared check refuses and not what this one does.
-var (
-	patternsKeys = []string{"version", "about", "classes"}
-	classKeys    = []string{"name", "what", "pattern", "flags", "allow", "allowGroup", "allowLine", "binaryLine"}
-)
-
 func knownKeys(text []byte) error {
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(text, &doc); err != nil {
 		return fmt.Errorf("patterns: %w", err)
 	}
 	for key := range doc {
-		if !slices.Contains(patternsKeys, key) {
+		if !slices.Contains([]string{"version", "about", "classes"}, key) {
 			return fmt.Errorf("patterns: key %q is not one this check reads", key)
 		}
 	}
@@ -90,7 +85,7 @@ func knownKeys(text []byte) error {
 	}
 	for _, c := range classes {
 		for key := range c {
-			if !slices.Contains(classKeys, key) {
+			if !slices.Contains([]string{"name", "what", "pattern", "flags", "allow", "allowGroup", "allowLine", "binaryLine"}, key) {
 				return fmt.Errorf("patterns: class key %q is not one this check reads", key)
 			}
 		}
@@ -200,6 +195,43 @@ func scan(classes []class, text string) ([]hit, error) {
 	return scanAs(classes, text, false)
 }
 
+// hits is how many matches of the class in line no allow expression lets through.
+func (c *class) hits(line string) (int, error) {
+	n := 0
+	m, err := c.re.FindStringMatch(line)
+	for ; err == nil && m != nil; m, err = c.re.FindNextMatch(m) {
+		part := ""
+		if g := m.GroupByNumber(c.group); g != nil {
+			part = g.String()
+		}
+		allowed, aerr := c.allows(part)
+		if aerr != nil {
+			return 0, aerr
+		}
+		if !allowed {
+			n++
+		}
+	}
+	if err != nil {
+		return 0, fmt.Errorf("a pattern of class %s ran past its time", c.name)
+	}
+	return n, nil
+}
+
+// allows says whether an allow expression of the class finds part.
+func (c *class) allows(part string) (bool, error) {
+	for _, a := range c.allow {
+		ok, err := a.MatchString(part)
+		if err != nil {
+			return false, fmt.Errorf("a pattern of class %s ran past its time", c.name)
+		}
+		if ok {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // scanAs is scan, with each class's binaryLine read too when text is lines of a binary file.
 func scanAs(classes []class, text string, binary bool) ([]hit, error) {
 	var out []hit
@@ -212,29 +244,12 @@ func scanAs(classes []class, text string, binary bool) ([]hit, error) {
 			} else if whole {
 				continue
 			}
-			m, err := c.re.FindStringMatch(line)
-			for ; err == nil && m != nil; m, err = c.re.FindNextMatch(m) {
-				part := ""
-				if g := m.GroupByNumber(c.group); g != nil {
-					part = g.String()
-				}
-				allowed := false
-				for _, a := range c.allow {
-					ok, aerr := a.MatchString(part)
-					if aerr != nil {
-						return nil, fmt.Errorf("a pattern of class %s ran past its time", c.name)
-					}
-					if ok {
-						allowed = true
-						break
-					}
-				}
-				if !allowed {
-					out = append(out, hit{i + 1, c})
-				}
-			}
+			n, err := c.hits(line)
 			if err != nil {
-				return nil, fmt.Errorf("a pattern of class %s ran past its time", c.name)
+				return nil, err
+			}
+			for range n {
+				out = append(out, hit{i + 1, c})
 			}
 		}
 	}
