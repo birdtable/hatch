@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/birdtable/hatch/internal/format"
 	"github.com/birdtable/hatch/internal/leak"
 	"github.com/birdtable/hatch/internal/shim"
 )
@@ -27,7 +26,7 @@ func shimTree(t *testing.T, cfg standinCfg, pin string) (tree, string) {
 	return tr, gitOut(t, tr.top, "rev-parse", "HEAD")
 }
 
-// standinCheck makes the built-in push check run the stand-in for its warm-up and its two checks, in budget. A test
+// standinCheck makes the built-in push check run the stand-in for its warm-up and its check and its gofmt, in budget. A test
 // that calls it is not parallel.
 func standinCheck(t *testing.T, tr tree, budget time.Duration) {
 	t.Helper()
@@ -36,7 +35,7 @@ func standinCheck(t *testing.T, tr tree, budget time.Duration) {
 	args := func(tier string) []string { return tr.task(t, tier)[1:] }
 	selfCheck = func() builtin {
 		b := pushCheck()
-		b.warm, b.checks, b.budget = args("warm"), [][]string{args("leak"), args("fmt")}, budget
+		b.warm, b.checks, b.gofmt, b.budget = args("warm"), [][]string{args("leak")}, tr.task(t, "fmt"), budget
 		return b
 	}
 }
@@ -48,19 +47,23 @@ func shimPush(t *testing.T, tr tree, sha string, env ...string) (int, string) {
 	return hookRun(t, tr.top, append(baseEnv(), env...), line, "pre-push", "--remote=origin", "--url=https://example.invalid/r.git")
 }
 
-// The built-in check is hatch's leak with the private-names list and hatch's fmt over the tree, in 10 seconds, after
+// The built-in check is hatch's leak with the private-names list and gofmt -l over the tree, in 10 seconds, after
 // a warm-up of leak's scanner, and each is a line hatch takes.
 //
 // What it costs when this fails: a library on the shim pushes with a step gone, a longer budget, or a line hatch
 // refuses as usage.
-func TestTheBuiltInPushCheckIsLeakAndFmtInTenSeconds(t *testing.T) {
+func TestTheBuiltInPushCheckIsLeakAndGofmtInTenSeconds(t *testing.T) {
+	t.Parallel()
 	b := pushCheck()
 	if want := []string{"leak", "--warm"}; !slices.Equal(b.warm, want) {
 		t.Errorf("the warm-up is %q, want %q", b.warm, want)
 	}
-	want := [][]string{{"leak", "--names-list-env", "GRAGAS_NAMES_FILE"}, {"fmt", "--dir", "."}}
+	want := [][]string{{"leak", "--names-list-env", "GRAGAS_NAMES_FILE"}}
 	if !slices.EqualFunc(b.checks, want, slices.Equal) || b.budget != 10*time.Second {
 		t.Errorf("the checks are %q in %s", b.checks, b.budget)
+	}
+	if want := []string{"gofmt", "-l", "."}; !slices.Equal(b.gofmt, want) {
+		t.Errorf("the format step is %q, want %q", b.gofmt, want)
 	}
 	dir := t.TempDir()
 	for _, args := range [][]string{b.warm, b.checks[0]} {
@@ -69,10 +72,6 @@ func TestTheBuiltInPushCheckIsLeakAndFmtInTenSeconds(t *testing.T) {
 		if strings.Contains(out.String(), "usage:") {
 			t.Errorf("hatch %q is a usage error:\n%s", args, &out)
 		}
-	}
-	var out bytes.Buffer
-	if code := format.Run(context.Background(), []string{"--dir", dir}, &out, &out); strings.Contains(out.String(), "usage:") {
-		t.Errorf("hatch %q is a usage error (exit %d):\n%s", b.checks[1], code, &out)
 	}
 }
 

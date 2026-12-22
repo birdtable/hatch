@@ -152,7 +152,8 @@ the work tree holds more than useDefault under [extend], or the word extend else
 A --config outside the work tree is read for its [extend] path only, relative to the work tree's top as
 gitleaks reads it: a file of the tree it leads to is held as an in-tree config is. One whose [extend]
 path is not a plain quoted string on one line, or that spells a key with an escape, is red.
-gitleaks's default allow-list still skips that file's own text, so a secret written in it is not found.
+With --all, --ref or --tree, gitleaks's default allow-list skips the root .gitleaks.toml's own text, so a secret written
+in it is not found; with --range or --staged and a --config named, its changed text is scanned apart.
 Any mode but --all counts commits from git's patch as it is written, with no bound on its size. A shallow clone and a grafts file are
 red, since git then shows a history other than the one it holds.
 
@@ -203,7 +204,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 // RunAllowingRules is Run, but a commit of what is scanned may add or change the root .gitleaks.toml, as a
 // regular file: not delete it, and no other path holding gitleaks.toml. It is hatch leak's, under the switch a
 // person sets for one push, and the caller names a --config of its own, so the file's rules scan nothing.
-// gitleaks's default allow-list still skips the file's own text. hatch secrets has no flag for it.
+// gitleaks's default allow-list skips the file under its own name; where a --config is named on a range, the
+// file's changed text is also scanned apart under another name. hatch secrets has no flag for it.
 func RunAllowingRules(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return run(ctx, args, true, "", stdout, stderr)
 }
@@ -501,7 +503,7 @@ func run(ctx context.Context, args []string, rules bool, standsFor string, stdou
 // reportChanged names each rules file that what is scanned changes, on stdout, so that a run, a green one too, says
 // that the rules changed: a change of them is for a reviewer, since it decides what the next push is scanned by.
 func reportChanged(stdout io.Writer, changed []string, baseCopy bool) error {
-	by := "the --config named did the scan, not this file"
+	by := "the rules the scan was given did it, not this file"
 	if baseCopy {
 		by = "the base's copy of the rules did the scan, not this one"
 	}

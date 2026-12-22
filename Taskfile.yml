@@ -211,14 +211,14 @@ tasks:
         timeout: 36m
 
   install-smoke:
-    desc: 'release-tier.yml''s install job: hatch installs and runs its fmt command'
+    desc: 'release-tier.yml''s install job: hatch installs and runs its charter command'
     env:
       GOFLAGS: '-mod=mod'
       GOPROXY: 'https://proxy.golang.org'
     cmds:
       - cmd: go install ./cmd/hatch
         timeout: 18m
-      - cmd: go run ./cmd/hatch fmt
+      - cmd: go run ./cmd/hatch charter
         timeout: 18m
 
   release-stress:
