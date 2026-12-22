@@ -3,6 +3,8 @@ package leak
 import (
 	"regexp"
 	"strings"
+
+	"github.com/birdtable/hatch/internal/commithead"
 )
 
 // A signature is random base64, where the letters and digits of a short id come by chance: about 1 signed commit or
@@ -65,13 +67,13 @@ func tagSignature(text string) map[int]bool {
 
 // headerSignature is the base64 lines of the signature a commit's header holds: the whole value of a gpgsig or
 // gpgsig-sha256 header, or the one that ends the tag of a mergetag header.
-func headerSignature(h header) map[int]bool {
-	switch h.name {
+func headerSignature(h commithead.Header) map[int]bool {
+	switch h.Name {
 	case "mergetag":
-		return tagSignature(h.text)
+		return tagSignature(h.Text)
 	case "gpgsig", "gpgsig-sha256":
-		lines := strings.Split(strings.TrimSuffix(h.text, "\n"), "\n")
-		kind := armour(strings.TrimPrefix(lines[0], h.name+" "), "BEGIN")
+		lines := strings.Split(strings.TrimSuffix(h.Text, "\n"), "\n")
+		kind := armour(strings.TrimPrefix(lines[0], h.Name+" "), "BEGIN")
 		if kind == "" {
 			return nil
 		}

@@ -58,7 +58,8 @@ const usage = `usage: hatch names --list <file> [--outside-tree] [--exceptions <
 --dir           a folder of the repository to scan (default .)
 --tree          scan every tracked file and its path
 --branch        scan the branch name
---base          scan each commit past this revision: its message, the lines and paths it adds
+--base          scan each commit past this revision: its message, every header past its tree and
+                parents (the author's and committer's too), the lines and paths it adds
 --addresses     a regular expression each commit's author and committer address must match whole
 --stdin         scan the text on stdin, as for a pull request's title and body
 
