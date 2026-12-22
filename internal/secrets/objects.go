@@ -38,7 +38,7 @@ func tagObjects(ctx context.Context, g gitrun.Git, top string, ids []string) ([]
 			}
 			objs, err := g.Objects(ctx, top, "tag", []string{id})
 			if err != nil {
-				return nil, fmt.Errorf("--tag %s names no annotated tag that can be read: %w", id, err)
+				return nil, fmt.Errorf("%s names no annotated tag that can be read: %w", id, err)
 			}
 			out = append(out, tagObject{id, objs[0]})
 			first, rest, _ := strings.Cut(string(objs[0]), "\n")
@@ -87,7 +87,7 @@ func (s rulesScan) objects(ctx context.Context, passes, scope []string, tags []t
 			return fmt.Sprintf("%s %s holds a NUL byte, which gitleaks reads as a binary file and skips", kind, id)
 		}
 		kinds[id] = kind
-		if err := os.WriteFile(filepath.Join(dir, id), obj, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, id), withoutGitIDs(kind, obj), 0o600); err != nil {
 			return "a copy of the objects cannot be made: " + gitrun.Bare(err).Error()
 		}
 		return ""
@@ -112,6 +112,65 @@ func (s rulesScan) objects(ctx context.Context, passes, scope []string, tags []t
 		}
 	}
 	return ""
+}
+
+// withoutGitIDs is obj without the object ids git itself writes, its lines kept in number: one rule of gitleaks
+// reads any 40 hex digits as a token once its product is named anywhere in the text. Left out are a commit's leading
+// tree and parent lines, the object line that opens a mergetag header of one of those parents, and a tag's first
+// line, each only as git writes it, with a whole id. Every other line is read as it is.
+func withoutGitIDs(kind string, obj []byte) []byte {
+	lines := strings.Split(string(obj), "\n")
+	// cut takes the id off line i when the line is name and a whole id, and says which.
+	cut := func(i int, name string) (string, bool) {
+		id, ok := strings.CutPrefix(lines[i], name+" ")
+		if !ok || !objectID(id) {
+			return "", false
+		}
+		lines[i] = name
+		return id, true
+	}
+	if kind == "tag" {
+		cut(0, "object")
+		return []byte(strings.Join(lines, "\n"))
+	}
+	if _, ok := cut(0, "tree"); !ok {
+		return obj
+	}
+	parents := map[string]bool{}
+	i := 1
+	for ; i < len(lines); i++ {
+		id, ok := cut(i, "parent")
+		if !ok {
+			break
+		}
+		parents[id] = true
+	}
+	// The headers end at the first empty line.
+	for ; i < len(lines) && lines[i] != ""; i++ {
+		if id, ok := strings.CutPrefix(lines[i], "mergetag object "); ok && parents[id] {
+			lines[i] = "mergetag object"
+		}
+	}
+	return []byte(strings.Join(lines, "\n"))
+}
+
+// annotatedTags is the id of every annotated tag object a ref names.
+func annotatedTags(ctx context.Context, g gitrun.Git, top string) ([]string, error) {
+	g.MaxOutput = maxOutput
+	res, err := g.Run(ctx, top, "for-each-ref", "--format=%(objecttype) %(objectname)")
+	if err != nil {
+		return nil, gitrun.Bare(err)
+	}
+	if res.Code != 0 {
+		return nil, errors.New("git for-each-ref failed")
+	}
+	var ids []string
+	for line := range strings.SplitSeq(string(res.Stdout), "\n") {
+		if id, ok := strings.CutPrefix(line, "tag "); ok {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
 }
 
 // objectsPass is one gitleaks run over the objects in dir with config ("" for gitleaks's own). No size cap is given,

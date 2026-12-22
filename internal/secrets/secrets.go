@@ -3,7 +3,8 @@
 // over the work tree, and is green only when gitleaks ran, scanned what was
 // asked and found nothing. A run that names no mode is a usage error. Beside
 // the patches, the stored text of every commit of the scope, and of each
-// annotated tag named with --tag, is scanned as files (objects.go).
+// annotated tag named with --tag, or under --all named by a ref, is scanned as
+// files (objects.go).
 //
 // Built on: the standard library, internal/gitrun (each git call but the
 // three scope reads in its legacy.go, through go-gitrun's verbs) and go-proc's
@@ -422,6 +423,18 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 		if !all && n != want {
 			return pass("gitleaks scanned %d commits of %s and git counts %d, so a commit went unread", n, label, want)
 		}
+	}
+	// Every ref's history holds the text of the annotated tags the refs name.
+	if all {
+		ids, err := annotatedTags(ctx, scanner.g, top)
+		if err != nil {
+			return red("git could not list the annotated tags: %v", err)
+		}
+		named, err := tagObjects(ctx, scanner.g, top, ids)
+		if err != nil {
+			return red("an annotated tag cannot be read: %v", err)
+		}
+		held = append(held, named...)
 	}
 	if reason := scanner.objects(ctx, passes, scope, held); reason != "" {
 		return red("%s", reason)

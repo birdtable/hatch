@@ -1,6 +1,8 @@
 package secrets
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -70,4 +72,65 @@ func TestASecretInACommitOrTagObjectIsFound(t *testing.T) {
 	if code, stdout, stderr := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--range", base+".."+clean, "--tag", tag("plain", "nothing to see")); code != 0 {
 		t.Errorf("clean: exit %d:\n%s%s", code, stdout, stderr)
 	}
+}
+
+// The ids git writes into a commit or a tag are no token, whatever word the message holds: one rule of gitleaks
+// reads any 40 hex digits as one once its product is named. The same digits anywhere else are read.
+//
+// What it costs when this fails: a clean commit that names a product is red, or a token is left out as an id.
+func TestTheIDsGitWritesAreNotReadAsATokenAndEveryOtherOneIs(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaksInPush(t)
+	dir := repo(t, map[string]string{"a.txt": "one\n"})
+	out := func(args ...string) string {
+		t.Helper()
+		return strings.TrimSpace(testgit.Out(t, dir, append([]string{"-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"}, args...)...))
+	}
+	const word = "about sourcegraph"
+	// Made up and put together at run time.
+	token := fmt.Sprintf("%x", sha256.Sum256([]byte("no real token")))[:40]
+	base := out("rev-parse", "HEAD")
+	tree := out("rev-parse", base+"^{tree}")
+	object := func(text string) string {
+		write(t, dir, ".git/made-object", text)
+		return out("hash-object", "-t", "commit", "-w", "--literally", ".git/made-object")
+	}
+	const who = "author T <t@example.invalid> 1 +0000\ncommitter T <t@example.invalid> 1 +0000\n"
+	scan := func(args ...string) (int, string) {
+		t.Helper()
+		code, stdout, stderr := runSecrets(t, append([]string{"--gitleaks", bin, "--dir", dir}, args...)...)
+		return code, stdout + stderr
+	}
+	green := func(name string, args ...string) {
+		t.Helper()
+		if code, all := scan(args...); code != 0 {
+			t.Errorf("%s: exit %d, want 0:\n%s", name, code, all)
+		}
+	}
+	red := func(name, place string, args ...string) {
+		t.Helper()
+		if code, all := scan(args...); code != 1 || !strings.Contains(all, place) || strings.Contains(all, token) {
+			t.Errorf("%s: exit %d, want 1 naming %q and no token:\n%s", name, code, place, all)
+		}
+	}
+
+	clean := out("commit-tree", tree, "-p", base, "-m", word)
+	green("a clean commit", "--range", base+".."+clean)
+	side := out("commit-tree", tree, "-p", base, "-m", "side")
+	merge := object("tree " + tree + "\nparent " + base + "\nparent " + side + "\n" + who +
+		"mergetag object " + side + "\n type commit\n tag v0\n \n " + word + "\n\n" + word + "\n")
+	green("a merge of a signed tag", "--range", base+".."+merge)
+	out("tag", "-a", "-m", word, "v1", base)
+	green("a pushed tag", "--range", base+".."+base, "--tag", out("rev-parse", "v1"))
+	green("every ref's history", "--all")
+
+	in := out("commit-tree", tree, "-p", base, "-m", word+"\n\n"+token)
+	red("the digits in a message", "rule sourcegraph-access-token in commit "+in, "--range", base+".."+in)
+	late := object("tree " + tree + "\nparent " + base + "\n" + who + "parent " + token + "\n\n" + word + "\n")
+	red("a parent line out of its place", "in commit "+late, "--range", base+".."+late)
+	other := object("tree " + tree + "\nparent " + base + "\n" + who + "mergetag object " + token + "\n type commit\n\n" + word + "\n")
+	red("a mergetag that names no parent", "in commit "+other, "--range", base+".."+other)
+
+	out("tag", "-a", "-m", word+"\n\n"+token, "v2", base)
+	red("a tag's message, in every ref's history", "in tag "+out("rev-parse", "v2"), "--all")
 }
