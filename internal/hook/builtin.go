@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/birdtable/go-proc/proc"
+
 	"github.com/birdtable/hatch/internal/leak"
 	"github.com/birdtable/hatch/internal/shim"
 )
@@ -28,9 +30,16 @@ func builtinKeep() []string {
 type builtin struct {
 	program func() (string, error) // the running hatch
 	warm    []string               // run first and outside the budget: it builds what a check would else build cold
-	checks  [][]string             // run in order on each pushed tree, the first red ending the push
+	checks  [][]string             // runs of hatch, in order on each pushed tree, the first red ending the push
+	gofmt   []string               // run after checks, its program looked for on PATH: it lists what gofmt would change
 	budget  time.Duration          // the time the checks of one push may take together
 }
+
+// The codes of a red gofmt step: a file listed or not parsed, and no gofmt to run.
+const (
+	exitUnformatted = 1
+	exitNoGofmt     = 3
+)
 
 // selfCheck is pushCheck, which a test swaps for a shorter budget.
 var selfCheck = pushCheck
@@ -39,7 +48,8 @@ func pushCheck() builtin {
 	return builtin{
 		program: os.Executable,
 		warm:    []string{"leak", "--warm"},
-		checks:  [][]string{{"leak", "--names-list-env", namesVar}, {"fmt", "--dir", "."}},
+		checks:  [][]string{{"leak", "--names-list-env", namesVar}},
+		gofmt:   []string{"gofmt", "-l", "."},
 		budget:  10 * time.Second,
 	}
 }
@@ -82,18 +92,67 @@ func (h *hook) check(ctx context.Context, dir string, env []string) int {
 			fmt.Fprintf(h.stderr, "hatch hook pre-push: the warm-up exited %d: %s\n", code, strings.TrimSpace(said.String()))
 		}
 	}
+	type step struct {
+		name string
+		run  func(context.Context) int
+	}
+	steps := make([]step, 0, len(h.b.checks)+1)
 	for _, args := range h.b.checks {
+		steps = append(steps, step{"hatch " + args[0], func(ctx context.Context) int { return h.run(ctx, dir, h.program, args, env) }})
+	}
+	steps = append(steps, step{"gofmt", func(ctx context.Context) int { return h.gofmt(ctx, dir, env) }})
+	for _, s := range steps {
 		bounded, cancel := context.WithTimeout(ctx, h.left)
 		start := time.Now()
-		code := h.run(bounded, dir, h.program, args, env)
+		code := s.run(bounded)
 		cancel()
 		h.left -= time.Since(start)
 		if h.left <= 0 {
-			return refuse("the push check ran past its %s at hatch %s, so what it had left to check is unchecked", h.b.budget, args[0])
+			return refuse("the push check ran past its %s at %s, so what it had left to check is unchecked", h.b.budget, s.name)
 		}
 		if code != exitDone {
 			return code
 		}
+	}
+	return exitDone
+}
+
+// gofmt runs h.b.gofmt at dir with env. It is green only when gofmt is on env's PATH, ends with 0 and lists no
+// file; each file it lists is a line on stdout.
+func (h *hook) gofmt(ctx context.Context, dir string, env []string) int {
+	say := func(format string, a ...any) {
+		fmt.Fprintf(h.stderr, "hatch hook pre-push: "+format+"\n", a...) //nolint:errcheck // the code answers, the line only says why
+	}
+	path, err := find(dir, h.b.gofmt[0], env)
+	if err != nil {
+		say("refused: gofmt not found on PATH")
+		return exitNoGofmt
+	}
+	res, err := proc.Run(ctx, proc.Cmd{
+		Path:      path,
+		Args:      h.b.gofmt[1:],
+		Dir:       dir,
+		Env:       env,
+		Timeout:   h.c.timeout,
+		MaxOutput: maxOutput,
+		Drain:     proc.DefaultDrain,
+	})
+	code, why := taskEnd(res, err)
+	if why != "" {
+		say("gofmt %s", why)
+		return code
+	}
+	list := strings.TrimSpace(string(res.Stdout))
+	if list != "" {
+		fmt.Fprintln(h.stdout, list) //nolint:errcheck // the list is for the person; the code refuses the push
+	}
+	if code != exitDone {
+		say("refused: gofmt exited %d: %s", code, strings.TrimSpace(string(res.Stderr)))
+		return exitUnformatted
+	}
+	if list != "" {
+		say("refused: gofmt would change %d files", strings.Count(list, "\n")+1)
+		return exitUnformatted
 	}
 	return exitDone
 }
