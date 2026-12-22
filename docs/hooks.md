@@ -51,7 +51,7 @@ hatch hook armed   # proves it: exit 0 when armed, 1 with the fix when not
 
   ```sh
   d=$(cd "$(dirname "$0")" && pwd)
-  exec "$d/hatch" hook pre-push --remote="$1" --url="$2" -- <task>
+  exec "$d/hatch" hook pre-push --remote="$1" --url="$2" --sources <paths> -- <task>
   ```
 
   With the setting on, `hatch hook pre-push` run by any other program refuses the push. A hook that starts `go tool -modfile=tools/go.mod hatch` runs the worktree's own pin and does not go with this setting: from a worktree whose pin has this check it is refused, and from one whose pin is older nothing is checked. The library shim does not go with it either, and `arm` refuses the setting there. `arm` also refuses it where the hatch it installs is from before v0.23.0, the first release with the check (in hatch's own clone, whose hatch names no version), and `armed` is not green for such an install.
