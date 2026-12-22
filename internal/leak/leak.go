@@ -403,7 +403,7 @@ func (r *runner) hooks(spans []span, _, _ string) (int, string) {
 	for _, s := range spans {
 		names, err := r.git.R.Names(r.ctx, r.top, s.base, s.head, gg.NoRenames)
 		if err != nil {
-			return exitError, fmt.Sprintf("the range's hooks/ cannot be read: %v", gitrun.Bare(err))
+			return exitError, "the range's hooks/ cannot be read: " + why(err)
 		}
 		for _, f := range names {
 			if !strings.HasPrefix(f, "hooks/") {
@@ -485,7 +485,7 @@ func (r *runner) shimmed(spans []span) (string, error) {
 	for _, s := range spans {
 		out, err := r.git.Tree(r.ctx, r.top, s.head, "hooks/", true)
 		if err != nil {
-			return "", fmt.Errorf("the pushed hooks/ cannot be read: %v", gitrun.Bare(err))
+			return "", fmt.Errorf("the pushed hooks/ cannot be read: %s", why(err))
 		}
 		meta, name, _ := strings.Cut(strings.TrimSuffix(out, "\x00"), "\t")
 		oid, ok := strings.CutPrefix(meta, shim.Mode+" blob ")
@@ -501,7 +501,7 @@ func (r *runner) shimmed(spans []span) (string, error) {
 		}
 		pin, err := r.entry(s.head, shim.PinPath)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("%s: %w", shim.PinPath, err)
 		}
 		mode, rest, _ := strings.Cut(pin, " ")
 		oid, ok = strings.CutPrefix(rest, "blob ")
@@ -529,7 +529,9 @@ func (r *runner) shimmed(spans []span) (string, error) {
 func (r *runner) entry(rev, p string) (string, error) {
 	out, err := r.git.Tree(r.ctx, r.top, rev, ":(literal)"+p, false)
 	if err != nil {
-		return "", fmt.Errorf("%s at %s cannot be read: %v", p, rev, gitrun.Bare(err))
+		// Neither error holds the path: it can be one the push alone holds, a hit itself. A caller that asks for a
+		// fixed file names it.
+		return "", fmt.Errorf("an entry at %s cannot be read: %s", rev, why(err))
 	}
 	if out == "" {
 		return "", nil
@@ -537,7 +539,7 @@ func (r *runner) entry(rev, p string) (string, error) {
 	rec := strings.TrimSuffix(out, "\x00")
 	meta, name, ok := strings.Cut(rec, "\t")
 	if !ok || strings.Contains(rec, "\x00") || name != p {
-		return "", fmt.Errorf("%s at %s is read as an entry other than itself", p, rev)
+		return "", fmt.Errorf("an entry at %s is read as an entry other than itself", rev)
 	}
 	return meta, nil
 }

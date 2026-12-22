@@ -48,7 +48,7 @@ func (r *runner) exemptRead(_ []span, head, _ string) (int, string) {
 	}
 	meta, err := r.entry(head, exemptFile)
 	if err != nil {
-		return exitError, err.Error()
+		return exitError, exemptFile + ": " + err.Error()
 	}
 	if meta == "" {
 		return exitOK, ""
@@ -91,21 +91,21 @@ type blobRead struct {
 	hits   []pieceHit
 }
 
-// readBlob streams the blob e names through go-gitrun's BlobTo, under limit (blobCap for a pushed entry, binaryCap for a binary file), and reads it in pieces against
+// readBlob streams the blob e names through go-gitrun's BlobTo, under binaryCap, and reads it in pieces against
 // each list, hashing the bytes as git does a blob, since BlobTo does not. A blob past the cap, or a read that
-// fails, is an error; place names the entry in it.
-func (r *runner) readBlob(ctx context.Context, e exemption, idLen int, ms []*matcher, place string, limit int64) (blobRead, error) {
+// fails, is an error; place names the entry in a failed read's, sized in the cap's.
+func (r *runner) readBlob(ctx context.Context, e exemption, idLen int, ms []*matcher, place, sized string) (blobRead, error) {
 	size, err := r.git.Size(ctx, r.top, e.blob)
 	if err != nil {
 		return blobRead{}, fmt.Errorf("%s: the size of its blob cannot be read: %v", place, gitrun.Bare(err))
 	}
-	if size > limit {
-		return blobRead{}, fmt.Errorf("%s: its blob is %d bytes, past the %d MiB a read of it may take, so it was not read", place, size, limit>>20)
+	if size > binaryCap {
+		return blobRead{}, fmt.Errorf("%s: its blob is %d bytes, past the %d MiB a read of it may take, so it was not read", sized, size, binaryCap>>20)
 	}
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		err := r.git.R.BlobTo(ctx, r.top, e.blob, pw, limit)
+		err := r.git.R.BlobTo(ctx, r.top, e.blob, pw, binaryCap)
 		_ = pw.CloseWithError(err)
 		done <- err
 	}()

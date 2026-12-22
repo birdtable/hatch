@@ -223,7 +223,7 @@ func (r *runner) patch(c change, paths []string, left []exemption) ([]byte, erro
 	case c.merge:
 		return r.mergePatch(c, paths, skip)
 	case len(skip) > 0:
-		return r.patchWithout(c.base, c.head, skip)
+		return wrapped(r.patchWithout(c.base, c.head, skip))
 	}
 	return wrapped(r.git.R.Patch(r.ctx, r.top, c.base, c.head))
 }
@@ -276,8 +276,13 @@ func why(err error) string {
 
 // wrapped is a patch read's answer, its error with what was read.
 func wrapped(patch []byte, err error) ([]byte, error) {
-	if err != nil {
+	// A read past the cap names no path here (none is asked alone), so it keeps go-gitrun's words; any other
+	// error can quote one the push holds.
+	if errors.Is(err, gg.ErrPastCap) {
 		return nil, fmt.Errorf("git's patch: %w", err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("git's patch: %s", why(err))
 	}
 	return patch, nil
 }

@@ -511,3 +511,57 @@ func TestAMergePathThatCannotBeAskedForIsNotPrinted(t *testing.T) {
 	code, out, errb := pushed(t, dir, ours)
 	unread(t, merge, "the merge's paths cannot be read: a path that cannot be asked for", code, out, errb)
 }
+
+// oddPath commits a file at name, holding body, through git's index alone, so that no system's file names matter,
+// and returns the commit and the tree from before it.
+func oddPath(t *testing.T, dir, name, body string) (string, string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "body"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	blob := git(t, dir, "hash-object", "-w", "body")
+	tree := git(t, dir, "write-tree")
+	git(t, dir, "-c", "core.protectNTFS=false", "update-index", "--add", "--cacheinfo", "100644,"+blob+","+name)
+	git(t, dir, "-c", "core.protectNTFS=false", "commit", "-q", "-m", "odd")
+	return git(t, dir, "rev-parse", "HEAD"), tree
+}
+
+// stopped wants a push stopped with exit 2 for a path that cannot be asked for, and the listed word in neither output.
+func stopped(t *testing.T, code int, out, errb string) {
+	t.Helper()
+	if code != 2 || !strings.Contains(errb, "a path that cannot be asked for") {
+		t.Errorf("want exit 2 for a path that cannot be asked for: exit %d\nout %s\nerr %s", code, out, errb)
+	}
+	if strings.Contains(strings.ToLower(out+errb), planted) {
+		t.Errorf("a path that is a hit was printed:\nout %s\nerr %s", out, errb)
+	}
+}
+
+// A binary file one commit adds and the next deletes, whose name git's tree read refuses, stops the push unnamed.
+//
+// What it costs when this fails: the refusal prints a name that was never published, the listed word in it.
+func TestABinaryAtAnOddPathIsNotPrinted(t *testing.T) {
+	t.Parallel()
+	dir, _ := based(t, map[string]*string{"g.txt": new("a\n")})
+	_, tree := oddPath(t, dir, planted+"\t.bin", "\x00\x01\n")
+	git(t, dir, "-c", "core.protectNTFS=false", "read-tree", tree)
+	// The removing commit writes a path too, or its binary files are never listed.
+	if err := os.WriteFile(filepath.Join(dir, "g.txt"), []byte("c\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "add", "g.txt")
+	git(t, dir, "commit", "-q", "-m", "remove")
+	code, out, errb := pushed(t, dir, "")
+	stopped(t, code, out, errb)
+}
+
+// The hooks step, which lists the net diff first, prints no name of it either.
+//
+// What it costs when this fails: the same, from the step before the ones that keep a hit's path unprinted.
+func TestAnOddPathInTheNetDiffIsNotPrinted(t *testing.T) {
+	t.Parallel()
+	dir, _ := based(t, map[string]*string{"g.txt": new("a\n")})
+	oddPath(t, dir, `a\`+planted+".txt", "b\n")
+	code, out, errb := pushed(t, dir, "")
+	stopped(t, code, out, errb)
+}

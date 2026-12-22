@@ -44,7 +44,7 @@ func (r *runner) readExemptions() ([]exemption, error) {
 	}
 	meta, err := r.entry(r.baseRef, exemptFile)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", exemptFile, err)
 	}
 	if meta == "" {
 		return nil, nil

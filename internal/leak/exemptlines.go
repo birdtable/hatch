@@ -100,7 +100,7 @@ func (r *runner) readLineEntries() ([]lineEntry, error) {
 func (r *runner) listAt(rev, where string) ([]lineEntry, error) {
 	meta, err := r.entry(rev, lineFile)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", lineFile, err)
 	}
 	if meta == "" {
 		return nil, nil
