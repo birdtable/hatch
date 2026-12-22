@@ -1,4 +1,4 @@
 kind: Added
 body: |-
-    `hatch hook arm --worktree-hatch <path>`, off by default: the armed pre-push reads the build info of the worktree's own hatch, without running it, and refuses the push when it is older than the installed hatch, missing, unreadable, another program, a replaced module or a local build. `--worktree-hatch-remedy` sets what the refusal says to do. Once a clone is armed with it on, every older worktree stops at its next push until it takes main.
+    `hatch hook arm --worktree-hatch <path>`, off by default: the armed pre-push reads the build info of the worktree's own hatch, without running it, and refuses the push when it is older than the installed hatch, missing, unreadable, another program, a replaced module or a local build. `--worktree-hatch-remedy` sets what the refusal says to do. It needs a pre-push that starts the installed hatch (`"$d/hatch" hook pre-push`, `d` the hook's own folder), not `go tool` or the library shim, and a pinned hatch from v0.23.0 on. With such a hook, once a clone is armed with it on, every older worktree stops at its next push until it takes main.
 time: 2026-12-22T07:45:00+00:00

@@ -547,12 +547,9 @@ func (h *hook) prePush(ctx context.Context, stdin io.Reader) int {
 			p.away = []string{strings.TrimSpace(head)}
 		}
 	}
-	// The built-in check runs this hatch alone, so no task of it runs a hatch of the worktree's.
-	if !h.c.builtin {
-		if err := h.oldWorktreeHatch(ctx); err != nil {
-			say(h.stderr, "hatch hook pre-push: refused: %v\n", err)
-			return exitRefused
-		}
+	if err := h.oldWorktreeHatch(ctx); err != nil {
+		say(h.stderr, "hatch hook pre-push: refused: %v\n", err)
+		return exitRefused
 	}
 	if p.here {
 		env, err := h.goBuild(ctx, h.top, h.env)

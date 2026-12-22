@@ -114,7 +114,9 @@ the folder from the top of the tree: relative, clean, with / and no ..
 (default hooks). --from is the ref (default refs/remotes/origin/main).
 
 --worktree-hatch, off by default, names the hatch a worktree's own task runs, from the top of the
-worktree (.tools/bin/hatch say; where programs end in .exe, that file first). With it on, the armed
+worktree (.tools/bin/hatch say; where programs end in .exe, that file first). It needs a pre-push that starts the installed hatch (exec "$d/hatch" hook pre-push, where d is the
+hook's own folder), not go tool or the library shim: with it on, any other hatch refuses the push.
+arm refuses the flag for an installed hatch from before v0.23.0. With it on, the armed
 pre-push reads that program's build info, without running it, before any task, and refuses the push
 unless it is github.com/birdtable/hatch at a release no older than the hatch that checks the push; a
 local build names no version and is refused. The installed hatch must name one, so arm refuses the
@@ -610,28 +612,22 @@ func (a *arming) arm(ctx context.Context, values []string, files []hookFile) int
 			return a.refuse("core.hooksPath is already %q, not %s or %s: arm replaces those alone and never another value; a person looks at it first", v, a.folder, filepath.ToSlash(a.installed))
 		}
 	}
-	// An arm with no --worktree-hatch keeps the last one: a hook arms again by itself when main moves.
-	var setting worktreeHatch
-	if a.worktree != nil {
-		setting = *a.worktree
-	} else {
-		var err error
-		if setting, err = readWorktreeHatch(a.installed); err != nil {
-			return a.refuse("%v", err)
-		}
-		if a.remedy != "" {
-			if setting.path == "" {
-				return a.refuse("--worktree-hatch-remedy goes with --worktree-hatch <path>, and none is recorded")
-			}
-			setting.remedy = a.remedy
-		}
-	}
 	built, err := a.buildFiles(ctx)
 	if err != nil {
 		return a.refuse("the hatch of %s cannot be built, so nothing is installed: %v", a.from, err)
 	}
-	if setting.path != "" && !versioned(built) {
-		return a.refuse("the hatch of %s names no version, so no worktree hatch can be held to it, and nothing is installed: --worktree-hatch needs a pinned release", a.from)
+	// Read after the build, which can take minutes, so another arm's setting is not put back over.
+	setting, err := a.setting()
+	if err != nil {
+		return a.refuse("%v", err)
+	}
+	if setting.path != "" {
+		if isShim(files) {
+			return a.refuse("%s's pre-push is the library shim, which runs the checkout's own pin, so no worktree hatch can be held to another, and nothing is installed (--worktree-hatch \"\" turns the setting off)", a.from)
+		}
+		if why := tooOld(builtVersion(built)); why != "" {
+			return a.refuse("the hatch of %s %s, so it cannot hold a worktree's hatch to anything, and nothing is installed: --worktree-hatch needs a pinned release from %s on", a.from, why, worktreeSince)
+		}
 	}
 	built = append(built, hookFile{name: fromName, body: []byte(a.commit + "\n")})
 	if a.version != "" {
@@ -649,6 +645,23 @@ func (a *arming) arm(ctx context.Context, values []string, files []hookFile) int
 		}
 	}
 	return say(a.stdout, "hatch hook arm: armed: %s/ of %s installed in %s, which this clone and its worktrees run; no branch's own hooks run, though a library's pre-push shim runs the hatch the checkout's tools/hatch.mod pins and refuses one that is not origin/main's unless it upgrades hatch to a newer release the public checksum database vouches for (hatch hook armed proves it)\n", a.folder, a.from, filepath.ToSlash(a.installed))
+}
+
+// setting is the worktree hatch setting this arm records: what --worktree-hatch gave, or the one the install holds,
+// which a hook that arms again by itself keeps.
+func (a *arming) setting() (worktreeHatch, error) {
+	if a.worktree != nil {
+		return *a.worktree, nil
+	}
+	setting, err := readWorktreeHatch(a.installed)
+	if err != nil || a.remedy == "" {
+		return setting, err
+	}
+	if setting.path == "" {
+		return setting, errors.New("--worktree-hatch-remedy goes with --worktree-hatch <path>, and none is recorded")
+	}
+	setting.remedy = a.remedy
+	return setting, nil
 }
 
 // install writes files into a fresh folder beside the install and swaps it
@@ -818,7 +831,17 @@ func (a *arming) armed(values []string, files []hookFile) int {
 		return a.refuse("%v", err)
 	}
 	if held.path != "" {
-		say(a.stdout, "hatch hook armed: pre-push refuses a worktree whose %s is older than the hatch that runs it; it then says: %s\n", held.path, held.remedy)
+		if isShim(files) {
+			return no("%s's pre-push is the library shim, which does not look at the worktree hatch setting: hatch hook arm --worktree-hatch \"\" turns it off", a.from)
+		}
+		bi, err := readBuild(filepath.Join(a.installed, binaryName()))
+		if err != nil {
+			return no("the installed hatch cannot be read, so the worktree hatch setting is not checked: run hatch hook arm")
+		}
+		if why := tooOld(bi.Main.Version); why != "" {
+			return no("the installed hatch %s, so the worktree hatch setting is not checked: pin a release from %s on and run hatch hook arm", why, worktreeSince)
+		}
+		say(a.stdout, "hatch hook armed: pre-push, when it is the installed hatch, refuses a worktree whose %s is older than that; it then says: %s\n", held.path, held.remedy)
 	}
 	return say(a.stdout, "hatch hook armed: armed: %s/ of %s is what this clone runs, from %s; %s; a library's pre-push shim runs the hatch its tools/hatch.mod pins, and refuses a pin or sum that is not origin/main's unless it upgrades hatch to a newer release the public checksum database vouches for\n", a.folder, a.from, at, a.named())
 }
