@@ -40,7 +40,7 @@ const (
 const usage = `usage: hatch start --runs <n> --best-max <duration> [--timeout <duration>] -- <program> [args...]
 
 Runs the program n times, one after another, and holds the best of the runs to a limit. A run is
-timed from before the program is started until it has exited and what it left running is ended. The
+timed from before the program is started until it has exited and what it left running is killed. The
 page cache is not dropped between runs, so no run is a cold start.
 
   --runs      how many times the program is run, 1 or more
