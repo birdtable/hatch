@@ -1,0 +1,3 @@
+kind: Security
+body: hatch leak's public-text and names steps read each commit of the pushed range, not only its net diff, so a line or path one commit adds and a later commit of the same push removes is refused, naming the commit. The commits read are those neither the ref's sha on the remote nor the base ref reaches. A push that passed before can now be refused.
+time: 2026-12-22T03:00:00.000000+00:00
