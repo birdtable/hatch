@@ -141,6 +141,10 @@ func (h *hook) oldWorktreeHatch(ctx context.Context) error {
 	if !isRunning(filepath.Join(installed, binaryName())) {
 		return errors.New("with a worktree hatch set, the push is checked by the hatch installed beside the hook alone, and this is not it: the ref's pre-push must start that one, as hatch's own hooks/pre-push does")
 	}
+	// The built-in check runs this hatch alone, so no task of it runs a hatch of the worktree's to look at.
+	if h.c.builtin {
+		return nil
+	}
 	armed := selfVersion()
 	if armed == "" {
 		return errors.New("the hatch running this check names no version, so no worktree hatch can be held to it: arm with a release")

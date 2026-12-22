@@ -263,3 +263,20 @@ func gitPush(t *testing.T, top, remote string) (int, string) {
 	must(t, err)
 	return res.Code, string(res.Stdout) + string(res.Stderr)
 }
+
+// With the setting on, a built-in line too is checked by the installed hatch alone, so a line that starts another
+// one shows at its first push.
+//
+// What it costs when this fails: a ref whose hook starts a pin of the checkout is armed with the setting and never
+// refused.
+func TestABuiltInLineTooIsCheckedByTheInstalledHatchAlone(t *testing.T) { //nolint:paralleltest // standinCheck swaps the package's selfCheck
+	tr, head := shimTree(t, standinCfg{}, releasePin)
+	standinCheck(t, tr, time.Minute)
+	if code, out := shimPush(t, tr, head); code != 0 || len(tr.calls(t)) != 3 {
+		t.Fatalf("the setting off: exit %d\n%s", code, out)
+	}
+	put(t, tr.top, ".git/"+installName+"/"+worktreeName, ".tools/bin/hatch\ntake main\n")
+	if code, out := shimPush(t, tr, head); code != exitRefused || len(tr.calls(t)) != 3 || !strings.Contains(out, "installed beside the hook alone") {
+		t.Fatalf("another program than the installed hatch: exit %d\n%s", code, out)
+	}
+}
