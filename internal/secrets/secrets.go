@@ -99,7 +99,7 @@ caller's line cannot widen the scan.
 --all       scan the whole history of every ref
 --range     scan only the commits of <base>..<head>, and be red unless gitleaks scanned as many commits as
             git counts in it (a commit that adds no text is in neither count; a merge is, by its diff
-             against its first parent; the paths of a merge are those where its file differs from
+            against its first parent; the paths of a merge are those where its file differs from
             every parent's, as git's combined diff gives them). The rules are read from <base>, the
             left end, so it must be a commit already reviewed, never the branch's own last push
 --ref       scan only the commits reachable from <ref> (a ref or a sha), every root included, under the
