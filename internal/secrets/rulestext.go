@@ -1,12 +1,14 @@
 package secrets
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -123,8 +125,38 @@ func (r rulesScan) write(ctx context.Context, dir string, blobs []rulesChange) (
 			return nil, "a copy of the pushed rules cannot be made: " + gitrun.Bare(err).Error()
 		}
 		lines[name] = add
+		if err := writeRulesPieces(dir, len(seen), []byte(body)); err != nil {
+			return nil, "a copy of the pushed rules cannot be made: " + gitrun.Bare(err).Error()
+		}
 	}
 	return lines, ""
+}
+
+// writeRulesPieces writes a body longer than one chunk as overlapping pieces too, beside the whole, each starting at a
+// line's start. A line longer than a piece is cut inside, and each piece of it is placed at that line.
+func writeRulesPieces(dir string, n int, body []byte) error {
+	if len(body) <= oneChunk {
+		return nil
+	}
+	starts, parts := pieces(body, pieceLength)
+	for i, part := range parts {
+		name := fmt.Sprintf("rules-%d+%d+%d.txt", n, bytes.Count(body[:starts[i]], []byte("\n")), i)
+		if err := os.WriteFile(filepath.Join(dir, name), part, 0o600); err != nil {
+			return fmt.Errorf("write a piece: %w", err)
+		}
+	}
+	return nil
+}
+
+// placed is the whole copy that the file name shows, and how many of its lines come before what name holds.
+func placed(name string) (whole string, before int) {
+	stem, rest, isPiece := strings.Cut(name, "+")
+	number, _, _ := strings.Cut(rest, "+")
+	before, err := strconv.Atoi(number)
+	if !isPiece || err != nil {
+		return name, 0
+	}
+	return stem + ".txt", before
 }
 
 // finding is the part of a gitleaks JSON report that says where a match lies.
@@ -207,8 +239,35 @@ func (r rulesScan) pass(ctx context.Context, dir, config string, added map[strin
 	return ""
 }
 
+// placing is where a finding lies: whether a piece showed it, its first line in the whole file, and whether it
+// touches a line the push adds.
+type placing struct {
+	inPiece bool
+	line    int
+	added   bool
+}
+
+// place reads where f lies, or says why that cannot be told.
+func place(f finding, added map[string]map[int]bool) (placing, string) {
+	if f.StartLine < 1 || f.EndLine < f.StartLine {
+		return placing{}, "gitleaks reported a finding in the pushed " + rulesFile + " with no line, so it cannot be told from an added one"
+	}
+	name := filepath.Base(f.File)
+	whole, before := placed(name)
+	lines, known := added[whole]
+	if !known {
+		return placing{}, "gitleaks reported a finding in a file that is not one of the pushed " + rulesFile + " copies, so it cannot be told from an added line"
+	}
+	at := placing{inPiece: whole != name, line: f.StartLine + before}
+	for n := at.line; n <= f.EndLine+before; n++ {
+		at.added = at.added || lines[n]
+	}
+	return at, ""
+}
+
 // reportReason is why the JSON report at path (a file this run asked gitleaks to write, in a folder of its own) is
-// red, or "": it cannot be read, gitleaks failed with no finding, or a finding touches a line the push adds.
+// red, or "": it cannot be read, gitleaks failed with no finding, or a finding touches a line the push adds. Each such
+// finding in a whole copy is listed; a piece adds only a rule and line not listed yet.
 func reportReason(path string, code int, added map[string]map[int]bool) string {
 	raw, err := os.ReadFile(path) //nolint:gosec // G304: the path is the report this run named, in a 0700 folder it made
 	var found []finding
@@ -219,19 +278,22 @@ func reportReason(path string, code int, added map[string]map[int]bool) string {
 		return fmt.Sprintf("gitleaks exited %d over the pushed %s and reports no finding: it failed", code, rulesFile)
 	}
 	var named []string
-	for _, f := range found {
-		if f.StartLine < 1 || f.EndLine < f.StartLine {
-			return "gitleaks reported a finding in the pushed " + rulesFile + " with no line, so it cannot be told from an added one"
-		}
-		lines, known := added[filepath.Base(f.File)]
-		if !known {
-			return "gitleaks reported a finding in a file that is not one of the pushed " + rulesFile + " copies, so it cannot be told from an added line"
-		}
-		for n := f.StartLine; n <= f.EndLine; n++ {
-			if lines[n] {
-				named = append(named, fmt.Sprintf("rule %s at %s:%d", plain(f.RuleID), rulesFile, f.StartLine))
-				break
+	listed := map[string]bool{}
+	for _, inPiece := range []bool{false, true} {
+		for _, f := range found {
+			at, reason := place(f, added)
+			if reason != "" {
+				return reason
 			}
+			if at.inPiece != inPiece || !at.added {
+				continue
+			}
+			one := fmt.Sprintf("rule %s at %s:%d", plain(f.RuleID), rulesFile, at.line)
+			if inPiece && listed[one] {
+				continue
+			}
+			listed[one] = true
+			named = append(named, one)
 		}
 	}
 	if len(named) == 0 {

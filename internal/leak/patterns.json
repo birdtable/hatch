@@ -28,8 +28,9 @@
     {
       "name": "decision",
       "what": "a decision id",
-      "pattern": "\\b(?!BSD-)(?:[A-Z]{1,3}D|DL)-\\d+\\b",
-      "flags": ""
+      "pattern": "\\b(?!BSD-|CMD-)(?:[A-Z]{1,3}D|DL)-\\d+\\b|(?<!\\bGM-)(?<!\\bOC-)\\bCMD-\\d+\\b",
+      "flags": "",
+      "binaryLine": ["^(?![\\s\\S]*(?:\\b(?!BSD-|CMD-)(?:[A-Z]{1,3}D|DL)-\\d{2,}\\b|(?<!\\bGM-)(?<!\\bOC-)\\bCMD-\\d{2,}\\b))[\\s\\S]*[\\x00-\\x08\\x0e-\\x1f\\x7f\\ufffd][\\s\\S]*$"]
     },
     {
       "name": "session",
@@ -41,7 +42,8 @@
       "name": "agent",
       "what": "an agent name",
       "pattern": "(?<![-\\w])(?:platform-h[u]b|review-f[a]ble|f[a]ble-[a-z]+|files-r[e]view-\\d+|(?:process|files|console|ci)-(?:lead|review|lander|\\d+)|L-[a-z]+-\\d+|W-\\d+|L-(?:h[e]avy|pr[o]ver|sp[a]re))\\b",
-      "flags": ""
+      "flags": "",
+      "binaryLine": ["^(?![\\s\\S]*(?:(?<![-\\w])(?:platform-h[u]b|review-f[a]ble|f[a]ble-[a-z]+|files-r[e]view-\\d+|(?:process|files|console|ci)-(?:lead|review|lander|\\d+)|L-[a-z]+-\\d+|L-(?:h[e]avy|pr[o]ver|sp[a]re))\\b))[\\s\\S]*[\\x00-\\x08\\x0e-\\x1f\\x7f\\ufffd][\\s\\S]*$"]
     },
     {
       "name": "private",
@@ -61,14 +63,14 @@
       "what": "a milestone id",
       "pattern": "\\bG\\d+\\b",
       "flags": "",
-      "allow": ["^G(?:[1-6]\\d\\d|70\\d)$"],
+      "allow": ["^G[1-7]\\d\\d$"],
       "allowLine": ["^\\S+ v\\S+(?:/go\\.mod)? h1:[A-Za-z0-9+/]{43}=$"],
       "binaryLine": ["^[\\s\\S]*[\\x00-\\x08\\x0e-\\x1f\\x7f\\ufffd][\\s\\S]*$"]
     },
     {
       "name": "bare-decision",
       "what": "a bare decision id",
-      "pattern": "\\bD\\d+\\b",
+      "pattern": "(?<!\\bU\\+)\\bD\\d+\\b",
       "flags": "",
       "allowLine": ["^\\S+ v\\S+(?:/go\\.mod)? h1:[A-Za-z0-9+/]{43}=$"],
       "binaryLine": ["^[\\s\\S]*[\\x00-\\x08\\x0e-\\x1f\\x7f\\ufffd][\\s\\S]*$"]

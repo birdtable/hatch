@@ -4,7 +4,10 @@
 // asked and found nothing. A run that names no mode is a usage error. Beside
 // the patches, the stored text of every commit of the scope, and of each
 // annotated tag named with --tag, or under --all named by a ref, is scanned as
-// files (objects.go).
+// files (objects.go). A long commit or tag text, or pushed rules file, is also
+// scanned in overlapping pieces. They do not cover every match: one longer than
+// what two pieces share, or an encoded text on one line longer than that, may
+// be looked for in the whole text only.
 //
 // Built on: the standard library, internal/gitrun (each git call but the
 // three scope reads in its legacy.go, through go-gitrun's verbs) and go-proc's

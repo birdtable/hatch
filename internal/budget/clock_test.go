@@ -41,9 +41,10 @@ func TestACommandThatSaysItWaitsIsNotHungWhileItDoes(t *testing.T) {
 //
 // What it costs when this fails: a tier that hangs after its slot is taken runs for ever and holds the slot.
 func TestAHangAfterTheWaitIsStillCaught(t *testing.T) {
-	quickClock(t, 800*time.Millisecond)
+	// The guard counts the command's start too, so the limit leaves it the room the test above gives.
+	quickClock(t, 4*time.Second)
 	code, _, errb := judgeCPUAt(t, onCPUsLoad(7.5, 15), "burn-under", helper("waits", "slot-holder", "1000", "60000"))
-	if code != exitFailed || !strings.Contains(errb, "hung: still running at 800ms") ||
+	if code != exitFailed || !strings.Contains(errb, "hung: still running at 4s") ||
 		!strings.Contains(errb, "of waiting for slot-holder was not counted") {
 		t.Fatalf("code %d, want %d with the hang and the wait named\nstderr: %s", code, exitFailed, errb)
 	}
@@ -55,8 +56,9 @@ func TestAHangAfterTheWaitIsStillCaught(t *testing.T) {
 // What it costs when this fails: the wait that never ends is either killed as hung, which the guard leaves to the
 // waiter, or passes with nothing said about the guard it turned off.
 func TestAWaitWithNoGoTurnsTheHangGuardOffAndSaysSo(t *testing.T) {
-	quickClock(t, 600*time.Millisecond)
-	code, out, errb := judgeCPUAt(t, onCPUsLoad(7.5, 15), "burn-under", helper("waits", "queue", "1500", "0", "nogo"))
+	// The wait is longer than the limit, so the run passes only with the guard off.
+	quickClock(t, 4*time.Second)
+	code, out, errb := judgeCPUAt(t, onCPUsLoad(7.5, 15), "burn-under", helper("waits", "queue", "5000", "0", "nogo"))
 	if code != exitDone || errb != "" || !strings.Contains(out, " for queue, and the command ended with no go: its hang guard did not run from that wait on\n") {
 		t.Fatalf("code %d\nstdout: %s\nstderr: %s", code, out, errb)
 	}
