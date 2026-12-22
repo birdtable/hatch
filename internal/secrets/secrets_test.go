@@ -33,6 +33,9 @@ func TestMain(m *testing.M) {
 	if strings.TrimSuffix(filepath.Base(os.Args[0]), filepath.Ext(os.Args[0])) == wrapName {
 		os.Exit(wrapGit(os.Args[1:]))
 	}
+	if len(os.Args) == 3 && os.Args[1] == copyName {
+		os.Exit(copySelf(os.Args[2]))
+	}
 	// "dir" is the run over the commit and tag objects, which the stand-in finds nothing in, and says how much it read.
 	if len(os.Args) > 1 && os.Args[1] == "dir" {
 		for i, a := range os.Args {
