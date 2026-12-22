@@ -1,3 +1,0 @@
-kind: Security
-body: "`hatch leak` reads word edges as the shared check does, so an id or a listed name beside a letter outside ASCII is found."
-time: 2026-12-22T11:40:00Z
