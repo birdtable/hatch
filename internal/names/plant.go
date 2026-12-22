@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/birdtable/hatch/internal/commithead"
 )
 
 // ErrPlant is a proof that failed: the scan could not find a name planted for
@@ -51,6 +53,7 @@ func prove() error {
 		{"tree, glued", taken{tree: true, paths: []string{"a.txt"}, files: map[string][]byte{"a.txt": []byte("x" + w + "y\n")}}, kindContent},
 		{"path", taken{tree: true, paths: []string{"dir/" + w + ".txt"}}, kindPath},
 		{"branch", taken{branch: "feature-" + w}, kindBranch},
+		{"header", taken{commits: []commit{{id: "0123456789abcdef", headers: []commithead.Header{{Name: "mergetag", Number: 3, Text: "mergetag " + w}}}}}, kindHeader},
 		{"message", taken{commits: []commit{{id: "0123456789abcdef", message: "subject\n\nbody " + w + "\n"}}}, kindMessage},
 		{"added line", taken{commits: []commit{{id: "0123456789abcdef", patch: patchOf("b.txt", "+"+w)}}}, kindAdded},
 		{"added path", taken{commits: []commit{{id: "0123456789abcdef", patch: patchOf(w+".txt", "+clean")}}}, kindAddedPath},

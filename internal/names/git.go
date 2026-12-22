@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	gg "github.com/birdtable/go-gitrun/gitrun"
+	"github.com/birdtable/hatch/internal/commithead"
 	"github.com/birdtable/hatch/internal/gitrun"
 )
 
@@ -155,6 +156,13 @@ func (s scanner) past(ctx context.Context, dir, base string) ([]commit, []string
 		}
 		commits = append(commits, commit{id: e.ID, author: e.Author.Email, committer: e.Committer.Email, message: e.Message})
 		ids = append(ids, e.ID)
+	}
+	objs, err := s.git.Objects(ctx, dir, "commit", ids)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the commits: %w", err)
+	}
+	for i := range commits {
+		commits[i].headers = commithead.Of(objs[i])
 	}
 	changes, err := s.git.R.Changes(ctx, dir, ids)
 	if err != nil {

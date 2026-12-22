@@ -4,6 +4,8 @@ import (
 	"encoding/hex"
 	"strings"
 	"testing"
+
+	"github.com/birdtable/hatch/internal/commithead"
 )
 
 // block is an armoured signature of kind around lines, made up.
@@ -108,7 +110,7 @@ func TestASignatureBlockIsWholeAndAlone(t *testing.T) {
 		if got := tagSignature("a release\n" + c.text + "\n"); len(got) != c.want {
 			t.Errorf("a tag, %s: %d base64 lines, want %d", name, len(got), c.want)
 		}
-		if got := headerSignature(header{name: "gpgsig", text: "gpgsig " + c.text + "\n"}); len(got) != c.want {
+		if got := headerSignature(commithead.Header{Name: "gpgsig", Text: "gpgsig " + c.text + "\n"}); len(got) != c.want {
 			t.Errorf("a gpgsig, %s: %d base64 lines, want %d", name, len(got), c.want)
 		}
 	}
