@@ -1,0 +1,3 @@
+kind: Fixed
+body: "`hatch leak` reads one long unbroken line, base64 say, in time that grows with its length and not its square: the shared email pattern takes at most 8 characters before the @, with the same hits."
+time: 2026-12-22T14:30:00Z

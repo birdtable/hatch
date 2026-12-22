@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // span is one word of a text, folded, and the bytes it lies on.
@@ -58,6 +59,46 @@ func parts(text string, start, end int) []span {
 	return out
 }
 
+// turns is each of runs cut where its script turns, before a letter of another script than the letter before it, and
+// whether any was cut. A mark, a digit and a letter that no one script owns stay with what is before them. It is a
+// reading beside words', never in its place: a name that mixes scripts is one run there.
+func turns(text string, runs []span) (segs []span, turned bool) {
+	add := func(s, e int) { segs = append(segs, span{strings.ToLower(text[s:e]), s, e}) }
+	for _, run := range runs {
+		from := run.start
+		var last *unicode.RangeTable
+		for i, r := range text[run.start:run.end] {
+			now := scriptOf(r, last)
+			if now == nil {
+				continue
+			}
+			if last != nil && now != last {
+				add(from, run.start+i)
+				from, turned = run.start+i, true
+			}
+			last = now
+		}
+		add(from, run.end)
+	}
+	return segs, turned
+}
+
+// scriptOf is the script of the letter r, or nil when r is no letter or no one script owns it. likely is tried first.
+func scriptOf(r rune, likely *unicode.RangeTable) *unicode.RangeTable {
+	switch {
+	case !unicode.IsLetter(r) || unicode.In(r, unicode.Common, unicode.Inherited):
+		return nil
+	case likely != nil && unicode.Is(likely, r):
+		return likely
+	}
+	for _, t := range unicode.Scripts {
+		if unicode.Is(t, r) {
+			return t
+		}
+	}
+	return nil
+}
+
 // hit is one name of the list in a text: the bytes it lies on, and the what
 // of each row that carries it.
 type hit struct {
@@ -71,6 +112,9 @@ const maxWindows = 1 << 16
 
 // hits is every name of the list in text, each place once, in order. It is
 // the union of two rules, so a name either finds is found:
+//
+// Where a run's script turns, the pieces (turns) are read once more by the same rules, so a name written right against
+// a letter of another script is found.
 //
 // Every row is looked for as a run of 1 to MaxRun words, hashed joined by
 // one space, and as a whole run of letters, marks and digits whatever its
@@ -88,21 +132,21 @@ func (l *List) hits(text string) []hit {
 			out = append(out, hit{start, end, whatsOf(rows)})
 		}
 	}
-	for i := range ps {
-		var run strings.Builder
-		for k := 0; k < MaxRun && i+k < len(ps); k++ {
-			if k > 0 {
-				run.WriteByte(' ')
-			}
-			run.WriteString(ps[i+k].word)
-			add(ps[i].start, ps[i+k].end, l.find(run.String()))
-		}
-	}
+	l.runs(ps, add)
 	for _, w := range wholes {
 		add(w.start, w.end, l.find(w.word))
 		add(w.start, w.end, l.inside(w.word))
 	}
 	l.hyphens(text, wholes, add)
+	if segs, turned := turns(text, wholes); turned {
+		var cut []span
+		for _, s := range segs {
+			cut = append(cut, parts(text, s.start, s.end)...)
+			add(s.start, s.end, l.find(s.word))
+		}
+		l.runs(cut, add)
+		l.hyphens(text, segs, add)
+	}
 	slices.SortFunc(out, func(a, b hit) int { return cmp.Or(cmp.Compare(a.start, b.start), cmp.Compare(a.end, b.end)) })
 	var merged []hit
 	for _, h := range out {
@@ -117,6 +161,20 @@ func (l *List) hits(text string) []hit {
 		merged = append(merged, h)
 	}
 	return merged
+}
+
+// runs gives add each run of 1 to MaxRun words of ps, joined by one space, that the list holds.
+func (l *List) runs(ps []span, add func(start, end int, rows []row)) {
+	for i := range ps {
+		var run strings.Builder
+		for k := 0; k < MaxRun && i+k < len(ps); k++ {
+			if k > 0 {
+				run.WriteByte(' ')
+			}
+			run.WriteString(ps[i+k].word)
+			add(ps[i].start, ps[i+k].end, l.find(run.String()))
+		}
+	}
 }
 
 // inside is the rows the letter-count rule finds in word, a folded run of
