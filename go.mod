@@ -7,7 +7,7 @@ toolchain go1.27.5
 require (
 	github.com/birdtable/go-files v0.32.2
 	github.com/birdtable/go-gitrun v0.9.1
-	github.com/birdtable/go-proc v0.33.0
+	github.com/birdtable/go-proc v0.44.0
 	github.com/birdtable/go-testkit/taskfile v0.1.1
 	github.com/dlclark/regexp2 v1.12.0
 	go.yaml.in/yaml/v3 v3.0.6

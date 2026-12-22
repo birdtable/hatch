@@ -103,7 +103,7 @@ hatch's direct requirements:
 
 Tests run on CI on Linux and Windows (amd64) and macOS (arm64). hatch builds and vets, but isn't tested, on Linux and Windows arm64 and macOS amd64.
 
-Windows has no load average, so `hatch budget` reports the load as unknown and judges a tier strictly there.
+Windows has no load average, so `hatch budget` reports it as unknown there, and forgives an overrun by the share of the CPUs that were busy only when the caller passes `--busy-share`.
 
 ## Compared with
 

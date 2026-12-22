@@ -1,3 +1,0 @@
-kind: Security
-body: "hatch names reads every header of a commit past its tree and parents, the author and committer among them. A commit whose author or committer line holds a listed name is now red, and the exceptions file does not cover it: change the identity of the commit, or take the name off the list."
-time: 2026-12-22T11:20:00Z

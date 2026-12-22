@@ -66,7 +66,8 @@ const rowExpr = `^(?P<id>[a-z-]+): (?P<limit>[0-9]+)$`
 
 // held holds a tier to its budget in budgets.yaml: the elapsed seconds since start, judged by hatch budget.
 // A pre-commit or pre-push over its budget passes when the 1-minute load sampled as the tier started, load, is
-// above 15; the release tier is held at any load. On a host of the kind budgets.yaml
+// above 15, or, on Windows, which keeps no load average, when more than 0.9 of the CPUs were busy as it
+// started; the release tier is held at any load. On a host of the kind budgets.yaml
 // names the budget is the tier's; on a release session it is the tier's -session row where there is one; on
 // any other host, and on a hosted runner (GITHUB_ACTIONS set, whatever its kind), none applies.
 func held(ctx context.Context, tier, since, load string, stdout, stderr io.Writer) int {
@@ -98,19 +99,32 @@ func held(ctx context.Context, tier, since, load string, stdout, stderr io.Write
 	args := []string{"--budgets", "budgets.yaml", "--row", rowExpr, "--tier", id, "--since", since}
 	if tier != "release" {
 		args = append(args, "--window", "1", "--limit", "15", "--loaded-when", "before",
-			"--noun", "the tier", "--excused", "load, not the code")
-		if load != "" {
+			"--noun", "the tier", "--excused", "load, not the code", "--busy-share", "0.9")
+		switch {
+		case strings.Contains(load, "/"):
+			args = append(args, "--busy-before", load)
+		case load != "":
 			args = append(args, "--load-before", load)
 		}
 	}
 	return budget.Run(ctx, args, time.Now(), budget.HostLoad, stdout, stderr)
 }
 
-// currentLoad is the machine's 1-minute load average as a number to print, and "" where the host keeps none
-// the budget reads: the shell read /proc/loadavg on Linux and sysctl on macOS, and no other system.
+// currentLoad is what the budget is told of the machine before a tier: the 1-minute load average on Linux and
+// macOS, the busy CPUs as busy/CPUs on Windows, which keeps none, and "" on another system or where the
+// read fails.
 func currentLoad(ctx context.Context) string {
 	_, system, err := hostKind(ctx)
-	if err != nil || (system != "linux" && system != "darwin") {
+	switch {
+	case err != nil:
+		return ""
+	case system == "windows":
+		s, err := budget.BusySample(ctx)
+		if err != nil {
+			return ""
+		}
+		return s
+	case system != "linux" && system != "darwin":
 		return ""
 	}
 	l, _, err := budget.HostLoad(ctx, 1)

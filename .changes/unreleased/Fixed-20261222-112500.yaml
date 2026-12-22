@@ -1,3 +1,0 @@
-kind: Fixed
-body: "hatch secrets no longer refuses a pushed rules file when a path allow-list matches the name of its copy."
-time: 2026-12-22T11:25:00Z
