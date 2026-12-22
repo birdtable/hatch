@@ -61,7 +61,7 @@ func (a *arming) newerInstall() string {
 
 // reserved is whether name is a file the install keeps for the build, which a hooks folder may not hold.
 func reserved(name string) bool {
-	return name == binaryName() || name == shaName || name == pinName || name == fromName || name == versionName || name == "hatch"
+	return name == binaryName() || name == shaName || name == pinName || name == fromName || name == versionName || name == worktreeName || name == "hatch"
 }
 
 // buildFiles returns the two files the install keeps beside the hooks: the hatch the ref's commit gives, by the

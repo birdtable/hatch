@@ -2,6 +2,7 @@ package hook
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -28,6 +29,11 @@ const zero = "0000000000000000000000000000000000000000"
 // TestMain makes the test binary the stand-in task when its first argument is
 // standin-task, as a hook runs it.
 func TestMain(m *testing.M) {
+	// A test that goes through git installs this binary as the armed hatch, and its hook starts it as hatch.
+	if len(os.Args) > 1 && os.Args[1] == "hook" {
+		selfVersion = func() string { return "v0.99.0" }
+		os.Exit(Run(context.Background(), ".", os.Environ(), os.Args[2:], os.Stdin, os.Stdout, os.Stderr)) //nolint:forbidigo // here the test binary is the program
+	}
 	if len(os.Args) > 2 && os.Args[1] == "standin-task" {
 		os.Exit(standin(os.Args[2], os.Args[3:]))
 	}
