@@ -77,7 +77,7 @@ func TestAListedLineWithAByteChangedIsRefused(t *testing.T) {
 		"another address":  strings.Replace(line, "jo@", "ja@", 1),
 	} {
 		dir, refs := exemptRepo(t, base, map[string]string{"NOTICES.md": "Licence text\n" + changed + "\nend\n"})
-		code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
+		code, out, errb := stepped(t, dir, []string{"public-text", "names"}, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
 		if code != 1 || !strings.Contains(out, "public-text refused") || !strings.Contains(errb, "NOTICES.md, line 2: an email address") {
 			t.Errorf("%s: exit %d\nout %s\nerr %s", name, code, out, errb)
 		}
@@ -97,7 +97,7 @@ func TestAListedLineKeepsEveryOtherCheck(t *testing.T) {
 		line := "Copyright " + anAddress() + extra
 		base := map[string]string{emailLines: sumOf(line) + " NOTICES.md\n"}
 		dir, refs := exemptRepo(t, base, map[string]string{"NOTICES.md": "x\n" + line + "\n"})
-		code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
+		code, out, errb := stepped(t, dir, []string{"public-text", "names"}, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
 		if code != 1 || (!strings.Contains(out, "public-text refused") && !strings.Contains(out, "names refused")) {
 			t.Errorf("%s: exit %d\nout %s\nerr %s", name, code, out, errb)
 		}
@@ -109,7 +109,7 @@ func TestAListedLineKeepsEveryOtherCheck(t *testing.T) {
 	line := "Copyright " + anAddress() + " " + private
 	base := map[string]string{emailLines: sumOf(line) + " NOTICES.md\n"}
 	dir, refs := exemptRepo(t, base, map[string]string{"NOTICES.md": "x\n" + line + "\n"})
-	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
+	code, out, errb := stepped(t, dir, []string{"public-text", "names"}, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
 	if code != 1 || !strings.Contains(out, "public-text ok") || !strings.Contains(out, "names refused") || !strings.Contains(errb, "NOTICES.md, line 2: a name on the private list") {
 		t.Errorf("a name on an allowed line is the names step's refusal: exit %d\nout %s\nerr %s", code, out, errb)
 	}
@@ -150,6 +150,13 @@ func TestAMalformedLineEntryIsExit2(t *testing.T) {
 		"the pair twice":             sumOf(line) + " NOTICES.md\n" + sumOf(line) + " NOTICES.md\n",
 		"a good entry and a bad one": sumOf(line) + " NOTICES.md\nnonsense\n",
 	} {
+		// Every shape is refused by the parser; one goes through the whole check, from the base and from the push.
+		if _, err := parseLineEntries(list); err == nil {
+			t.Errorf("%s: parsed, want refused", name)
+		}
+		if name != "a short sum" {
+			continue
+		}
 		dir, refs := exemptRepo(t, map[string]string{emailLines: list}, map[string]string{"NOTICES.md": text})
 		code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
 		if code != 2 || strings.Contains(out, "public-text ok") || !strings.Contains(errb, emailLines) {

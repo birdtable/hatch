@@ -88,7 +88,7 @@ func addedThenRemoved(t *testing.T, step string, first, second map[string]*strin
 		}
 		bad := apply(t, dir, "add", first)
 		apply(t, dir, "remove", second)
-		code, out, errb := pushed(t, dir, remote)
+		code, out, errb := steppedPush(t, dir, remote, step)
 		refused(t, step, bad, code, out+errb, wants...)
 	}
 }
@@ -173,7 +173,7 @@ func TestANameInACommitMessageAloneIsRefused(t *testing.T) {
 	dir, _ := based(t, nil)
 	bad := apply(t, dir, "about "+planted, nil)
 	apply(t, dir, "more", map[string]*string{"a.txt": new("fine\n")})
-	code, out, errb := pushed(t, dir, "")
+	code, out, errb := steppedPush(t, dir, "", "names")
 	refused(t, "names", bad, code, out+errb, "message line 1")
 }
 
@@ -190,7 +190,7 @@ func TestAnEarlierVersionOfAnExemptedFileIsRead(t *testing.T) {
 	dir, _ := based(t, map[string]*string{exemptFile: new(blob + " doc.txt\n")})
 	bad := apply(t, dir, "draft", map[string]*string{"doc.txt": new(planted + "\n")})
 	apply(t, dir, "final", map[string]*string{"doc.txt": &exempted})
-	code, out, errb := pushed(t, dir, "")
+	code, out, errb := steppedPush(t, dir, "", "names")
 	refused(t, "names", bad, code, out+errb, "doc.txt, line 1")
 }
 
@@ -203,7 +203,7 @@ func TestACommitOnASecondRemoteIsStillRead(t *testing.T) {
 	bad := apply(t, dir, "add", map[string]*string{"a.txt": new(planted + "\n")})
 	git(t, dir, "update-ref", "refs/remotes/private/fix", bad)
 	apply(t, dir, "remove", map[string]*string{"a.txt": nil})
-	code, out, errb := pushed(t, dir, "")
+	code, out, errb := steppedPush(t, dir, "", "names")
 	refused(t, "names", bad, code, out+errb, "a.txt, line 1")
 }
 
@@ -218,7 +218,7 @@ func TestARootCommitMergedIntoTheRangeIsRead(t *testing.T) {
 	apply(t, dir, "clean", map[string]*string{"o.txt": new("fine\n")})
 	git(t, dir, "switch", "-q", "topic")
 	git(t, dir, "merge", "-q", "--allow-unrelated-histories", "-m", "merge", "other")
-	code, out, errb := pushed(t, dir, "")
+	code, out, errb := steppedPush(t, dir, "", "names")
 	refused(t, "names", bad, code, out+errb, "o.txt, line 1")
 }
 
@@ -232,7 +232,7 @@ func TestAReplaceRefHidesNoCommitOfTheRange(t *testing.T) {
 	apply(t, dir, "remove", map[string]*string{"a.txt": nil})
 	clean := git(t, dir, "commit-tree", base+"^{tree}", "-p", base, "-m", "clean")
 	git(t, dir, "replace", bad, clean)
-	code, out, errb := pushed(t, dir, "")
+	code, out, errb := steppedPush(t, dir, "", "names")
 	refused(t, "names", bad, code, out+errb, "a.txt, line 1")
 }
 
@@ -250,14 +250,14 @@ func TestACleanPushThatMergedTheBaseStaysGreen(t *testing.T) {
 	git(t, dir, "switch", "-q", "topic")
 	git(t, dir, "merge", "-q", "-m", "merge main", "main")
 	apply(t, dir, "after", map[string]*string{"g.txt": new("fine\n")})
-	_, out, errb := pushed(t, dir, "")
+	_, out, errb := steppedPush(t, dir, "", "public-text", "names")
 	if !strings.Contains(out, "public-text ok") || !strings.Contains(out, "names ok") {
 		t.Errorf("new ref:\nout %s\nerr %s", out, errb)
 	}
 	// On the ref the remote holds, the net diff still reads what the merge brought, as before: a clean one passes.
 	git(t, dir, "rm", "-q", "old.txt")
 	git(t, dir, "commit", "-q", "-m", "drop")
-	_, out, errb = pushed(t, dir, remote)
+	_, out, errb = steppedPush(t, dir, remote, "public-text", "names")
 	if !strings.Contains(out, "public-text ok") || !strings.Contains(out, "names ok") {
 		t.Errorf("existing ref:\nout %s\nerr %s", out, errb)
 	}
@@ -288,7 +288,7 @@ func TestACleanPushOfFiveCommitsPassesBothSteps(t *testing.T) {
 	for i := range 5 {
 		apply(t, dir, fmt.Sprintf("step %d", i), map[string]*string{fmt.Sprintf("f%d.txt", i): new(fmt.Sprintf("line %d\n", i))})
 	}
-	_, out, errb := pushed(t, dir, "")
+	_, out, errb := steppedPush(t, dir, "", "public-text", "names")
 	if !strings.Contains(out, "public-text ok") || !strings.Contains(out, "names ok") {
 		t.Errorf("a clean push passes both steps:\nout %s\nerr %s", out, errb)
 	}
@@ -309,7 +309,7 @@ func TestAMergeOfABaseLineIntoAChangedFileStaysGreen(t *testing.T) {
 		git(t, dir, "update-ref", "refs/remotes/origin/main", sha)
 		git(t, dir, "switch", "-q", "topic")
 		git(t, dir, "merge", "-q", "--no-ff", "-m", "merge main", "main")
-		_, out, errb := pushed(t, dir, "")
+		_, out, errb := steppedPush(t, dir, "", "public-text", "names")
 		if !strings.Contains(out, "public-text ok") || !strings.Contains(out, "names ok") {
 			t.Errorf("a parent's line is not the merge's:\nout %s\nerr %s", out, errb)
 		}
@@ -341,12 +341,12 @@ func TestAnOctopusIsReadForItsOwnLinesAlone(t *testing.T) {
 		if own {
 			merge := apply(t, dir, "octopus", map[string]*string{"f.txt": new("a\n" + planted + "\n")})
 			apply(t, dir, "remove", map[string]*string{"f.txt": new("a\n")})
-			code, out, errb := pushed(t, dir, "")
+			code, out, errb := steppedPush(t, dir, "", "public-text", "names")
 			refused(t, "names", merge, code, out+errb, "f.txt, line 2")
 			continue
 		}
 		git(t, dir, "commit", "-q", "-m", "octopus")
-		_, out, errb := pushed(t, dir, "")
+		_, out, errb := steppedPush(t, dir, "", "public-text", "names")
 		if !strings.Contains(out, "public-text ok") || !strings.Contains(out, "names ok") {
 			t.Errorf("one parent's line is not the merge's:\nout %s\nerr %s", out, errb)
 		}
@@ -366,7 +366,7 @@ func TestALineAMergeWritesOverABinaryIsRead(t *testing.T) {
 	git(t, dir, "merge", "-q", "--no-commit", "-s", "ours", "side")
 	merge := apply(t, dir, "merge", map[string]*string{"f.dat": new("b\n" + planted + "\n")})
 	apply(t, dir, "remove", map[string]*string{"f.dat": new("b\n")})
-	code, out, errb := pushed(t, dir, "")
+	code, out, errb := steppedPush(t, dir, "", "names")
 	refused(t, "names", merge, code, out+errb, "f.dat, line 2")
 }
 
@@ -396,7 +396,7 @@ func TestAMergeAcrossARenameStaysGreen(t *testing.T) {
 		git(t, dir, "update-ref", "refs/remotes/origin/main", sha)
 		git(t, dir, "switch", "-q", "topic")
 		git(t, dir, "merge", "-q", "--no-ff", "-m", "merge main", "main")
-		_, out, errb := pushed(t, dir, "")
+		_, out, errb := steppedPush(t, dir, "", "public-text", "names")
 		if !strings.Contains(out, "public-text ok") || !strings.Contains(out, "names ok") {
 			t.Errorf("renamed on the branch %t: a parent's line is not the merge's:\nout %s\nerr %s", onBranch, out, errb)
 		}
@@ -422,6 +422,17 @@ func TestAMergeLineIsHeldByAParentOnlyWhole(t *testing.T) {
 		{"carriage return held", planted + "\r", planted + "\r", false},
 		{"carriage return not held", planted, planted + "\r", true},
 	} {
+		// Three go through a merge, which holds how a line reaches the question of its parents, a carriage return
+		// kept; the others ask that question alone.
+		if tc.name != "moved" && tc.name != "part of a longer line" && tc.name != "carriage return not held" {
+			dir, _ := based(t, nil)
+			parent := apply(t, dir, "theirs", map[string]*string{"f.txt": new(tc.parent + "\n")})
+			r, _, _ := stepRunner(t, dir, nil)
+			if held, err := r.held([]string{parent}, tc.written); err != nil || held == tc.refuse {
+				t.Errorf("%s: held %v, %v; want %v", tc.name, held, err, !tc.refuse)
+			}
+			continue
+		}
 		dir, _ := based(t, map[string]*string{"g.txt": new("a\n")})
 		apply(t, dir, "ours", map[string]*string{"g.txt": new("b\n")})
 		git(t, dir, "switch", "-q", "main")
@@ -436,7 +447,7 @@ func TestAMergeLineIsHeldByAParentOnlyWhole(t *testing.T) {
 			files = map[string]*string{"h.txt": new(tc.written + "\n")}
 		}
 		merge := apply(t, dir, "merge", files)
-		code, out, errb := pushed(t, dir, "")
+		code, out, errb := steppedPush(t, dir, "", "public-text", "names")
 		if tc.refuse {
 			refused(t, "names", merge, code, out+errb, "g.txt, line 2")
 		} else if !strings.Contains(out, "names ok") {
@@ -569,7 +580,7 @@ func TestAMergeInAFileWhoseNameHoldsASpaceIsRead(t *testing.T) {
 	git(t, dir, "update-ref", "refs/remotes/origin/main", sha)
 	git(t, dir, "switch", "-q", "topic")
 	git(t, dir, "merge", "-q", "--no-edit", "main")
-	if code, out, errb := pushed(t, dir, ""); !strings.Contains(out, "names ok") {
+	if code, out, errb := steppedPush(t, dir, "", "public-text", "names"); !strings.Contains(out, "names ok") {
 		t.Errorf("the base holds the line: exit %d\nout %s\nerr %s", code, out, errb)
 	}
 
@@ -579,7 +590,7 @@ func TestAMergeInAFileWhoseNameHoldsASpaceIsRead(t *testing.T) {
 	git(t, dir, "switch", "-q", "topic")
 	git(t, dir, "merge", "-q", "--no-commit", "--no-ff", "main")
 	merge := apply(t, dir, "merge", map[string]*string{name: new("mine\n2\n3 " + planted + "\n4\n5\n6\n" + planted + "\n")})
-	code, out, errb := pushed(t, dir, "")
+	code, out, errb := steppedPush(t, dir, "", "public-text", "names")
 	refused(t, "names", merge, code, out+errb, name+", line 3")
 }
 

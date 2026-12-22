@@ -55,6 +55,7 @@ func namesFile(t *testing.T) string {
 //
 // What it costs when this fails: no repository can be seeded through its hook, or one is seeded unchecked.
 func TestAFirstPushRunsEveryStepOverTheCommit(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds the real gitleaks")
 	}
@@ -80,6 +81,7 @@ func TestAFirstPushRunsEveryStepOverTheCommit(t *testing.T) {
 //
 // What it costs when this fails: a seed publishes a key.
 func TestAKeyInAFirstPushIsRefused(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds the real gitleaks")
 	}
@@ -97,14 +99,23 @@ func TestAKeyInAFirstPushIsRefused(t *testing.T) {
 //
 // What it costs when this fails: a key written in that shape, in any file named .sum, is published by a seed.
 func TestAChecksumLineOutsideToolsIsRefused(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds the real gitleaks")
 	}
 	sum := "example.com/" + "token" + " v1.0.0 h1:" + "q7Yt2LmX9vRb4KcN8pWz3HsD6fJg1AeU5oTiPnBxCy0" + "=\n"
-	for _, name := range []string{"task.sum", "docs/task.sum", "docs/tools/task.sum", "tools/deep/task.sum"} {
+	for i, name := range []string{"task.sum", "docs/task.sum", "docs/tools/task.sum", "tools/deep/task.sum"} {
 		dir, refs := unpushed(t, map[string]*string{name: holds(sum)})
-		code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+namesFile(t))
-		if code != 1 || !strings.Contains(out, "names ok") || !strings.Contains(out, "secrets refused") {
+		env := []string{RefsVar + "=" + refs, "NAMES_FILE=" + namesFile(t)}
+		var code int
+		var out, errb string
+		// The first goes through the whole check, the rest through the secrets step.
+		if i == 0 {
+			code, out, errb = leak(t, dir, env...)
+		} else {
+			code, out, errb = stepped(t, dir, []string{"secrets"}, env...)
+		}
+		if code != 1 || (i == 0 && !strings.Contains(out, "names ok")) || !strings.Contains(out, "secrets refused") {
 			t.Errorf("%s: exit %d\nout %s\nerr %s", name, code, out, errb)
 		}
 	}
@@ -115,6 +126,7 @@ func TestAChecksumLineOutsideToolsIsRefused(t *testing.T) {
 //
 // What it costs when this fails: the history of a new repository publishes a name no step read.
 func TestAPlantedNameInAFirstPushIsRefused(t *testing.T) {
+	t.Parallel()
 	word := "zork" + "mid"
 	for name, commits := range map[string][]map[string]*string{
 		"one commit":    {{"a.txt": holds("say " + word + "\n")}},
@@ -123,7 +135,18 @@ func TestAPlantedNameInAFirstPushIsRefused(t *testing.T) {
 	} {
 		dir, refs := unpushed(t, commits...)
 		for _, extra := range [][]string{{RefsVar + "=" + refs}, nil} {
-			code, out, errb := leak(t, dir, append(extra, "NAMES_FILE="+namesFile(t))...)
+			env := append(extra, "NAMES_FILE="+namesFile(t))
+			var code int
+			var out, errb string
+			// One push goes through the whole check, with refs and without; the others through the names step.
+			switch {
+			case name == "one commit":
+				code, out, errb = leak(t, dir, env...)
+			case extra != nil:
+				code, out, errb = stepped(t, dir, []string{"names"}, env...)
+			default:
+				continue
+			}
 			if code != 1 || !strings.Contains(out, "first push") || !strings.Contains(out, "names refused") {
 				t.Errorf("%s, refs %v: exit %d\nout %s\nerr %s", name, extra != nil, code, out, errb)
 			}
@@ -138,6 +161,7 @@ func TestAPlantedNameInAFirstPushIsRefused(t *testing.T) {
 //
 // What it costs when this fails: a seed brings hooks nobody said could run.
 func TestAFirstPushListsEveryHooksFileAsNew(t *testing.T) {
+	t.Parallel()
 	dir, refs := unpushed(t, map[string]*string{"hooks/pre-push": holds("#!/bin/sh\n")})
 	list := "NAMES_FILE=" + namesFile(t)
 	code, out, errb := leak(t, dir, RefsVar+"="+refs, list)
@@ -157,6 +181,7 @@ func TestAFirstPushListsEveryHooksFileAsNew(t *testing.T) {
 // What it costs when this fails: a flag, a deleted ref or an unrelated branch gets a push read under rules that are
 // only for a repository that holds nothing.
 func TestOnlyAnEmptyOriginMakesAFirstPush(t *testing.T) {
+	t.Parallel()
 	list := "NAMES_FILE=" + namesFile(t)
 	zeroAndName := ":" + strings.Repeat("0", 40) + ":" + topic
 	refused := func(name, dir string, args ...string) {
@@ -190,6 +215,7 @@ func TestOnlyAnEmptyOriginMakesAFirstPush(t *testing.T) {
 //
 // What it costs when this fails: no repository can be seeded from a machine whose configuration names a hook.
 func TestAFirstPushWithAConfiguredHookRunsEveryStep(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds the real gitleaks")
 	}

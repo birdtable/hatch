@@ -13,6 +13,7 @@ import (
 //
 // What it costs when this fails: the exempt read passes a hit scan refuses, or refuses a clean file.
 func TestTheMatcherFindsWhatScanFinds(t *testing.T) {
+	t.Parallel()
 	const at = "@"
 	patterns, err := loadClasses(patternsJSON)
 	if err != nil {
@@ -90,6 +91,7 @@ func TestTheMatcherFindsWhatScanFinds(t *testing.T) {
 //
 // What it costs when this fails: a read the hook's deadline should stop runs on, or ends clean with lines unread.
 func TestAScanPastItsDeadlineIsAnError(t *testing.T) {
+	t.Parallel()
 	patterns, err := loadClasses(patternsJSON)
 	if err != nil {
 		t.Fatal(err)

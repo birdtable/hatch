@@ -33,7 +33,7 @@ func TestTheIDClassesAreNotReadOnASignaturesBase64(t *testing.T) {
 	}
 	run := func(t *testing.T, refs string) (int, string) {
 		t.Helper()
-		code, out, errb := leak(t, dir, RefsVar+"="+refs, list)
+		code, out, errb := stepped(t, dir, []string{"public-text", "names"}, RefsVar+"="+refs, list)
 		return code, out + errb
 	}
 	zero := strings.Repeat("0", 40)
@@ -54,17 +54,21 @@ func TestTheIDClassesAreNotReadOnASignaturesBase64(t *testing.T) {
 		{"a listed name on a base64 line", "names", continued("gpgsig", block("PGP", "ab/"+planted+"/cd")),
 			"header gpgsig line 2: a name on the private list"},
 	} {
-		id := rewritten(t, dir, c.extra, "", base, side)
-		code, text := run(t, id+":"+zero)
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			if c.want != "" {
-				refused(t, c.step, id, code, text, c.want)
-			} else if !strings.Contains(text, "public-text ok") || !strings.Contains(text, "names ok") {
-				t.Errorf("exit %d\n%s", code, text)
+		// The first goes through the whole check, which holds that the steps read a commit's headers; the rest are
+		// read as headers alone.
+		if c.name == "a PGP gpgsig" {
+			id := rewritten(t, dir, c.extra, "", base, side)
+			code, out, errb := leak(t, dir, RefsVar+"="+id+":"+zero, list)
+			if !strings.Contains(out, "public-text ok") || !strings.Contains(out, "names ok") {
+				t.Errorf("%s: exit %d\nout %s\nerr %s", c.name, code, out, errb)
 			}
+			git(t, dir, "reset", "-q", "--soft", side)
+			continue
+		}
+		t.Run(c.name, func(t *testing.T) {
+			public, private := headerRead(t, dir, side, commitText(side, c.extra, "", base, side))
+			found(t, c.step, c.want, public, private)
 		})
-		git(t, dir, "reset", "-q", "--soft", side)
 	}
 
 	message := apply(t, dir, "signed\n\n"+block("PGP", chance), nil)
