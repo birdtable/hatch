@@ -75,19 +75,3 @@ func TestAMergeOfACleanSignedTagPasses(t *testing.T) {
 		}
 	}
 }
-
-// An answer of cat-file --batch that is not each commit asked for, whole, is an error.
-//
-// What it costs when this fails: a commit that was not read passes.
-func TestAShortBatchAnswerIsAnError(t *testing.T) {
-	t.Parallel()
-	id := strings.Repeat("a", 40)
-	if got, err := batched([]byte(id+" commit 3\nabc\n"), []string{id}); err != nil || string(got[0]) != "abc" {
-		t.Fatalf("a whole answer: %v %q", err, got)
-	}
-	for _, out := range []string{"", id + " missing\n", id + " commit 9\nabc\n", id + " blob 3\nabc\n", id + " commit 3\nabc\nmore\n"} {
-		if _, err := batched([]byte(out), []string{id}); err == nil {
-			t.Errorf("%q: no error", out)
-		}
-	}
-}

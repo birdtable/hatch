@@ -1,7 +1,9 @@
 // Package secrets runs the caller's gitleaks over every ref's history, over
 // the commits of a range or of one ref's history, over the staged change, or
 // over the work tree, and is green only when gitleaks ran, scanned what was
-// asked and found nothing. A run that names no mode is a usage error.
+// asked and found nothing. A run that names no mode is a usage error. Beside
+// the patches, the stored text of every commit of the scope, and of each
+// annotated tag named with --tag, is scanned as files (objects.go).
 //
 // Built on: the standard library, internal/gitrun (each git call but the
 // three scope reads in its legacy.go, through go-gitrun's verbs) and go-proc's
@@ -84,7 +86,7 @@ const (
 	gitTimeout = 2 * time.Minute
 )
 
-const usage = `usage: hatch secrets (--all | --range <base>..<head> | --ref <ref> | --staged | --tree) [--gitleaks <path>] [--config <file>]... [--dir <folder>] [--max-target-megabytes <n>] [--timeout <duration>]
+const usage = `usage: hatch secrets (--all | --range <base>..<head> | --ref <ref> | --staged | --tree) [--gitleaks <path>] [--config <file>]... [--tag <id>]... [--dir <folder>] [--max-target-megabytes <n>] [--timeout <duration>]
 
 One mode is named, and only one: a run with none is a usage error, so an empty variable in a
 caller's line cannot widen the scan.
@@ -105,6 +107,8 @@ caller's line cannot widen the scan.
             hatch does not fetch it
 --config    a gitleaks config, passed to it as --config; named again, each is a gitleaks pass of its
             own over the same commits, and every pass must be green
+--tag       the full object id of an annotated tag, whose stored text is scanned with that of every tag it
+            names in turn; may be named again
 --dir       a folder of the repository to scan (default .)
 --max-target-megabytes
             gitleaks skips a file of at least n+1 MB (decimal) and says nothing of it, and exits 0; hatch names each
@@ -215,6 +219,8 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 	fl.StringVar(&ref, "ref", "", "")
 	fl.BoolVar(&staged, "staged", false, "")
 	fl.BoolVar(&tree, "tree", false, "")
+	var tags configs
+	fl.Var(&tags, "tag", "")
 	fl.DurationVar(&timeout, "timeout", timeout, "")
 	if err := fl.Parse(args); err != nil || fl.NArg() > 0 || gitleaks == "" || timeout <= 0 || capMB < 0 || capMB > maxCap {
 		fmt.Fprint(stderr, usage)
@@ -237,6 +243,12 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 		fmt.Fprintln(stderr, modes)
 		fmt.Fprint(stderr, usage)
 		return exitUsage
+	}
+	for _, id := range tags {
+		if !objectID(id) {
+			fmt.Fprintln(stderr, "hatch secrets: --tag takes the full object id of an annotated tag")
+			return exitUsage
+		}
 	}
 	if (ranged && (strings.Contains(rng, "...") || !rangeForm.MatchString(rng))) || (reffed && ref == "") {
 		fmt.Fprint(stderr, usage)
@@ -295,6 +307,12 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 	} else if reason := formatPretty(ctx, g, top); reason != "" {
 		// A staged change needs no commit, and a ref is checked by name below.
 		return red("%s", reason)
+	}
+	// A tag that is not there, or is no tag, is a wrong call, told before anything is scanned.
+	held, err := tagObjects(ctx, g, top, tags)
+	if err != nil {
+		fmt.Fprintf(stderr, "hatch secrets: %v\n", err)
+		return exitUsage
 	}
 	attrs, err := attrTree(ctx, g, top)
 	if err != nil {
@@ -404,6 +422,9 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 		if !all && n != want {
 			return pass("gitleaks scanned %d commits of %s and git counts %d, so a commit went unread", n, label, want)
 		}
+	}
+	if reason := scanner.objects(ctx, passes, scope, held); reason != "" {
+		return red("%s", reason)
 	}
 	switch {
 	case !all && n == 0:

@@ -6,6 +6,9 @@ import "slices"
 // the shared patterns, and the names list when the run was given one. Every step asks here, whichever list it
 // reads against, and each answer is worked out once a run. A list that cannot be read is an error, since which
 // paths it would hide is then unknown.
+//
+// The secrets step prints paths as gitleaks gives them: names runs before it and refuses a range whose path a list
+// hits, so it never reaches one.
 func (r *runner) hidden(p string) (bool, error) {
 	if got, ok := r.hits[p]; ok {
 		return got, nil

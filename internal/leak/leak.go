@@ -160,6 +160,7 @@ type span struct {
 	base, head string
 	ref        string // the remote ref name the push publishes
 	tags       []string
+	tag        string // the tag object the push names, "" when it names a commit
 }
 
 type runner struct {
@@ -364,6 +365,10 @@ func (r *runner) spans(refs, baseRef string, unnamed bool) ([]span, string, erro
 		if err != nil {
 			return nil, "", err
 		}
+		tag := ""
+		if len(tags) > 0 {
+			tag = l
+		}
 		l = peeled
 		if l != head {
 			return nil, "", errors.New("a pushed commit is not this run's HEAD, so what names and secrets read is not what is pushed")
@@ -380,7 +385,7 @@ func (r *runner) spans(refs, baseRef string, unnamed bool) ([]span, string, erro
 		} else if _, err := r.git.Commit(r.ctx, r.top, remote); err != nil {
 			return nil, "", errors.New("the remote's commit is not in this clone, so the pushed range is unknown: fetch first")
 		}
-		out = append(out, span{base: base, head: l, ref: name, tags: tags})
+		out = append(out, span{base: base, head: l, ref: name, tags: tags, tag: tag})
 	}
 	return out, head, nil
 }
@@ -639,7 +644,7 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 			}
 			ids[i] = e.ID
 		}
-		objs, err := r.commitObjects(ids)
+		objs, err := r.git.Objects(r.ctx, r.top, "commit", ids)
 		if err != nil {
 			return exitError, err.Error()
 		}
@@ -920,6 +925,9 @@ func (r *runner) scan(spans []span, bin string) (int, string) {
 		if config != "" {
 			args = append(args, "--config", config)
 		}
+		if s.tag != "" {
+			args = append(args, "--tag", s.tag)
+		}
 		run := secrets.Run
 		if r.rules {
 			run = secrets.RunAllowingRules
@@ -947,6 +955,12 @@ func (r *runner) scan(spans []span, bin string) (int, string) {
 // redReason is why hatch secrets was red: the first line it wrote to stderr, where it keeps its reason, or its
 // stdout when stderr is empty.
 func redReason(stdout, stderr string) string {
+	// What gitleaks printed of a scan that passed comes first on stderr, so hatch secrets's own red line is looked for.
+	for line := range strings.SplitSeq(stderr, "\n") {
+		if strings.HasPrefix(line, "hatch secrets: red: ") {
+			return strings.TrimSpace(line)
+		}
+	}
 	for _, line := range strings.Split(stderr, "\n") {
 		if line = strings.TrimSpace(line); line != "" {
 			return line

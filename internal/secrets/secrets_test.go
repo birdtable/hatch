@@ -31,6 +31,15 @@ func TestMain(m *testing.M) {
 	if strings.TrimSuffix(filepath.Base(os.Args[0]), filepath.Ext(os.Args[0])) == wrapName {
 		os.Exit(wrapGit(os.Args[1:]))
 	}
+	// "dir" is the run over the commit and tag objects, which the stand-in finds nothing in.
+	if len(os.Args) > 1 && os.Args[1] == "dir" {
+		for i, a := range os.Args {
+			if a == "--report-path" && i+1 < len(os.Args) && os.WriteFile(os.Args[i+1], []byte("[]"), 0o600) != nil {
+				os.Exit(98) //nolint:forbidigo // the stand-in is a child process
+			}
+		}
+		os.Exit(0) //nolint:forbidigo // the stand-in is a child process
+	}
 	if len(os.Args) > 1 && os.Args[1] == "git" {
 		os.Exit(fakeGitleaks(os.Args[2:], os.Stdout, os.Stderr)) //nolint:forbidigo // the stand-in is a child process: its own stdout and stderr are the streams the scan reads
 	}

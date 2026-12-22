@@ -1,0 +1,192 @@
+package secrets
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/birdtable/go-gitrun/gitenv"
+	"github.com/birdtable/go-proc/proc"
+	"github.com/birdtable/hatch/internal/gitrun"
+)
+
+// A patch holds what a commit does to files, so the message and the other headers of a commit, and the text of an
+// annotated tag, are read here: each stored object is written to a file named by its id, and gitleaks reads the folder.
+
+// maxTagDepth is how many annotated tags one --tag may name through.
+const maxTagDepth = 16
+
+// tagObject is one annotated tag object a run was given, or one that such a tag names.
+type tagObject struct {
+	id   string
+	text []byte
+}
+
+// tagObjects reads each tag of ids, and each tag it names in turn. An id that names no tag object is an error.
+func tagObjects(ctx context.Context, g gitrun.Git, top string, ids []string) ([]tagObject, error) {
+	g.MaxOutput = maxOutput
+	var out []tagObject
+	for _, id := range ids {
+		for depth := 0; id != ""; depth++ {
+			if depth == maxTagDepth {
+				return nil, fmt.Errorf("a tag names tags more than %d deep", maxTagDepth)
+			}
+			objs, err := g.Objects(ctx, top, "tag", []string{id})
+			if err != nil {
+				return nil, fmt.Errorf("--tag %s names no annotated tag that can be read: %w", id, err)
+			}
+			out = append(out, tagObject{id, objs[0]})
+			first, rest, _ := strings.Cut(string(objs[0]), "\n")
+			next, ok := strings.CutPrefix(first, "object ")
+			if !ok {
+				return nil, fmt.Errorf("tag %s names no object the scan can read", id)
+			}
+			id = ""
+			if strings.HasPrefix(rest, "type tag\n") {
+				id = next
+			}
+		}
+	}
+	return out, nil
+}
+
+// objects scans the stored bytes of every commit scope names, and of each of tags, once with each of passes. A reason is why the scan is red. It names a finding by its object and rule
+// alone, and passes nothing gitleaks printed on, so no path of the folder is shown.
+func (s rulesScan) objects(ctx context.Context, passes, scope []string, tags []tagObject) (reason string) {
+	g := s.g
+	g.MaxOutput = maxOutput
+	res, err := g.Run(ctx, s.top, append([]string{"rev-list"}, scope...)...)
+	if err != nil {
+		return "git could not list the commits of what is scanned: " + gitrun.Bare(err).Error()
+	}
+	if res.Code != 0 {
+		return "git could not list the commits of what is scanned"
+	}
+	commits := strings.Fields(string(res.Stdout))
+	if len(commits) == 0 && len(tags) == 0 {
+		return ""
+	}
+	dir, err := os.MkdirTemp("", "hatch-secrets-objects-")
+	if err != nil {
+		return "a copy of the objects cannot be made: " + gitrun.Bare(err).Error()
+	}
+	defer func() {
+		if err := os.RemoveAll(dir); err != nil && reason == "" {
+			reason = "a copy of the objects could not be removed: " + gitrun.Bare(err).Error()
+		}
+	}()
+	kinds := map[string]string{}
+	put := func(kind, id string, obj []byte) string {
+		// gitleaks skips a file it takes for binary.
+		if strings.IndexByte(string(obj), 0) >= 0 {
+			return fmt.Sprintf("%s %s holds a NUL byte, which gitleaks reads as a binary file and skips", kind, id)
+		}
+		kinds[id] = kind
+		if err := os.WriteFile(filepath.Join(dir, id), obj, 0o600); err != nil {
+			return "a copy of the objects cannot be made: " + gitrun.Bare(err).Error()
+		}
+		return ""
+	}
+	objs, err := g.Objects(ctx, s.top, "commit", commits)
+	if err != nil {
+		return err.Error()
+	}
+	for i, id := range commits {
+		if reason := put("commit", id, objs[i]); reason != "" {
+			return reason
+		}
+	}
+	for _, t := range tags {
+		if reason := put("tag", t.id, t.text); reason != "" {
+			return reason
+		}
+	}
+	for _, config := range passes {
+		if reason := s.objectsPass(ctx, dir, config, kinds); reason != "" {
+			return reason
+		}
+	}
+	return ""
+}
+
+// objectsPass is one gitleaks run over the objects in dir with config ("" for gitleaks's own). No size cap is given,
+// so no object is skipped for its size.
+func (s rulesScan) objectsPass(ctx context.Context, dir, config string, kinds map[string]string) (reason string) {
+	folder, remove, err := reportFolder()
+	if err != nil {
+		return "a folder for the report of gitleaks cannot be made: " + gitrun.Bare(err).Error()
+	}
+	defer func() {
+		if err := remove(); err != nil && reason == "" {
+			reason = "the report of gitleaks could not be removed: " + gitrun.Bare(err).Error()
+		}
+	}()
+	report := filepath.Join(folder, "report.json")
+	args := []string{"dir", "--no-banner", "--no-color", "--redact", "--exit-code", "1", "--ignore-gitleaks-allow", "--report-format", "json", "--report-path", report}
+	if config != "" {
+		abs, err := filepath.Abs(config)
+		if err != nil {
+			return "the config path cannot be resolved: " + gitrun.Bare(err).Error()
+		}
+		args = append(args, "--config", abs)
+	}
+	res, err := proc.Run(ctx, proc.Cmd{
+		Path:      s.bin,
+		Args:      append(args, "."),
+		Dir:       dir,
+		Env:       gitenv.Env(proc.Bare()),
+		Timeout:   s.timeout,
+		MaxOutput: maxOutput,
+		Drain:     2 * time.Second,
+	})
+	if err != nil {
+		return "gitleaks did not run to its end over the commit and tag objects: " + gitrun.Bare(err).Error()
+	}
+	if errLine.Match(res.Stderr) || errLine.Match(res.Stdout) {
+		return "gitleaks logged an error over the commit and tag objects, so what it read cannot be trusted"
+	}
+	found, err := readFindings(report)
+	if err != nil || (res.Code != 0 && len(found) == 0) {
+		return fmt.Sprintf("gitleaks exited %d over the commit and tag objects and no report of it can be read: it failed", res.Code)
+	}
+	if len(found) == 0 {
+		return ""
+	}
+	var named []string
+	for i, f := range found {
+		if i == maxNamed {
+			named = append(named, fmt.Sprintf("and %d more", len(found)-maxNamed))
+			break
+		}
+		id := filepath.Base(f.File)
+		kind, known := kinds[id]
+		if !known {
+			return "gitleaks reported a finding in a file that is no object of the scan"
+		}
+		named = append(named, fmt.Sprintf("rule %s in %s %s", plain(f.RuleID), kind, id))
+	}
+	return fmt.Sprintf("gitleaks exited %d: it found a secret: %d finding(s), named by rule and object, never by value: %s", max(res.Code, 1), len(found), strings.Join(named, "; "))
+}
+
+// readFindings is the JSON report at path, a file this run asked gitleaks to write in a folder of its own.
+func readFindings(path string) ([]finding, error) {
+	raw, err := os.ReadFile(path) //nolint:gosec // G304: the report this run named, in a folder it made
+	if err != nil {
+		return nil, errors.New("the report cannot be read")
+	}
+	var found []finding
+	if err := json.Unmarshal(raw, &found); err != nil {
+		return nil, errors.New("the report is not JSON")
+	}
+	return found, nil
+}
+
+// objectID says whether s is a whole object id, in lower-case hex.
+func objectID(s string) bool {
+	return (len(s) == 40 || len(s) == 64) && strings.Trim(s, "0123456789abcdef") == ""
+}
