@@ -53,8 +53,8 @@ func TestAListedNameIsFoundByEitherWordEdge(t *testing.T) {
 }
 
 // An id of each class of the shared patterns that has a word edge is found beside a letter outside ASCII, by the plain
-// scan and by the matcher, and is still not found inside a longer ASCII word. The last row is a line of 1 MiB, which
-// no match may take past its limit.
+// scan and by the matcher, and is still not found inside a longer ASCII word. The last row is a line of 256 KiB, which
+// no match may take past its limit; at 1 MiB a linear one comes near it under the race detector.
 //
 // What it costs when this fails: a push lets an id out that the pull request's check refuses when it is public.
 func TestASharedPatternsIDIsFoundBesideALetterOutsideASCII(t *testing.T) {
@@ -108,7 +108,7 @@ func TestASharedPatternsIDIsFoundBesideALetterOutsideASCII(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		long := strings.Repeat("zé ", 1<<18) + line[i]
-		check(one, om, classes[i]+" at the end of a line of 1 MiB", long, classes[i])
+		long := strings.Repeat("zé ", 1<<16) + line[i]
+		check(one, om, classes[i]+" at the end of a line of 256 KiB", long, classes[i])
 	}
 }
