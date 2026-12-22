@@ -93,7 +93,8 @@ type blobRead struct {
 
 // readBlob streams the blob e names through go-gitrun's BlobTo, under binaryCap, and reads it in pieces against
 // each list, hashing the bytes as git does a blob. A blob past the cap, or a read that
-// fails, is an error; place names the entry in a failed read's, sized in the cap's.
+// fails, is an error; place names the entry in a failed read's, sized in the cap's. A read of all the blob's bytes
+// that hash to another id is no error here, though BlobTo gives one: the caller refuses it by the id returned.
 func (r *runner) readBlob(ctx context.Context, e exemption, idLen int, ms []*matcher, place, sized string) (blobRead, error) {
 	size, err := r.git.Size(ctx, r.top, e.blob)
 	if err != nil {
@@ -106,18 +107,21 @@ func (r *runner) readBlob(ctx context.Context, e exemption, idLen int, ms []*mat
 	done := make(chan error, 1)
 	go func() {
 		err := r.git.R.BlobTo(ctx, r.top, e.blob, pw, binaryCap)
-		_ = pw.CloseWithError(err)
+		_ = pw.CloseWithError(nil)
 		done <- err
 	}()
 	rd, err := readPieces(ctx, pr, size, idLen, ms)
 	if err != nil {
 		_ = pr.CloseWithError(err)
-		<-done
+		if berr := <-done; berr != nil {
+			return blobRead{}, fmt.Errorf("%s: its blob cannot be read whole: %w", place, gitrun.Bare(berr))
+		}
 		return blobRead{}, fmt.Errorf("%s: %v", place, err)
 	}
 	// The rest of the stream is read to its end, so BlobTo finishes and says whether the read was whole.
 	_, cerr := io.Copy(io.Discard, pr)
-	if berr := <-done; berr != nil || cerr != nil {
+	// rd holds all the bytes of the blob's size, so another id is BlobTo's own refusal too.
+	if berr := <-done; (berr != nil && rd.id == e.blob) || cerr != nil {
 		if berr == nil {
 			berr = cerr
 		}

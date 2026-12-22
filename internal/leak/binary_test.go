@@ -132,7 +132,8 @@ func TestABinaryPastTheReadCapIsExitTwo(t *testing.T) {
 	}
 }
 
-// A binary the object store holds other bytes under is a hit: hatch hashes what it reads, since BlobTo does not.
+// A binary the object store holds other bytes under is a hit by its place: hatch hashes what it reads,
+// and BlobTo's own refusal of those bytes does not take that finding's place.
 //
 // What it costs when this fails: a store that answers an id with other bytes passes a binary nobody read.
 func TestABinaryTheStoreHoldsOtherBytesUnderIsRefused(t *testing.T) {
