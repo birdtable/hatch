@@ -49,6 +49,7 @@ package leak
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -974,9 +975,13 @@ func (r *runner) scan(spans []span, bin string) (int, string) {
 			run = secrets.RunAllowingRules
 		}
 		code := run(r.ctx, args, &out, &errs)
-		// What hatch secrets names as skipped for its size is printed whatever its verdict: never a silent skip.
+		// What hatch secrets names as skipped for its size, or as a rule with a path of its own, is printed whatever its
+		// verdict: never a silent skip. The config it names is this run's copy, so the repository's file is named for it.
 		for line := range strings.SplitSeq(out.String(), "\n") {
-			if strings.HasPrefix(line, "hatch secrets: skipped") || strings.Contains(line, "files over the cap went unread") {
+			if strings.HasPrefix(line, "hatch secrets: skipped") || strings.HasPrefix(line, "hatch secrets: rule ") || strings.Contains(line, "files over the cap went unread") {
+				if config != "" {
+					line = strings.Replace(line, config, cmp.Or(r.secretsConfig, ".gitleaks.toml"), 1)
+				}
 				if _, err := io.WriteString(r.stdout, line+"\n"); err != nil {
 					return exitError, err.Error()
 				}
