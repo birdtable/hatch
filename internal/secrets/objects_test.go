@@ -3,9 +3,12 @@ package secrets
 import (
 	"crypto/sha256"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/birdtable/hatch/internal/gitrun"
 	"github.com/birdtable/hatch/internal/testgit"
 )
 
@@ -133,4 +136,34 @@ func TestTheIDsGitWritesAreNotReadAsATokenAndEveryOtherOneIs(t *testing.T) {
 
 	out("tag", "-a", "-m", word+"\n\n"+token, "v2", base)
 	red("a tag's message, in every ref's history", "in tag "+out("rev-parse", "v2"), "--all")
+}
+
+// A tag two names lead to is read once.
+func TestATagNamedTwiceIsReadOnce(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, map[string]string{"a.txt": "one\n"})
+	who := []string{"-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "tag.gpgsign=false"}
+	out := func(args ...string) string {
+		t.Helper()
+		return strings.TrimSpace(testgit.Out(t, dir, append(who, args...)...))
+	}
+	out("tag", "-a", "-m", "inner", "inner", "HEAD")
+	inner := out("rev-parse", "inner")
+	out("tag", "-a", "-m", "outer", "outer", inner)
+	outer := out("rev-parse", "outer")
+	g, err := gitrun.Open(time.Minute, maxOutput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := tagObjects(t.Context(), g, dir, []string{outer, inner, outer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, o := range got {
+		ids = append(ids, o.id)
+	}
+	if want := []string{outer, inner}; !slices.Equal(ids, want) {
+		t.Errorf("read %v, want %v", ids, want)
+	}
 }

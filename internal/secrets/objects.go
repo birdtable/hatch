@@ -27,32 +27,55 @@ type tagObject struct {
 	text []byte
 }
 
-// tagObjects reads each tag of ids, and each tag it names in turn. An id that names no tag object is an error.
+// tagObjects reads each tag of ids, and each tag those name in turn, each once: the tags of one depth in one read,
+// since a read is two git processes. An id that names no tag object is an error.
 func tagObjects(ctx context.Context, g gitrun.Git, top string, ids []string) ([]tagObject, error) {
 	g.MaxOutput = maxOutput
+	seen := map[string]bool{}
 	var out []tagObject
+	var level []string
+	add := func(id string) {
+		if !seen[id] {
+			seen[id] = true
+			level = append(level, id)
+		}
+	}
 	for _, id := range ids {
-		for depth := 0; id != ""; depth++ {
-			if depth == maxTagDepth {
-				return nil, fmt.Errorf("a tag names tags more than %d deep", maxTagDepth)
-			}
-			objs, err := g.Objects(ctx, top, "tag", []string{id})
-			if err != nil {
-				return nil, fmt.Errorf("%s names no annotated tag that can be read: %w", id, err)
-			}
-			out = append(out, tagObject{id, objs[0]})
-			first, rest, _ := strings.Cut(string(objs[0]), "\n")
+		add(id)
+	}
+	for depth := 0; len(level) > 0; depth++ {
+		if depth == maxTagDepth {
+			return nil, fmt.Errorf("a tag names tags more than %d deep", maxTagDepth)
+		}
+		read := level
+		level = nil
+		objs, err := g.Objects(ctx, top, "tag", read)
+		if err != nil {
+			return nil, unread(ctx, g, top, read, err)
+		}
+		for i, id := range read {
+			out = append(out, tagObject{id, objs[i]})
+			first, rest, _ := strings.Cut(string(objs[i]), "\n")
 			next, ok := strings.CutPrefix(first, "object ")
 			if !ok {
 				return nil, fmt.Errorf("tag %s names no object the scan can read", id)
 			}
-			id = ""
 			if strings.HasPrefix(rest, "type tag\n") {
-				id = next
+				add(next)
 			}
 		}
 	}
 	return out, nil
+}
+
+// unread names the first of ids that is no tag object that can be read, after a read of them all failed with err.
+func unread(ctx context.Context, g gitrun.Git, top string, ids []string, err error) error {
+	for _, id := range ids {
+		if _, one := g.Objects(ctx, top, "tag", []string{id}); one != nil {
+			return fmt.Errorf("%s names no annotated tag that can be read: %w", id, one)
+		}
+	}
+	return fmt.Errorf("the annotated tags cannot be read: %w", err)
 }
 
 // objects scans the stored bytes of every commit scope names, and of each of tags, once with each of passes. A reason is why the scan is red. It names a finding by its object and rule
