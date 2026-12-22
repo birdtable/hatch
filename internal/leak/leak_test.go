@@ -66,6 +66,11 @@ var topic = hex.EncodeToString([]byte("refs/heads/topic"))
 // not about the name reads as it did; leakExact gives the value as it is.
 func leak(t *testing.T, dir string, env ...string) (int, string, string) {
 	t.Helper()
+	return leakExact(t, dir, named(env)...)
+}
+
+// named is env with each pair of the refs variable that is two shas given the name topic.
+func named(env []string) []string {
 	env = slices.Clone(env)
 	for i, kv := range env {
 		v, ok := strings.CutPrefix(kv, RefsVar+"=")
@@ -80,7 +85,7 @@ func leak(t *testing.T, dir string, env ...string) (int, string, string) {
 		}
 		env[i] = RefsVar + "=" + strings.Join(pairs, ",")
 	}
-	return leakExact(t, dir, env...)
+	return env
 }
 
 func leakExact(t *testing.T, dir string, env ...string) (int, string, string) {
@@ -99,6 +104,7 @@ func leakExact(t *testing.T, dir string, env ...string) (int, string, string) {
 //
 // What it costs when this fails: a push changes what runs on every clone's next push with nobody having said so.
 func TestAChangeUnderHooksIsRefusedUnlessAllowed(t *testing.T) {
+	t.Parallel()
 	dir, refs := push(t, map[string]string{"hooks/pre-push": "#!/bin/sh\n"}, "change a hook")
 	_, base, _ := strings.Cut(refs, ":")
 	git(t, dir, "update-ref", "refs/remotes/origin/main", base)
@@ -132,6 +138,7 @@ func TestAChangeUnderHooksIsRefusedUnlessAllowed(t *testing.T) {
 // What it costs when this fails: the push publishes what the pull request's public-text check would have refused,
 // or the refusal prints the secret it found.
 func TestPublicTextIsRefusedByPlaceAndNeverPrinted(t *testing.T) {
+	t.Parallel()
 	word := "PD" + "-225"
 	dir, refs := push(t, map[string]string{"notes.txt": "fine\nsee " + word + "\n", word + ".md": "x\n"}, "mention "+word)
 	code, out, errb := leak(t, dir, RefsVar+"="+refs)
@@ -152,6 +159,7 @@ func TestPublicTextIsRefusedByPlaceAndNeverPrinted(t *testing.T) {
 //
 // What it costs when this fails: a push whose range is unknown passes as clean.
 func TestARunThatCannotReadTheRangeIsExit2(t *testing.T) {
+	t.Parallel()
 	dir, refs := push(t, map[string]string{"a.txt": "a\n"}, "add a")
 	head, remote, _ := strings.Cut(refs, ":")
 	for name, env := range map[string]string{
@@ -176,6 +184,7 @@ func TestARunThatCannotReadTheRangeIsExit2(t *testing.T) {
 //
 // What it costs when this fails: a push publishes a name the list holds, or the refusal prints the list's entry.
 func TestANameOnTheListIsRefusedAndNeverPrinted(t *testing.T) {
+	t.Parallel()
 	word := "zork" + "mid"
 	dir, refs := push(t, map[string]string{"a.txt": "fine\nsay " + strings.ToUpper(word) + " here\n"}, "add a")
 	list := filepath.Join(t.TempDir(), "names.txt")
@@ -200,6 +209,7 @@ func TestANameOnTheListIsRefusedAndNeverPrinted(t *testing.T) {
 //
 // What it costs when this fails: a push through a hook that runs the task directly is refused for a variable it never gets.
 func TestWithoutRefsTheRangeIsHeadAgainstTheBase(t *testing.T) {
+	t.Parallel()
 	dir, refs := push(t, map[string]string{"hooks/pre-push": "#!/bin/sh\n"}, "change a hook")
 	_, base, _ := strings.Cut(refs, ":")
 	git(t, dir, "update-ref", "refs/remotes/origin/main", base)
@@ -213,6 +223,7 @@ func TestWithoutRefsTheRangeIsHeadAgainstTheBase(t *testing.T) {
 //
 // What it costs when this fails: a branch names its own program as gitleaks and passes its own secrets step.
 func TestTheGitleaksPinIsTheBaseRefsNotTheBranchs(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gittest.Init(t, dir, "-b", "main")
 	write := func(name, text string) {
@@ -267,6 +278,7 @@ func openGit(t *testing.T) gitrun.Git {
 //
 // What it costs when this fails: a branch commits its own program under vendor/ and passes its own secrets step.
 func TestTheScannerIsBuiltFromTheBaseRefsPinAndNotTheTreesVendor(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("go is not on PATH")
 	}
@@ -333,6 +345,7 @@ func configRunner(t *testing.T, dir string) *runner {
 // What it costs when this fails: a repository whose rules and allow-list live in its root .gitleaks.toml can never
 // pass the secrets step, or is scanned without them.
 func TestARootGitleaksConfigAtTheBaseIsTheScansConfig(t *testing.T) {
+	t.Parallel()
 	dir := repoWithConfig(t, "useDefault = true\n", "useDefault = true\n# changed\n")
 	got, err := configRunner(t, dir).baseConfig(t.TempDir())
 	if err != nil || got == "" {
@@ -352,6 +365,7 @@ func TestARootGitleaksConfigAtTheBaseIsTheScansConfig(t *testing.T) {
 //
 // What it costs when this fails: a push adds an allow-list for its own finding and passes its own secrets step.
 func TestAConfigLoosenedInThePushedRangeIsNotUsed(t *testing.T) {
+	t.Parallel()
 	dir := repoWithConfig(t, "useDefault = true\n", "[allowlist]\npaths = ['''.*''']\n")
 	got, err := configRunner(t, dir).baseConfig(t.TempDir())
 	if err != nil {
@@ -366,6 +380,7 @@ func TestAConfigLoosenedInThePushedRangeIsNotUsed(t *testing.T) {
 //
 // What it costs when this fails: the refusal reads "secrets: " and the author cannot tell what to fix.
 func TestARedSecretsStepPrintsItsReason(t *testing.T) {
+	t.Parallel()
 	dir, refs := push(t, map[string]string{".gitleaksignore": "x\n"}, "add an ignore file")
 	head, base, _ := strings.Cut(refs, ":")
 	r := configRunner(t, dir)
@@ -387,6 +402,7 @@ func TestARedSecretsStepPrintsItsReason(t *testing.T) {
 //
 // What it costs when this fails: no release can be tagged, every library's tags being annotated.
 func TestAnAnnotatedTagPushIsReadAsTheCommitItNames(t *testing.T) {
+	t.Parallel()
 	dir, refs := push(t, map[string]string{"a.txt": "fine\n"}, "add a")
 	head, base, _ := strings.Cut(refs, ":")
 	git(t, dir, "tag", "-a", "-m", "release", "v1.0.0", head)
@@ -419,6 +435,7 @@ func TestAnAnnotatedTagPushIsReadAsTheCommitItNames(t *testing.T) {
 //
 // What it costs when this fails: a push publishes a private name in the path of a file with no content.
 func TestAnEmptyFileWhoseNameHoldsAPrivateNameIsRefused(t *testing.T) {
+	t.Parallel()
 	word := "zork" + "mid"
 	dir, refs := push(t, map[string]string{"dir/" + word + ".txt": ""}, "add an empty file")
 	list := filepath.Join(t.TempDir(), "names.txt")
@@ -441,6 +458,7 @@ func TestAnEmptyFileWhoseNameHoldsAPrivateNameIsRefused(t *testing.T) {
 // What it costs when this fails: a release tag whose message names a session, an agent or a private name is
 // published by a push every step passed, as the range of a tag of main's tip holds no commit.
 func TestAnAnnotatedTagsOwnTextIsReadByPublicTextAndNames(t *testing.T) {
+	t.Parallel()
 	word := "zork" + "mid"
 	link := "https://claude.ai/code/" + "session_01abcdef"
 	list := filepath.Join(t.TempDir(), "names.txt")
@@ -456,17 +474,24 @@ func TestAnAnnotatedTagsOwnTextIsReadByPublicTextAndNames(t *testing.T) {
 		{"a tag of a tag", "release", "see " + word, "names refused"},
 		{"a clean tag", "release v1", "", ""},
 	}
-	for _, c := range cases {
-		dir, refs := push(t, map[string]string{"a.txt": "fine\n"}, "add a")
-		head, base, _ := strings.Cut(refs, ":")
-		git(t, dir, "update-ref", "refs/remotes/origin/main", base)
-		git(t, dir, "tag", "-a", "-m", c.message, "v1.0.0", head)
+	dir, refs := push(t, map[string]string{"a.txt": "fine\n"}, "add a")
+	head, base, _ := strings.Cut(refs, ":")
+	git(t, dir, "update-ref", "refs/remotes/origin/main", base)
+	for i, c := range cases {
+		git(t, dir, "tag", "-f", "-a", "-m", c.message, "v1.0.0", head)
 		pushed := git(t, dir, "rev-parse", "refs/tags/v1.0.0")
 		if c.outer != "" {
-			git(t, dir, "tag", "-a", "-m", c.outer, "v1.0.0-outer", "refs/tags/v1.0.0")
+			git(t, dir, "tag", "-f", "-a", "-m", c.outer, "v1.0.0-outer", "refs/tags/v1.0.0")
 			pushed = git(t, dir, "rev-parse", "refs/tags/v1.0.0-outer")
 		}
-		code, out, errb := leak(t, dir, RefsVar+"="+pushed+":"+zero, "NAMES_FILE="+list)
+		env := []string{RefsVar + "=" + pushed + ":" + zero, "NAMES_FILE=" + list}
+		var code int
+		var out, errb string
+		if i == 0 {
+			code, out, errb = leak(t, dir, env...)
+		} else {
+			code, out, errb = stepped(t, dir, []string{"public-text", "names"}, env...)
+		}
 		all := out + errb
 		if c.refused == "" {
 			if !strings.Contains(out, "names ok") || strings.Contains(all, "refused") {
@@ -487,6 +512,7 @@ func TestAnAnnotatedTagsOwnTextIsReadByPublicTextAndNames(t *testing.T) {
 //
 // What it costs when this fails: an object that is no commit is read as a pushed range.
 func TestAPushedTagOfNoCommitIsExit2(t *testing.T) {
+	t.Parallel()
 	dir, refs := push(t, map[string]string{"a.txt": "fine\n"}, "add a")
 	head, _, _ := strings.Cut(refs, ":")
 	git(t, dir, "tag", "-a", "-m", "tree", "tree-tag", head+"^{tree}")
@@ -503,6 +529,7 @@ func TestAPushedTagOfNoCommitIsExit2(t *testing.T) {
 // What it costs when this fails: a branch or tag named for a private tracker item, an agent or a listed name is
 // published by a push every step passed, as no step is given a ref's name.
 func TestAPushedRefNameIsReadByPublicTextAndNames(t *testing.T) {
+	t.Parallel()
 	word := "zork" + "mid"
 	decision := "P" + "D-182"
 	list := filepath.Join(t.TempDir(), "names.txt")
@@ -521,12 +548,20 @@ func TestAPushedRefNameIsReadByPublicTextAndNames(t *testing.T) {
 		{"a clean lightweight tag", "refs/tags/v1.0.0", ""},
 		{"a name with a comma", "refs/heads/a,b", ""},
 	}
-	for _, c := range cases {
-		dir, refs := push(t, map[string]string{"a.txt": "fine\n"}, "add a")
-		head, base, _ := strings.Cut(refs, ":")
-		git(t, dir, "update-ref", "refs/remotes/origin/main", base)
+	dir, refs := push(t, map[string]string{"a.txt": "fine\n"}, "add a")
+	head, base, _ := strings.Cut(refs, ":")
+	git(t, dir, "update-ref", "refs/remotes/origin/main", base)
+	for i, c := range cases {
 		pair := head + ":" + zero + ":" + hex.EncodeToString([]byte(c.ref))
-		code, out, errb := leakExact(t, dir, RefsVar+"="+pair, "NAMES_FILE="+list)
+		env := []string{RefsVar + "=" + pair, "NAMES_FILE=" + list}
+		var code int
+		var out, errb string
+		// The first goes through the whole check, the rest through the two steps that read a name.
+		if i == 0 {
+			code, out, errb = leakExact(t, dir, env...)
+		} else {
+			code, out, errb = stepped(t, dir, []string{"public-text", "names"}, env...)
+		}
 		all := out + errb
 		if c.refused == "" {
 			if !strings.Contains(out, "names ok") || strings.Contains(all, "refused") {
@@ -548,6 +583,7 @@ func TestAPushedRefNameIsReadByPublicTextAndNames(t *testing.T) {
 // What it costs when this fails: a hook and a leak that disagree on the pair read the push with no name, and the
 // gap is open with no sign.
 func TestAPairWithoutAReadableNameIsExit2(t *testing.T) {
+	t.Parallel()
 	dir, refs := push(t, map[string]string{"a.txt": "a\n"}, "add a")
 	head, base, _ := strings.Cut(refs, ":")
 	zero := strings.Repeat("0", 40)

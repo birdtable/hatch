@@ -51,6 +51,7 @@ func namesList(t *testing.T) (string, string) {
 //
 // What it costs when this fails: a push that removes a folder of data is red though it publishes nothing.
 func TestADeletionPastTheCapPasses(t *testing.T) {
+	t.Parallel()
 	list, _ := namesList(t)
 	dir, refs := deletionPush(t, nil)
 	_, out, errb := leak(t, dir, RefsVar+"="+refs, list)
@@ -65,6 +66,7 @@ func TestADeletionPastTheCapPasses(t *testing.T) {
 //
 // What it costs when this fails: a large deletion hides what the same push adds.
 func TestAHitNextToADeletionPastTheCapIsRefused(t *testing.T) {
+	t.Parallel()
 	list, name := namesList(t)
 	word := "PD" + "-225"
 	for _, c := range []struct{ text, refused, want string }{
@@ -86,6 +88,7 @@ func TestAHitNextToADeletionPastTheCapIsRefused(t *testing.T) {
 //
 // What it costs when this fails: added text the check never read in full passes as clean.
 func TestAnAdditionPastTheCapIsStillRed(t *testing.T) {
+	t.Parallel()
 	list, _ := namesList(t)
 	dir, refs := push(t, map[string]string{"data.txt": pastCap()}, "add the data")
 	code, out, errb := leak(t, dir, RefsVar+"="+refs, list)

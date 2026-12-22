@@ -31,6 +31,7 @@ func sharedDir(t *testing.T) string {
 //
 // What it costs when this fails: hatch leak refuses or passes what the pull request's public-text check does not.
 func TestThePatternsAreTheSharedFilesAtThePinnedCommit(t *testing.T) {
+	t.Parallel()
 	want, err := os.ReadFile(filepath.Join(sharedDir(t), "patterns.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -46,6 +47,7 @@ func TestThePatternsAreTheSharedFilesAtThePinnedCommit(t *testing.T) {
 // What it costs when this fails: a pattern one reads and the other does not lets a leak past the push, or refuses
 // text the pull request accepts.
 func TestTheGoScannerFindsWhatTheSharedCheckFinds(t *testing.T) {
+	t.Parallel()
 	dir := sharedDir(t)
 	raw, err := os.ReadFile(filepath.Join("testdata", "corpus.txt"))
 	if err != nil {

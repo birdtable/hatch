@@ -81,6 +81,7 @@ const (
 // What it costs when this fails: every branch that merges main after a hooks change needs a lead's authorization
 // for a file that main already armed.
 func TestAHooksFileEqualToTheBaseRefsIsLeftOutAndNamed(t *testing.T) {
+	t.Parallel()
 	dir, b := merged(t, map[string]string{"hooks/pre-push": v1}, map[string]string{"hooks/pre-push": v2})
 	code, out, errb := run(t, dir, b)
 	if !strings.Contains(out, "hooks ok, nothing under hooks/ differs from the base ref; left out as equal to origin/main: hooks/pre-push") || strings.Contains(out, "hooks refused") {
@@ -92,6 +93,7 @@ func TestAHooksFileEqualToTheBaseRefsIsLeftOutAndNamed(t *testing.T) {
 //
 // What it costs when this fails: a changed hook leaves with the push of a merge of main.
 func TestAHooksFileThatDiffersFromTheBaseRefIsRefused(t *testing.T) {
+	t.Parallel()
 	dir, b := merged(t, map[string]string{"hooks/pre-push": v1}, map[string]string{"hooks/pre-push": v2})
 	commit(t, dir, map[string]string{"hooks/pre-push": v3}, "change the hook")
 	code, out, errb := run(t, dir, b)
@@ -109,6 +111,7 @@ func TestAHooksFileThatDiffersFromTheBaseRefIsRefused(t *testing.T) {
 //
 // What it costs when this fails: a hook made executable, added, removed or renamed leaves unseen.
 func TestAnEntryThatIsNotMainsIsADifference(t *testing.T) {
+	t.Parallel()
 	cases := map[string]func(t *testing.T, dir string){
 		"mode": func(t *testing.T, dir string) {
 			git(t, dir, "update-index", "--chmod=+x", "hooks/pre-push")
@@ -143,6 +146,7 @@ func TestAnEntryThatIsNotMainsIsADifference(t *testing.T) {
 //
 // What it costs when this fails: a push removes a hook the armed hooks keep.
 func TestADeletionOfAHookMainHoldsIsRefused(t *testing.T) {
+	t.Parallel()
 	dir, b := hooksRepo(t, map[string]string{"hooks/pre-push": v1}, map[string]string{"hooks/pre-push": v2})
 	git(t, dir, "rm", "-q", "hooks/pre-push")
 	git(t, dir, "commit", "-q", "-m", "delete")
@@ -157,6 +161,7 @@ func TestADeletionOfAHookMainHoldsIsRefused(t *testing.T) {
 //
 // What it costs when this fails: a lead's authorization covers a file the push does not change, or hides the one it does.
 func TestARefusalNamesOnlyTheFilesThatDiffer(t *testing.T) {
+	t.Parallel()
 	two := func(a, c string) map[string]string {
 		return map[string]string{"hooks/pre-push": a, "hooks/commit-msg": c}
 	}
@@ -176,6 +181,7 @@ func TestARefusalNamesOnlyTheFilesThatDiffer(t *testing.T) {
 //
 // What it costs when this fails: a path equal on one span's head hides the same path changed on another's.
 func TestEveryPushedSpanIsJudgedAtItsOwnHead(t *testing.T) {
+	t.Parallel()
 	dir, b := merged(t, map[string]string{"hooks/pre-push": v1}, map[string]string{"hooks/pre-push": v2})
 	commit(t, dir, map[string]string{"hooks/pre-push": v3}, "change the hook")
 	head := git(t, dir, "rev-parse", "HEAD")
@@ -194,6 +200,7 @@ func TestEveryPushedSpanIsJudgedAtItsOwnHead(t *testing.T) {
 //
 // What it costs when this fails: such a name is exit 2 for every branch, or reads another file's entry.
 func TestAHooksFileIsReadByItsOwnName(t *testing.T) {
+	t.Parallel()
 	base := map[string]string{"hooks/a[x]b c": v1, "hooks/axb c": v1}
 	dir, b := merged(t, base, map[string]string{"hooks/a[x]b c": v2, "hooks/axb c": v1})
 	code, out, errb := run(t, dir, b)
@@ -207,6 +214,7 @@ func TestAHooksFileIsReadByItsOwnName(t *testing.T) {
 //
 // What it costs when this fails: a clone that never fetched passes or is refused for a reason a variable clears.
 func TestAMissingBaseRefIsExit2OnlyWhenAHooksFileIsListed(t *testing.T) {
+	t.Parallel()
 	dir, b := merged(t, map[string]string{"hooks/pre-push": v1}, map[string]string{"hooks/pre-push": v2})
 	git(t, dir, "update-ref", "-d", "refs/remotes/origin/main")
 	for _, env := range [][]string{nil, {AllowHooksVar + "=1"}} {

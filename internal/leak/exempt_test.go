@@ -68,6 +68,7 @@ var (
 //
 // What it costs when this fails: any push writes its own exemption and publishes what public-text refuses.
 func TestAPushedExemptionExemptsNothing(t *testing.T) {
+	t.Parallel()
 	text := "fine\nsee " + decision + "\n"
 	for name, base := range map[string]map[string]string{
 		"no list at the base":       {},
@@ -99,6 +100,7 @@ func TestAPushedExemptionExemptsNothing(t *testing.T) {
 // What it costs when this fails: an exemption for one reviewed file becomes an exemption for anything later
 // written at its path.
 func TestAChangedBlobUnderAnExemptedPathIsReadAgain(t *testing.T) {
+	t.Parallel()
 	reviewed := "bytes\n" + decision + " " + private + "\n"
 	changed := reviewed + "more " + decision + " " + private + "\n"
 	probe := t.TempDir()
@@ -128,6 +130,7 @@ func TestAChangedBlobUnderAnExemptedPathIsReadAgain(t *testing.T) {
 //
 // What it costs when this fails: a pinned binary past the cap never pushes, or one passes unread unexempted.
 func TestAFilePastTheCapPassesOnlyWhenExempted(t *testing.T) {
+	t.Parallel()
 	big := strings.Repeat("abcdefghijklmnopqrstuvwxyz0123456789\n", 5<<20/37)
 	files := map[string]string{"plugins/p/plugin.wasm": big, "small.txt": "fine\n"}
 
@@ -154,6 +157,7 @@ func TestAFilePastTheCapPassesOnlyWhenExempted(t *testing.T) {
 //
 // What it costs when this fails: an exemption publishes a private name in a path, or the note prints it.
 func TestAnExemptedFilesPathIsStillRead(t *testing.T) {
+	t.Parallel()
 	p := "plugins/" + decision + "-" + private + "/plugin.wasm"
 	probe := t.TempDir()
 	gittest.Init(t, probe, "-b", "main")
@@ -177,6 +181,7 @@ func TestAnExemptedFilesPathIsStillRead(t *testing.T) {
 //
 // What it costs when this fails: a list nobody can read is taken as exempting what it might name.
 func TestABaseExemptListThatCannotBeReadIsExit2(t *testing.T) {
+	t.Parallel()
 	zeros := strings.Repeat("0", 40)
 	for name, text := range map[string]string{
 		"a short id":      "abc notes.txt\n",
@@ -188,6 +193,13 @@ func TestABaseExemptListThatCannotBeReadIsExit2(t *testing.T) {
 		"upper-case hex":  strings.Repeat("A", 40) + " notes.txt\n",
 		"a sha256 length": strings.Repeat("0", 64) + " notes.txt\n",
 	} {
+		// Every shape is refused by the parser; one goes through the whole check.
+		if _, err := parseExemptions(text, 40); err == nil {
+			t.Errorf("%s: parsed, want refused", name)
+		}
+		if name != "a short id" {
+			continue
+		}
 		dir, refs := exemptRepo(t, map[string]string{exemptFile: text}, map[string]string{"notes.txt": "fine\n"})
 		code, out, errb := leak(t, dir, RefsVar+"="+refs)
 		if code != 2 || !strings.Contains(errb, "exempt: "+exemptFile+" at refs/remotes/origin/main is refused") {
@@ -218,6 +230,7 @@ func TestABaseExemptListThatCannotBeReadIsExit2(t *testing.T) {
 }
 
 func TestParseExemptions(t *testing.T) {
+	t.Parallel()
 	id := strings.Repeat("a", 40)
 	got, err := parseExemptions("# c\n\n"+id+" a dir/with space.bin\r\n  # indented\n", 40)
 	if err != nil || len(got) != 1 || got[0] != (exemption{"a dir/with space.bin", id}) {

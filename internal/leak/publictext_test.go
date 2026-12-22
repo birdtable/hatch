@@ -24,6 +24,7 @@ func classNames(hs []hit) string {
 
 // The strings are joined at run time so this file holds none of what the check refuses.
 func TestScanClasses(t *testing.T) {
+	t.Parallel()
 	cs := mustClasses(t)
 	for _, c := range []struct{ text, want string }{
 		{"see /Us" + "ers/jane/work/x", "home"},
@@ -48,6 +49,7 @@ func TestScanClasses(t *testing.T) {
 }
 
 func TestScanDiffPlacesLinesAndPaths(t *testing.T) {
+	t.Parallel()
 	cs := mustClasses(t)
 	diff := "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,0 +5,2 @@\n+fine\n+see PD" + "-225\n" +
 		"diff --git a/PD" + "-225.txt b/PD" + "-225.txt\n--- /dev/null\n+++ b/PD" + "-225.txt\n@@ -0,0 +1 @@\n+ok\n"
@@ -67,6 +69,7 @@ func TestScanDiffPlacesLinesAndPaths(t *testing.T) {
 }
 
 func TestScanDiffRefusesShortHunk(t *testing.T) {
+	t.Parallel()
 	cs := mustClasses(t)
 	if _, _, err := scanDiff(cs, "+++ b/a\n@@ -1 +1,3 @@\n+one\ndiff --git a b\n"); err == nil {
 		t.Fatal("a hunk shorter than its header must be an error")
@@ -74,6 +77,7 @@ func TestScanDiffRefusesShortHunk(t *testing.T) {
 }
 
 func TestUnquote(t *testing.T) {
+	t.Parallel()
 	if got := unquote(`"b/caf\303\251.txt"`); got != "b/café.txt" {
 		t.Errorf("got %q", got)
 	}
@@ -83,6 +87,7 @@ func TestUnquote(t *testing.T) {
 }
 
 func TestLoadClassesRefusals(t *testing.T) {
+	t.Parallel()
 	for _, text := range []string{
 		`{"version":2,"classes":[{"name":"a","what":"w","pattern":"x"}]}`,
 		`{"version":1,"classes":[]}`,

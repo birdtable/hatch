@@ -53,6 +53,7 @@ func leakRange(t *testing.T, dir, b string) (int, string, string) {
 //
 // What it costs when this fails: a library cannot take the shim, or change its pin with it, without a lead's switch.
 func TestHatchsShimBesideAReleasePinNeedsNoVariable(t *testing.T) {
+	t.Parallel()
 	dir, b := onShim(t, map[string]string{shim.Path: shim.Text, shim.PinPath: releasePin})
 	_, out, errb := leakRange(t, dir, b)
 	if !strings.Contains(out, "hooks ok, hooks/ is hatch's shim beside a release pin (v0.14.0), so no variable is needed for hooks/pre-push") || strings.Contains(out, "hooks refused") {
@@ -65,6 +66,7 @@ func TestHatchsShimBesideAReleasePinNeedsNoVariable(t *testing.T) {
 // What it costs when this fails: a hand-edited hook, or a shim that runs code no release vouches for, is pushed
 // with nobody having said so.
 func TestAnythingButTheShimBesideAReleasePinIsRefused(t *testing.T) {
+	t.Parallel()
 	good := func() map[string]string { return map[string]string{shim.Path: shim.Text, shim.PinPath: releasePin} }
 	with := func(name, text string) map[string]string { m := good(); m[name] = text; return m }
 	cases := map[string]struct {
@@ -85,7 +87,14 @@ func TestAnythingButTheShimBesideAReleasePinIsRefused(t *testing.T) {
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			dir, b := onShim(t, c.files, c.plain...)
-			code, out, errb := leakRange(t, dir, b)
+			var code int
+			var out, errb string
+			// One goes through the whole check, the rest through the hooks step.
+			if name == "an edited shim" {
+				code, out, errb = leakRange(t, dir, b)
+			} else {
+				code, out, errb = stepped(t, dir, []string{"hooks"}, RefsVar+"="+git(t, dir, "rev-parse", "HEAD")+":"+b)
+			}
 			if code != 1 || !strings.Contains(out, "hooks refused") || !strings.Contains(errb, "set "+AllowHooksVar+"=1") {
 				t.Errorf("refused? exit %d\nout %s\nerr %s", code, out, errb)
 			}
@@ -97,6 +106,7 @@ func TestAnythingButTheShimBesideAReleasePinIsRefused(t *testing.T) {
 //
 // What it costs when this fails: the first push after a pin move builds the scanner inside the push check's time.
 func TestWarmBuildsTheScannerAndNeedsNoNamesList(t *testing.T) {
+	t.Parallel()
 	dir, _ := push(t, map[string]string{"a.txt": "a\n"}, "add a")
 	git(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
 	var out, errb strings.Builder
