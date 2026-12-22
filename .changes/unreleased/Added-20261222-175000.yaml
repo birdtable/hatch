@@ -1,0 +1,3 @@
+kind: Added
+body: "`hatch budget` can excuse an overrun on Windows, which keeps no load average, by the share of the CPUs that were busy: `--busy-share` names the share, `--busy` prints a sample and `--busy-before` takes it back. A caller on Windows gets no excuse until it passes `--busy-share`."
+time: 2026-12-22T17:50:00Z

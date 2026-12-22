@@ -2,11 +2,12 @@
 // forgives an overrun only when the machine was loaded.
 //
 // Built on: the standard library, github.com/birdtable/go-proc/load (the
-// load average, and the CPU count it was read on) and go-proc/proc (the command --cpu runs, and the CPU
+// load average, the CPU count it was read on and, on Windows, the CPUs that were busy) and go-proc/proc (the command --cpu runs, and the CPU
 // time of its tree).
 // Adds: --cpu, which judges a tier by the CPU time of its tree, user plus system, against a row of the
 // caller's file, and names a tree it could not read whole; the load-aware verdict, which reads a limit from the caller's budgets
-// file and judges strictly when the load is unknown, as on Windows; the CPU
+// file and judges strictly when the load is unknown; where the system keeps no load average (Windows), a
+// verdict by the share of the CPUs that were busy, which the caller names; the CPU
 // count on the load line, as a fact, and --loaded-when before-and-end.
 // Configured by: the caller, in every flag of hatch budget; the package holds
 // no project policy.
@@ -41,9 +42,10 @@ const (
 	exitUsage  = 2
 )
 
-const usage = `usage: hatch budget --budgets <file> --row <regexp> --tier <name> --since <unix seconds> [--prefix <text>] [--window <minutes> [--limit <load> --loaded-when <which>] [--load-before <load>]] [--noun <words>] [--excused <words>] [--advice <text>]
+const usage = `usage: hatch budget --budgets <file> --row <regexp> --tier <name> --since <unix seconds> [--prefix <text>] [--window <minutes> [--limit <load> --loaded-when <which>] [--load-before <load>] [--busy-share <share> [--busy-before <busy/CPUs>]]] [--noun <words>] [--excused <words>] [--advice <text>]
        hatch budget --cpu --cpu-row <regexp> --budgets <file> --row <regexp> --tier <name> --since <unix seconds> [the flags above] -- <command> [args]
        hatch budget --load --window <minutes>
+       hatch budget --busy
 
 hatch holds no policy: the caller names each value.
   --budgets      the budgets file (required); the id of a row is --prefix then --tier
@@ -68,6 +70,16 @@ hatch holds no policy: the caller names each value.
   --load-before  a load the caller sampled before its first unit of work on the machine (needs --window);
                  unset, none was sampled. A sample taken between two tiers of one run holds the earlier
                  tier's load and tells nothing about another job.
+  --busy-share   above 0 and below 1: where the system keeps no load average (Windows), an overrun is forgiven
+                 when more than this share of the CPUs was busy at the sample --loaded-when names (needs
+                 --limit, whose figure is never compared with busy CPUs); unset, the busy CPUs excuse
+                 nothing and are not read. A sample is half a second: it can catch a short peak, or miss
+                 a job that stopped just before, and before-and-end asks for both samples. The sample at the
+                 end is read only when the tier is over its limit, after the tier's own work has ended.
+                 Where there is a load average, --busy-share and --busy-before change nothing.
+  --busy-before  what --busy printed before the caller's first unit of work on the machine (needs --window);
+                 unset, none was sampled
+  --busy         print the CPUs busy over half a second, as busy/CPUs, and stop (Windows alone)
   --noun         what the load lines call the judged span (required with --limit); unset, the lines name none
   --excused      the words after "is over budget," on a forgiven overrun (required with --limit)
   --advice       the text that follows "is over its budget:" on a failure; unset, none is added
@@ -185,6 +197,9 @@ func Run(ctx context.Context, args []string, now time.Time, load LoadSource, std
 	excused := fl.String("excused", "", "the words after \"is over budget,\" on a forgiven overrun")
 	advice := fl.String("advice", "", "the text after \"is over its budget:\"")
 	sample := fl.Bool("load", false, "print the load average and stop")
+	busy := fl.Bool("busy", false, "print the busy CPUs and stop")
+	share := fl.Float64("busy-share", 0, "the share of the CPUs busy above which an overrun is forgiven")
+	busyText := fl.String("busy-before", "", "the busy CPUs sampled before the tier, as --busy printed them")
 	cpu := fl.Bool("cpu", false, "judge the CPU time of the command after --")
 	cpuRowExpr := fl.String("cpu-row", "", "one row of the CPU limits, with the groups id and limit")
 	if err := fl.Parse(args); err != nil || (!*cpu && fl.NArg() != 0) {
@@ -194,6 +209,15 @@ func Run(ctx context.Context, args []string, now time.Time, load LoadSource, std
 	set := map[string]bool{}
 	fl.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	badWindow := set["window"] && *window != 1 && *window != 5 && *window != 15
+	if *busy {
+		s, err := BusySample(ctx)
+		if err != nil {
+			line(stderr, "hatch budget: %v", err)
+			return exitFailed
+		}
+		line(stdout, "%s", s)
+		return exitDone
+	}
 	if *sample {
 		if !set["window"] || badWindow {
 			io.WriteString(stderr, usage)
@@ -207,8 +231,14 @@ func Run(ctx context.Context, args []string, now time.Time, load LoadSource, std
 		fmt.Fprintf(stdout, "%.2f\n", l)
 		return exitDone
 	}
-	needsLoad := set["limit"] || set["load-before"] || set["loaded-when"]
-	if *budgets == "" || *rowExpr == "" || *tier == "" || *since <= 0 || badWindow ||
+	needsLoad := set["limit"] || set["load-before"] || set["loaded-when"] || set["busy-before"]
+	var busyBefore *busyReading
+	badBusy := set["busy-share"] && !(set["limit"] && *share > 0 && *share < 1)
+	if set["busy-before"] {
+		r, ok := parseBusy(*busyText)
+		busyBefore, badBusy = &r, badBusy || !ok
+	}
+	if *budgets == "" || *rowExpr == "" || *tier == "" || *since <= 0 || badWindow || badBusy ||
 		(needsLoad && !set["window"]) ||
 		(set["limit"] && (!(*limit >= 0) || !(*when == "before" || *when == "end" || *when == "either" || *when == "before-and-end"))) ||
 		(set["limit"] && (strings.TrimSpace(*noun) == "" || strings.TrimSpace(*excused) == "")) ||
@@ -296,6 +326,7 @@ func Run(ctx context.Context, args []string, now time.Time, load LoadSource, std
 	var end float64
 	var cpus int
 	var endErr error
+	noAverage := false
 	if set["window"] {
 		end, cpus, endErr = load(ctx, *window)
 		switch {
@@ -305,6 +336,10 @@ func Run(ctx context.Context, args []string, now time.Time, load LoadSource, std
 			fmt.Fprintf(stdout, "budget: load %.1f before%s, %.1f at its end%s\n", *before, span, end, onCPUs(cpus))
 		default:
 			fmt.Fprintf(stdout, "budget: load %.1f at its end%s; none was sampled before%s\n", end, onCPUs(cpus), span)
+		}
+		noAverage = keepsNoAverage(endErr)
+		if noAverage && busyBefore != nil {
+			line(stdout, "budget: %s before%s", busyFigure(*busyBefore), span)
 		}
 	}
 	if *cpu {
@@ -319,6 +354,12 @@ func Run(ctx context.Context, args []string, now time.Time, load LoadSource, std
 	if set["limit"] {
 		if loaded, which := Loaded(*before, end, endErr, *limit, *when, *noun); loaded {
 			fmt.Fprintf(stdout, "budget: %s is over budget, %s: %s\n", id, *excused, which)
+			return exitDone
+		}
+	}
+	if noAverage && set["busy-share"] {
+		if loaded, which := busyLoaded(ctx, busyBefore, *share, *when, *noun, stdout); loaded {
+			line(stdout, "budget: %s is over budget, %s: %s", id, *excused, which)
 			return exitDone
 		}
 	}
