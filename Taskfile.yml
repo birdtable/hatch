@@ -211,14 +211,14 @@ tasks:
         timeout: 36m
 
   install-smoke:
-    desc: 'release-tier.yml''s install job: hatch installs and runs its workflows command'
+    desc: 'release-tier.yml''s install job: hatch installs and runs its fmt command'
     env:
       GOFLAGS: '-mod=mod'
       GOPROXY: 'https://proxy.golang.org'
     cmds:
       - cmd: go install ./cmd/hatch
         timeout: 18m
-      - cmd: go run ./cmd/hatch workflows -C internal/workflows/testdata/clean --allow-secret EXAMPLE_TOKEN
+      - cmd: go run ./cmd/hatch fmt
         timeout: 18m
 
   release-stress:
