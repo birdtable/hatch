@@ -140,6 +140,19 @@ func TestALongObjectIsGreenWhenCleanAndSaysAFindingOnce(t *testing.T) {
 	}
 }
 
+// Two tokens of one rule in a short object are two findings.
+//
+// What it costs when this fails: whoever removes the one they are told of pushes the other.
+func TestTwoTokensOfOneRuleInAShortObjectAreTwoFindings(t *testing.T) {
+	t.Parallel()
+	r := newLongRepo(t)
+	first, second := tokenForTest(t), tokenForTest(t)
+	id, code, all := r.scan(t, "commit", "token = "+first+"\nother = "+second+"\n")
+	if code != 1 || strings.Count(all, "rule github-pat in commit "+id) != 2 || !strings.Contains(all, " 2 finding(s)") {
+		t.Errorf("exit %d, want 1 naming the commit twice:\n%s", code, all)
+	}
+}
+
 // A short object is one file. A long one is the whole, and beside it pieces that gitleaks reads in one chunk each:
 // each padded as an object is, together all of it, two neighbours sharing 16 KiB or more, and a piece starting at the
 // start of a line where one lies near.

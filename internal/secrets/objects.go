@@ -359,19 +359,23 @@ func (s rulesScan) objectsPass(ctx context.Context, dir, config string, kinds ma
 	return "gitleaks did not read all of the commit and tag objects, so they are not known to be clean"
 }
 
-// namedByObject is the red reason for what gitleaks found in the objects, each finding by its rule and object, said
-// once however many times, and in however many files of the object, gitleaks saw it.
+// namedByObject is the red reason for what gitleaks found in the objects, each finding by its rule and object. Each
+// finding in a whole object is listed; a piece adds only a rule and object not listed yet.
 func namedByObject(code int, found []finding, kinds map[string]string) string {
 	var named []string
-	said := map[string]bool{}
-	for _, f := range found {
-		id := objectOf(f.File)
-		kind, known := kinds[id]
-		if !known {
-			return "gitleaks reported a finding in a file that is no object of the scan"
-		}
-		if one := fmt.Sprintf("rule %s in %s %s", plain(f.RuleID), kind, id); !said[one] {
-			said[one] = true
+	listed := map[string]bool{}
+	for _, inPiece := range []bool{false, true} {
+		for _, f := range found {
+			id := objectOf(f.File)
+			kind, known := kinds[id]
+			if !known {
+				return "gitleaks reported a finding in a file that is no object of the scan"
+			}
+			one := fmt.Sprintf("rule %s in %s %s", plain(f.RuleID), kind, id)
+			if (filepath.Base(f.File) != id) != inPiece || (inPiece && listed[one]) {
+				continue
+			}
+			listed[one] = true
 			named = append(named, one)
 		}
 	}
