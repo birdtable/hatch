@@ -50,12 +50,12 @@ func parseNames(text string) ([]class, error) {
 			continue
 		}
 		opts := regexp2.RegexOptions(regexp2.ECMAScript | regexp2.IgnoreCase)
-		re, err := regexp2.Compile(l, opts)
+		re, err := compile(l, opts)
 		if err != nil {
 			return nil, fmt.Errorf("line %d of the names list is not a regular expression this check can read", i+1)
 		}
 		re.MatchTimeout = matchTimeout
-		out = append(out, class{name: "name", what: "a name on the private list", re: re, opts: opts})
+		out = append(out, class{name: "name", what: "a name on the private list", src: l, re: re, opts: opts})
 	}
 	if len(out) == 0 {
 		return nil, errors.New("the names list holds no entry, so nothing was checked")

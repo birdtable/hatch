@@ -1,0 +1,3 @@
+kind: Security
+body: "`hatch leak` reads word edges as the shared check does, so an id or a listed name beside a letter outside ASCII is found. A line of the names list that itself holds such a letter is read as before."
+time: 2026-12-22T11:40:00Z
