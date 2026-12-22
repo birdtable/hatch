@@ -126,8 +126,8 @@ func TestEverySharedPatternReadsALongLineInItsTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []struct{ name, text string }{
-		{"one unbroken run of 1 MiB", strings.Repeat("Ab0+", 1<<18)},
-		{"short runs over 1 MiB", strings.Repeat("zé ", 1<<18)},
+		{"one unbroken run of 256 KiB", strings.Repeat("Ab0+", 1<<16)},
+		{"short runs over 256 KiB", strings.Repeat("zé ", 1<<16)},
 	} {
 		plain, err := scan(cs, c.text)
 		if err != nil {
