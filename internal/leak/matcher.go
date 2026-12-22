@@ -305,32 +305,22 @@ func (m *matcher) line(ls *lineState, counts, gate []int, n int) ([]hit, error) 
 	}
 	scanClass := func(ci int) error {
 		c := &m.classes[ci]
-		mt, err := c.re.FindRunesMatch(ls.runesOf())
-		for ; err == nil && mt != nil; mt, err = c.re.FindNextMatch(mt) {
+		err := c.matches(ls.runesOf(), func(mt *regexp2.Match) error {
 			part := ""
 			if g := mt.GroupByNumber(c.group); g != nil {
 				part = g.String()
 			}
-			allowed := false
-			for _, a := range c.allow {
-				ok, aerr := a.MatchString(part)
-				if aerr != nil {
-					return fmt.Errorf("a pattern of class %s ran past its time", c.name)
-				}
-				if ok {
-					allowed = true
-					break
-				}
-			}
+			allowed, err := c.allows(part)
 			if !allowed {
 				counts[ci]++
 				found = true
 			}
-		}
-		if err != nil {
+			return err
+		})
+		if errors.Is(err, errPastTime) {
 			return fmt.Errorf("a pattern of class %s ran past its time", c.name)
 		}
-		return nil
+		return err
 	}
 	if len(m.gated) > 0 {
 		clear(gate)
