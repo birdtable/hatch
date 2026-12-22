@@ -2,6 +2,7 @@ package leak
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -145,6 +146,27 @@ func TestTheSecretsConfigAppliesTheNamedRulesFromTheBase(t *testing.T) {
 			git(t, dir, "commit", "-q", "-m", "push")
 			spans = []span{{base: spans[0].head, head: git(t, dir, "rev-parse", "HEAD")}}
 		}
+		// A push with a whole in its arguments goes through the whole check; the rest run the secrets step, over the
+		// range made here, printed as Run prints it.
+		if rest, whole := strings.CutPrefix(strings.Join(args, " "), "whole"); !whole {
+			r, out, errb := stepRunner(t, dir, []string{"NAMES_FILE=" + privateList(t, "zzqx-no-such-name")})
+			if len(args) == 2 {
+				r.secretsConfig = args[1]
+			}
+			code, line := r.secrets(spans, "", "")
+			switch code {
+			case exitOK:
+				fmt.Fprintf(out, "hatch leak: secrets ok%s\n", line)
+			case exitRefused:
+				fmt.Fprintln(out, "hatch leak: secrets refused")
+				fmt.Fprintf(errb, "hatch leak: secrets: %s\n", line)
+			default:
+				fmt.Fprintf(errb, "hatch leak: secrets: %s\n", line)
+			}
+			return code, out.String(), errb.String()
+		} else {
+			args = strings.Fields(rest)
+		}
 		var out, errb strings.Builder
 		environ := append(os.Environ(), RefsVar+"="+spans[0].head+":"+spans[0].base+":"+topic, "NAMES_FILE="+privateList(t, "zzqx-no-such-name"))
 		code := Run(context.Background(), dir, environ, append([]string{"--names-list-env", "NAMES_FILE"}, args...), &out, &errb)
@@ -159,10 +181,10 @@ func TestTheSecretsConfigAppliesTheNamedRulesFromTheBase(t *testing.T) {
 	}
 	const flag = "--secrets-config"
 	allowed := map[string]*string{"docs/key.txt": new(key)}
-	if code, out, errb := run([]map[string]*string{allowed}, flag, "gate/leaks.toml"); code != exitOK || !strings.Contains(out, "secrets ok") {
+	if code, out, errb := run([]map[string]*string{allowed}, "whole", flag, "gate/leaks.toml"); code != exitOK || !strings.Contains(out, "secrets ok") {
 		t.Errorf("a key the named rules allow: exit %d\nout %s\nerr %s", code, out, errb)
 	}
-	if code, out, errb := run([]map[string]*string{allowed}); code != exitRefused || !strings.Contains(out, "secrets refused") {
+	if code, out, errb := run([]map[string]*string{allowed}, "whole"); code != exitRefused || !strings.Contains(out, "secrets refused") {
 		t.Errorf("the same push with no flag: exit %d, want the secrets step to refuse\nout %s\nerr %s", code, out, errb)
 	}
 	// A change to the named file with nothing else in it is a push the base's rules pass: it is read from the base.
