@@ -159,7 +159,7 @@ func (s scanner) past(ctx context.Context, dir, base string) ([]commit, []string
 	}
 	objs, err := s.git.Objects(ctx, dir, "commit", ids)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("read the commits: %w", err)
 	}
 	for i := range commits {
 		commits[i].headers = commithead.Of(objs[i])
