@@ -109,19 +109,26 @@ func download(ctx context.Context, client *http.Client, u *url.URL) (body []byte
 		case last.redirected:
 			return nil, errLocationUnread
 		case last.answered.Load():
-			return nil, errAnswerUnread
+			return nil, broke(err, errAnswerUnread)
 		case errors.As(err, &ue):
-			return nil, ue.Err
+			return nil, broke(err, ue.Err)
 		}
-		return nil, err
+		return nil, broke(err, err)
 	}
 	defer func() { err = errors.Join(err, resp.Body.Close()) }()
+	if resp.StatusCode >= http.StatusInternalServerError {
+		return nil, passing{answerWas(resp.StatusCode)}
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, answerWas(resp.StatusCode)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
-	if err == nil && len(b) > maxBytes {
+	if err != nil {
+		// A body cut short is thrown away whole.
+		return nil, passing{err}
+	}
+	if len(b) > maxBytes {
 		return nil, fmt.Errorf("refused: more than %d bytes", maxBytes)
 	}
-	return b, err
+	return b, nil
 }

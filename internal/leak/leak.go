@@ -109,9 +109,16 @@ func capFor(flagged bool, flagValue int, environ []string) (int, error) {
 	return defaultCap(environ)
 }
 
-const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--secrets-config <path>] [--max-target-megabytes <n>] [--timeout <duration>]
-       hatch leak --warm [--base-ref <ref>] [--timeout <duration>]
+const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--secrets-config <path>] [--max-target-megabytes <n>] [--gitleaks <path>] [--timeout <duration>]
+       hatch leak --warm [--base-ref <ref>] [--gitleaks <path>] [--timeout <duration>]
   --warm            check nothing: build the pinned gitleaks the secrets step would run, when go's cache lacks it
+  --gitleaks        run this gitleaks and build none. It is a path, never looked up on PATH, and no pushed commit may
+                    track it. It runs only when its build info, read without running it, says it is the tool of
+                    the --base-ref's tools/gitleaks.mod (on a first push, of hatch's own pin) at exactly that
+                    version, with the sum the pin's tools/gitleaks.sum gives it and no module or dependency
+                    replaced; anything else is exit 2. On Windows the name ends in .exe. Build info is what a
+                    file says of itself:
+                    whoever sets the command is trusted with the path
   --secrets-config  a file of the work tree, a slash path below its top, that the secrets step reads as its rules in
                     place of the root .gitleaks.toml. The file is read from the --base-ref
                     ref for every range (never the pushed copy, nor the range's own base): one that is a link, or under a link,
@@ -193,6 +200,10 @@ type runner struct {
 	idLen int                // the length of an object name, asked of git once
 	reads map[string]reading // each change's paths and patch, read once for public-text and names
 
+	dir          string   // where the run was started, which a relative --gitleaks is under
+	gitleaksPath string   // --gitleaks: the caller's scanner, checked against the pin and never built
+	heads        []string // the pushed commits, which may not track --gitleaks
+
 	namesList string          // the names list's path, "" when the run was given none
 	lists     []class         // every list the run has, read at the first path a step would print
 	hits      map[string]bool // what hidden found of each path
@@ -208,13 +219,21 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	fl.StringVar(&secretsConfig, "secrets-config", "", "")
 	var warm bool
 	fl.BoolVar(&warm, "warm", false, "")
+	var gitleaksPath string
+	fl.StringVar(&gitleaksPath, "gitleaks", "", "")
 	fl.StringVar(&baseRef, "base-ref", "refs/remotes/origin/main", "")
 	fl.DurationVar(&timeout, "timeout", timeout, "")
 	capMB := secrets.DefaultMaxTargetMegabytes
 	fl.IntVar(&capMB, "max-target-megabytes", capMB, "")
 	err := fl.Parse(args)
-	flagged := false
-	fl.Visit(func(f *flag.Flag) { flagged = flagged || f.Name == "max-target-megabytes" })
+	flagged, unnamedScanner := false, false
+	fl.Visit(func(f *flag.Flag) {
+		flagged = flagged || f.Name == "max-target-megabytes"
+		unnamedScanner = unnamedScanner || f.Name == "gitleaks" && gitleaksPath == ""
+	})
+	if err == nil && unnamedScanner {
+		err = errors.New("--gitleaks names a program's path")
+	}
 	if err == nil {
 		capMB, err = capFor(flagged, capMB, environ)
 	}
@@ -243,12 +262,16 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	r := &runner{ctx: ctx, git: g, environ: environ, stdout: stdout, stderr: stderr, timeout: timeout, baseRef: baseRef, rules: value(environ, AllowRulesVar) == "1"}
 	r.secretsConfig = secretsConfig
 	r.capMB = capMB
+	r.dir, r.gitleaksPath = dir, gitleaksPath
 	if r.top, err = r.git.Top(ctx, dir); err != nil {
 		return fail("the work tree's top cannot be read: %v", gitrun.Bare(err))
 	}
 	if warm {
 		_, err := r.git.Commit(ctx, r.top, baseRef)
 		r.first = err != nil
+		if head, err := r.git.Commit(ctx, r.top, "HEAD"); err == nil {
+			r.heads = []string{head}
+		}
 		if _, err := r.gitleaks(); err != nil {
 			return fail("%v", err)
 		}
@@ -277,6 +300,9 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	}
 	if r.first {
 		fmt.Fprintln(stdout, firstNote)
+	}
+	for _, s := range spans {
+		r.heads = append(r.heads, s.head)
 	}
 	for _, step := range []struct {
 		name string
@@ -1025,6 +1051,7 @@ func (r *runner) pushedRulesRefused(head string) string {
 // gitleaks is the path of the program the base ref's tools/gitleaks.mod pins: go builds it on first use and keeps
 // it in its cache. The pin is read from the base ref's objects, never the pushed tree, so a branch that edits
 // tools/gitleaks.mod and its sum is still scanned by the ref's gitleaks. On a first push it is hatch's own.
+// With --gitleaks it is the caller's program instead, held to that pin, and nothing is built.
 func (r *runner) gitleaks() (string, error) {
 	dir, err := os.MkdirTemp("", "hatch-leak-gitleaks-")
 	if err != nil {
@@ -1038,6 +1065,9 @@ func (r *runner) gitleaks() (string, error) {
 	}
 	if err != nil {
 		return "", err
+	}
+	if r.gitleaksPath != "" {
+		return r.named(filepath.Join(dir, "go.mod"))
 	}
 	// The pin is the module of a folder of its own, so no file of the pushed tree is read: a vendor/ there is
 	// not built as gitleaks. GOWORK is off and GOFLAGS is -mod=readonly whatever the caller set.
