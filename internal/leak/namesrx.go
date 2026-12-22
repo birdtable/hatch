@@ -50,7 +50,7 @@ func parseNames(text string) ([]class, error) {
 			continue
 		}
 		opts := regexp2.RegexOptions(regexp2.ECMAScript | regexp2.IgnoreCase)
-		re, err := compile(l, opts)
+		re, err := regexp2.Compile(listEdges(l), opts)
 		if err != nil {
 			return nil, fmt.Errorf("line %d of the names list is not a regular expression this check can read", i+1)
 		}

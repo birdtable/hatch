@@ -85,7 +85,11 @@ func newMatcher(classes []class, names bool) (*matcher, error) {
 		if c.opts&regexp2.Singleline != 0 {
 			flags += "s"
 		}
-		src = jsEdges(src) // one at a time: a line left as written leaves the others translated
+		if names {
+			src = listEdges(src)
+		} else {
+			src = jsEdges(src)
+		}
 		if flags != "" {
 			alts = append(alts, "(?"+flags+":"+src+")")
 		} else {

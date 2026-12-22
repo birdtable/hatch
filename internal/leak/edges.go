@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"unicode"
 
 	"github.com/dlclark/regexp2"
 )
@@ -31,13 +30,21 @@ func compile(src string, opts regexp2.RegexOptions) (*regexp2.Regexp, error) {
 // repeat, is read with case.
 var bothCases = regexp.MustCompile(`\[(?:\\w|A-Za-z|0-9|_|\.|-)*(?:\\w|A-Za-z)(?:\\w|A-Za-z|0-9|_|\.|-)*\](?:[+*?]\??|\{[0-9,]+\}\??)?`)
 
-// jsEdges is src with each \b and \B outside a set written out. An expression that holds a character outside ASCII,
-// which only a line of the names list does, is left as written: by ASCII word edges a name that starts or ends with
-// such a letter would never be found.
+// jsEdges is an expression of the shared patterns as it is compiled: the shared check's word edges, and its reading
+// of a two-case set.
 func jsEdges(src string) string {
-	if strings.IndexFunc(src, func(r rune) bool { return r > unicode.MaxASCII }) >= 0 {
-		return src
-	}
+	return bothCases.ReplaceAllString(writeEdges(src, edge, notEdge), "(?-i:$0)")
+}
+
+// listEdges is a line of the names list as it is compiled. Each \b and \B takes either edge, the shared check's or
+// Go's: by the shared check's alone a name that starts or ends with a letter outside ASCII would be lost, also where
+// the line matches that letter without holding it.
+func listEdges(src string) string {
+	return writeEdges(src, `(?:\b|`+edge+`)`, `(?:\B|`+notEdge+`)`)
+}
+
+// writeEdges is src with each \b and \B outside a set written as b and notB.
+func writeEdges(src, b, notB string) string {
 	var out strings.Builder
 	inSet := false
 	for i := 0; i < len(src); i++ {
@@ -46,9 +53,9 @@ func jsEdges(src string) string {
 			i++
 			switch {
 			case !inSet && src[i] == 'b':
-				out.WriteString(edge)
+				out.WriteString(b)
 			case !inSet && src[i] == 'B':
-				out.WriteString(notEdge)
+				out.WriteString(notB)
 			default:
 				out.WriteByte(ch)
 				out.WriteByte(src[i])
@@ -61,5 +68,5 @@ func jsEdges(src string) string {
 		}
 		out.WriteByte(src[i])
 	}
-	return bothCases.ReplaceAllString(out.String(), "(?-i:$0)")
+	return out.String()
 }
