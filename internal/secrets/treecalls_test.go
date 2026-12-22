@@ -14,8 +14,24 @@ import (
 	"github.com/birdtable/hatch/internal/gitrun"
 )
 
-// wrapName is the name the test binary is copied to, to stand in front of git: TestMain sees it in os.Args[0].
+// wrapName is the name the test binary is given, to stand in front of git: TestMain sees it in os.Args[0].
 const wrapName = "gitwrap"
+
+// copyName is the argument on which the test binary writes a copy of itself to the path after it (TestMain).
+const copyName = "standin-copy"
+
+// copySelf writes this binary to path, executable.
+func copySelf(path string) int {
+	exe, err := os.Executable()
+	if err != nil {
+		return 96
+	}
+	data, err := os.ReadFile(exe)
+	if err != nil || os.WriteFile(path, data, 0o700) != nil {
+		return 96
+	}
+	return 0
+}
 
 // wrapGit runs the git named in the file "real" beside the binary, and writes its arguments to the file "log" beside
 // it, one run a line, each argument ended by a unit separator.
@@ -62,14 +78,14 @@ func gitCalls(t *testing.T, dir string) [][]string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(self)
-	if err != nil {
-		t.Fatal(err)
-	}
 	folder := t.TempDir()
 	wrap := filepath.Join(folder, wrapName+filepath.Ext(self))
-	if err := os.WriteFile(wrap, data, 0o700); err != nil {
-		t.Fatal(err)
+	// This process never holds the program open for writing: a process another test starts would inherit the file, and
+	// Linux will not run a file that is open for writing. So it is a link, else a copy that a child makes.
+	if os.Link(self, wrap) != nil {
+		if out, err := exec.CommandContext(t.Context(), self, copyName, wrap).CombinedOutput(); err != nil { //nolint:gosec // the test binary itself
+			t.Fatal(err, string(out))
+		}
 	}
 	if err := os.WriteFile(filepath.Join(folder, "real"), []byte(g.Path), 0o600); err != nil {
 		t.Fatal(err)
