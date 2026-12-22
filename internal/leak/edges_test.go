@@ -112,3 +112,34 @@ func TestASharedPatternsIDIsFoundBesideALetterOutsideASCII(t *testing.T) {
 		check(one, om, classes[i]+" at the end of a line of 1 MiB", long, classes[i])
 	}
 }
+
+// Every class of the shared patterns reads a long line to its end, by the plain scan and by the matcher: one unbroken
+// run of word characters, as base64 is, and short runs with no @. The unit job runs with the race detector, so the
+// limit on a match is held there.
+//
+// What it costs when this fails: a push with one long line is held, or ends red on the limit of a match.
+func TestEverySharedPatternReadsALongLineInItsTime(t *testing.T) {
+	t.Parallel()
+	cs := mustClasses(t)
+	m, err := newMatcher(cs, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ name, text string }{
+		{"one unbroken run of 1 MiB", strings.Repeat("Ab0+", 1<<18)},
+		{"short runs over 1 MiB", strings.Repeat("zé ", 1<<18)},
+	} {
+		plain, err := scan(cs, c.text)
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		} else if got := classNames(plain); got != "" {
+			t.Errorf("%s: got %q, want no hit", c.name, got)
+		}
+		all, err := scanPiece(t.Context(), []*matcher{m}, c.text)
+		if err != nil {
+			t.Errorf("%s by the matcher: %v", c.name, err)
+		} else if got := classNames(all[0]); got != "" {
+			t.Errorf("%s by the matcher: got %q, want no hit", c.name, got)
+		}
+	}
+}
