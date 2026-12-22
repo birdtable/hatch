@@ -9,9 +9,11 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -31,14 +33,15 @@ func TestMain(m *testing.M) {
 	if strings.TrimSuffix(filepath.Base(os.Args[0]), filepath.Ext(os.Args[0])) == wrapName {
 		os.Exit(wrapGit(os.Args[1:]))
 	}
-	// "dir" is the run over the commit and tag objects, which the stand-in finds nothing in.
+	// "dir" is the run over the commit and tag objects, which the stand-in finds nothing in, and says how much it read.
 	if len(os.Args) > 1 && os.Args[1] == "dir" {
 		for i, a := range os.Args {
 			if a == "--report-path" && i+1 < len(os.Args) && os.WriteFile(os.Args[i+1], []byte("[]"), 0o600) != nil {
 				os.Exit(98) //nolint:forbidigo // the stand-in is a child process
 			}
 		}
-		os.Exit(0) //nolint:forbidigo // the stand-in is a child process
+		standInCount(os.Stderr, os.Args[len(os.Args)-1]) //nolint:forbidigo // the stand-in is a child process: its own stderr is the stream the scan reads
+		os.Exit(0)                                       //nolint:forbidigo // the stand-in is a child process
 	}
 	if len(os.Args) > 1 && os.Args[1] == "git" {
 		os.Exit(fakeGitleaks(os.Args[2:], os.Stdout, os.Stderr)) //nolint:forbidigo // the stand-in is a child process: its own stdout and stderr are the streams the scan reads
@@ -48,6 +51,35 @@ func TestMain(m *testing.M) {
 		os.RemoveAll(hatchDir)
 	}
 	os.Exit(code)
+}
+
+// unreadMark is in a file the stand-in's "dir" run passes over, as gitleaks passes over a file it takes for binary.
+const unreadMark = "the stand-in does not read this"
+
+// standInCount writes gitleaks's line of how many bytes it read: all of the files of target but those with unreadMark.
+func standInCount(stderr io.Writer, target string) {
+	debug := slices.Contains(os.Args, "debug")
+	n := 0
+	err := filepath.WalkDir(target, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		switch {
+		case err != nil:
+		case !bytes.Contains(b, []byte(unreadMark)):
+			n += len(b)
+		case debug:
+			fmt.Fprintf(stderr, "DBG skipping binary file mime_type=application/x-tar path=%s\n", path)
+		}
+		if err != nil {
+			return fmt.Errorf("the stand-in cannot read %s: %w", path, err)
+		}
+		return nil
+	})
+	if err == nil {
+		fmt.Fprintf(stderr, "INF scanned ~%d bytes\n", n)
+	}
 }
 
 func fakeGitleaks(args []string, stdout, stderr io.Writer) int {

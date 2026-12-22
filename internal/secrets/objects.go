@@ -1,12 +1,16 @@
 package secrets
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -110,7 +114,7 @@ func (s rulesScan) objects(ctx context.Context, passes, scope []string, tags []t
 			return fmt.Sprintf("%s %s holds a NUL byte, which gitleaks reads as a binary file and skips", kind, id)
 		}
 		kinds[id] = kind
-		if err := os.WriteFile(filepath.Join(dir, id), withoutGitIDs(kind, obj), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, id), append(bytes.Repeat([]byte("\n"), objectPadding), withoutGitIDs(kind, obj)...), 0o600); err != nil {
 			return "a copy of the objects cannot be made: " + gitrun.Bare(err).Error()
 		}
 		return ""
@@ -135,6 +139,36 @@ func (s rulesScan) objects(ctx context.Context, passes, scope []string, tags []t
 		}
 	}
 	return ""
+}
+
+// objectPadding is the newlines written ahead of each object. gitleaks takes a file whose first chunk carries another
+// file type's mark at that type's offset for a binary one, and ends green without reading it. The furthest offset of
+// gitleaks 8.30.1 (h2non/filetype 1.1.3) is that of CD001, byte 32769, which is read only in a chunk longer than 32773
+// bytes, so the padding puts every such offset among the newlines. A finding here names no line, so none moves.
+const objectPadding = 40_000
+
+var (
+	readLine    = regexp.MustCompile(`(?m)\bscanned ~([0-9]+) bytes`)
+	skippedLine = regexp.MustCompile(`(?m)\bskipping [^\n]*\bpath=(\S+)`)
+)
+
+// readWhole says whether gitleaks, by its own count, read every byte of the files in dir. It passes over a file for
+// more than one reason and ends green each time, saying so only at debug level.
+func readWhole(res proc.Result, dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	var written int64
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil {
+			return false
+		}
+		written += info.Size()
+	}
+	counts := readLine.FindAllSubmatch(slices.Concat(res.Stdout, []byte("\n"), res.Stderr), -1)
+	return len(counts) == 1 && string(counts[0][1]) == strconv.FormatInt(written, 10)
 }
 
 // withoutGitIDs is obj without the object ids git itself writes, its lines kept in number: one rule of gitleaks
@@ -217,15 +251,18 @@ func (s rulesScan) objectsPass(ctx context.Context, dir, config string, kinds ma
 		}
 		args = append(args, "--config", abs)
 	}
-	res, err := proc.Run(ctx, proc.Cmd{
-		Path:      s.bin,
-		Args:      append(args, "."),
-		Dir:       dir,
-		Env:       gitenv.Env(proc.Bare()),
-		Timeout:   s.timeout,
-		MaxOutput: maxOutput,
-		Drain:     2 * time.Second,
-	})
+	run := func(more ...string) (proc.Result, error) {
+		return proc.Run(ctx, proc.Cmd{
+			Path:      s.bin,
+			Args:      slices.Concat(args, more, []string{"."}),
+			Dir:       dir,
+			Env:       gitenv.Env(proc.Bare()),
+			Timeout:   s.timeout,
+			MaxOutput: maxOutput,
+			Drain:     2 * time.Second,
+		})
+	}
+	res, err := run()
 	if err != nil {
 		return "gitleaks did not run to its end over the commit and tag objects: " + gitrun.Bare(err).Error()
 	}
@@ -235,6 +272,16 @@ func (s rulesScan) objectsPass(ctx context.Context, dir, config string, kinds ma
 	found, err := readFindings(report)
 	if err != nil || (res.Code != 0 && len(found) == 0) {
 		return fmt.Sprintf("gitleaks exited %d over the commit and tag objects and no report of it can be read: it failed", res.Code)
+	}
+	if len(found) == 0 && !readWhole(res, dir) {
+		// A second run, at debug level, is where the file passed over is named; none of its output is shown.
+		again, err := run("--log-level", "debug")
+		if m := skippedLine.FindSubmatch(again.Stderr); err == nil && m != nil {
+			if id := filepath.Base(string(m[1])); kinds[id] != "" {
+				return fmt.Sprintf("gitleaks did not read %s %s, so it is not known to be clean", kinds[id], id)
+			}
+		}
+		return "gitleaks did not read all of the commit and tag objects, so they are not known to be clean"
 	}
 	if len(found) == 0 {
 		return ""

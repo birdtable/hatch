@@ -3,11 +3,13 @@ package secrets
 import (
 	"crypto/sha256"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/birdtable/go-proc/proc"
 	"github.com/birdtable/hatch/internal/gitrun"
 	"github.com/birdtable/hatch/internal/testgit"
 )
@@ -165,5 +167,83 @@ func TestATagNamedTwiceIsReadOnce(t *testing.T) {
 	}
 	if want := []string{outer, inner}; !slices.Equal(ids, want) {
 		t.Errorf("read %v, want %v", ids, want)
+	}
+}
+
+// An object whose text puts another file type's mark where gitleaks looks for one is scanned as text: the token in
+// it is found. The marks are a tar file's, at byte 257, and a DICOM file's, at byte 128.
+//
+// What it costs when this fails: gitleaks takes the object for a binary file, skips it and ends green.
+func TestAnObjectWithAnotherFileTypesMarkIsStillRead(t *testing.T) {
+	t.Parallel()
+	markedObjects(t, map[string]int{"ustar": 257, "DICM": 128})
+}
+
+// markedObjects makes, for each mark, a commit and an annotated tag whose text as the scan writes it holds the mark at
+// that byte, ahead of a made-up token, and wants a built hatch to name the object and the rule of each.
+func markedObjects(t *testing.T, marks map[string]int) {
+	t.Helper()
+	bin := realGitleaksInPush(t)
+	hatch := hatchBinary(t)
+	secret := tokenForTest(t)
+	dir := repo(t, map[string]string{"a.txt": "one\n"})
+	base := strings.TrimSpace(testgit.Out(t, dir, "rev-parse", "HEAD"))
+	tree := strings.TrimSpace(testgit.Out(t, dir, "rev-parse", base+"^{tree}"))
+	const who = "T <t@example.invalid> 1 +0000\n"
+	heads := map[string]string{
+		"commit": "tree " + tree + "\nparent " + base + "\nauthor " + who + "committer " + who + "\n",
+		"tag":    "object " + base + "\ntype commit\ntag v\ntagger " + who + "\n",
+	}
+	for mark, at := range marks {
+		for kind, head := range heads {
+			filler := at - len(withoutGitIDs(kind, []byte(head)))
+			if filler < 0 {
+				t.Fatalf("%s: the headers of a %s reach past byte %d", mark, kind, at)
+			}
+			write(t, dir, ".git/made-object", head+strings.Repeat("a", filler)+mark+"\n\ntoken = "+secret+"\n")
+			id := strings.TrimSpace(testgit.Out(t, dir, "hash-object", "-t", kind, "-w", "--literally", ".git/made-object"))
+			args := []string{"secrets", "--gitleaks", bin, "--dir", dir, "--range", base + ".." + id}
+			if kind == "tag" {
+				args = []string{"secrets", "--gitleaks", bin, "--dir", dir, "--range", base + ".." + base, "--tag", id}
+			}
+			code, all := runHatch(t, hatch, args...)
+			if code != 1 || !strings.Contains(all, "rule github-pat in "+kind+" "+id) || strings.Contains(all, secret) {
+				t.Errorf("%s in a %s: exit %d, want 1 naming it and no token:\n%s", mark, kind, code, all)
+			}
+		}
+	}
+}
+
+// runHatch runs the built program and returns its exit code and output.
+func runHatch(t *testing.T, hatch string, args ...string) (int, string) {
+	t.Helper()
+	res, err := proc.Run(t.Context(), proc.Cmd{Path: hatch, Args: args, Env: os.Environ(), Timeout: 5 * time.Minute, MaxOutput: 1 << 20, Drain: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.Code, string(res.Stdout) + string(res.Stderr)
+}
+
+// The furthest offset a mark is read at: an ISO image's, at byte 32769.
+//
+// What it costs when this fails: the padding ahead of an object is too short, and gitleaks skips the object.
+func TestTheFurthestMarkIsPassedToo(t *testing.T) {
+	t.Parallel()
+	markedObjects(t, map[string]int{"CD001": 32769})
+}
+
+// An object gitleaks does not read whole is red and named, whatever the reason it passed over it.
+//
+// What it costs when this fails: a skipped object is green.
+func TestAnObjectGitleaksDoesNotReadIsRedByName(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, map[string]string{"a.txt": "one\n"})
+	base := strings.TrimSpace(testgit.Out(t, dir, "rev-parse", "HEAD"))
+	commit(t, dir, "read", map[string]string{"a.txt": "two\n"})
+	commit(t, dir, unreadMark, map[string]string{"a.txt": "three\n"})
+	skipped := strings.TrimSpace(testgit.Out(t, dir, "rev-parse", "HEAD"))
+	code, stdout, stderr := runSecrets(t, "--gitleaks", self(t), "--config", config(t, "two"), "--dir", dir, "--range", base+".."+skipped)
+	if all := stdout + stderr; code != 1 || !strings.Contains(all, "gitleaks did not read commit "+skipped) {
+		t.Errorf("exit %d, want 1 naming the commit:\n%s", code, all)
 	}
 }

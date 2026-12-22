@@ -200,6 +200,10 @@ func (r rulesScan) pass(ctx context.Context, dir, config string, added map[strin
 	if reason := reportReason(report, res.Code, added); reason != "" {
 		return red(reason)
 	}
+	// No padding here: a finding is placed by its line. A file of this pass that gitleaks passes over is red.
+	if !readWhole(res, dir) {
+		return red("gitleaks did not read the whole of the pushed " + rulesFile + ", so it is not known to be clean")
+	}
 	return ""
 }
 
