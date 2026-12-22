@@ -133,7 +133,10 @@ func standin(cfgPath string, args []string) int {
 			return code
 		}
 	}
-	fmt.Println("stand-in: " + tier + " is green")
+	// fmt stands in for gofmt, whose every line on stdout is a file it would change: green, it says nothing.
+	if tier != "fmt" {
+		fmt.Println("stand-in: " + tier + " is green") //nolint:forbidigo // a stand-in program writes its own stdout
+	}
 	return 0
 }
 
