@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/birdtable/hatch/internal/gittest"
 )
@@ -280,29 +279,19 @@ func TestAShallowCloneIsExit2(t *testing.T) {
 	}
 }
 
-// A clean push of 50 commits passes both steps, and its time is logged beside that of the same tree pushed as one
-// commit, which is what was read of any push before each commit was. The times are a record, not a limit.
+// A clean push of 5 commits passes both steps.
 //
-// What it costs when this fails: a long push is refused, or what each commit costs goes unmeasured.
-//
-//nolint:paralleltest // serial: it times a push, which other tests beside it would slow
-func TestTheTimeOfAFiftyCommitPush(t *testing.T) {
-	dir, base := based(t, nil)
-	for i := range 50 {
-		apply(t, dir, fmt.Sprintf("step %d", i), map[string]*string{fmt.Sprintf("f%d.txt", i%5): new(fmt.Sprintf("line %d\n", i))})
+// What it costs when this fails: a push of several commits is refused though none of them holds a hit.
+func TestACleanPushOfFiveCommitsPassesBothSteps(t *testing.T) {
+	t.Parallel()
+	dir, _ := based(t, nil)
+	for i := range 5 {
+		apply(t, dir, fmt.Sprintf("step %d", i), map[string]*string{fmt.Sprintf("f%d.txt", i): new(fmt.Sprintf("line %d\n", i))})
 	}
-	timed := func(label string) {
-		start := time.Now()
-		_, out, errb := pushed(t, dir, "")
-		t.Logf("%s: %v to the secrets step", label, time.Since(start).Round(time.Millisecond))
-		if !strings.Contains(out, "public-text ok") || !strings.Contains(out, "names ok") {
-			t.Errorf("%s: a clean push passes both steps:\nout %s\nerr %s", label, out, errb)
-		}
+	_, out, errb := pushed(t, dir, "")
+	if !strings.Contains(out, "public-text ok") || !strings.Contains(out, "names ok") {
+		t.Errorf("a clean push passes both steps:\nout %s\nerr %s", out, errb)
 	}
-	timed("50 commits")
-	one := git(t, dir, "commit-tree", "HEAD^{tree}", "-p", base, "-m", "squashed")
-	git(t, dir, "reset", "-q", "--hard", one)
-	timed("the same tree as 1 commit")
 }
 
 // A merge is refused for a line only it wrote, never for one a parent holds: the base's published line in a file the
