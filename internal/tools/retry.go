@@ -29,11 +29,20 @@ func broke(err, as error) error {
 	case errors.As(err, &ne) && ne.Timeout(),
 		errors.As(err, &op) && (op.Op == "read" || op.Op == "write"),
 		errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF),
+		errors.As(err, &op) && op.Op == "dial" && wasReset(op.Err),
 		// The standard library exports no type for what HTTP/2 says of a stream or connection it lost.
-		strings.Contains(err.Error(), "http2: "), strings.Contains(err.Error(), "stream error: "):
+		strings.Contains(err.Error(), "http2: client connection lost"), strings.Contains(err.Error(), "http2: server sent GOAWAY"),
+		strings.Contains(err.Error(), "stream error: "):
 		return passing{as}
 	}
 	return as
+}
+
+// wasReset is whether err says the other end reset the connection while it was being made, as a refused one does
+// not. The words are the system's own: macOS and Linux have the first, Windows the second.
+func wasReset(err error) bool {
+	said := err.Error()
+	return strings.Contains(said, "connection reset by peer") || strings.Contains(said, "forcibly closed by the remote host")
 }
 
 // downloaded is download, tried again after each of waits for a failure that may pass, while ctx lasts. A try that is

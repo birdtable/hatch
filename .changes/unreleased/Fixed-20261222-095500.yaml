@@ -1,0 +1,4 @@
+kind: Fixed
+body: |-
+    `hatch tools fetch` also tries a download again when the connection is reset while it is being made.
+time: 2026-12-22T09:55:00+00:00
