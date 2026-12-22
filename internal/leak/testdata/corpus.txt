@@ -15,3 +15,7 @@ a decision D!34 and not 3D
 example.org/m v1.0.0 h1:+G!12/+D!34/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=
 example.org/m v1.0.0 h1:+G!12/+D!34/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa= and more
 � binary bytes g!1.2 G!12 D!34
+rule ids GM-CM!D-1 and OC-CM!D-012 pass, CM!D-1 and fix-CM!D-1 and GM/CM!D-1 do not
+gosec G!99 and G!799 and G!800, a code point U+D!800 and not CPU+D!7
+short forms in bytes  W!-14 PD!-3 CM!D-7
+longer ones in bytes  W!-14 ci!-lead PD!-3 PD!-34

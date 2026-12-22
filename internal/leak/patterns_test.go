@@ -12,6 +12,8 @@ const (
 	milestone = "G" + "12"
 	bareID    = "D" + "34"
 	plan      = "g" + "1.2"
+	cmd       = "CM" + "D-"
+	label     = "W" + "-14"
 )
 
 // Each class and key of patterns.json refuses and passes what the shared check's does.
@@ -36,8 +38,14 @@ func TestEachClassAndKeyRefusesAndPasses(t *testing.T) {
 		{"see g12", false, nil},
 		{"by " + milestone, false, []string{"milestone"}},
 		{"by G201", false, nil},
+		{"by G" + "99 and G" + "799 and G" + "800", false, []string{"milestone", "milestone"}},
 		{"by " + bareID, false, []string{"bare-decision"}},
 		{"by 3D", false, nil},
+		{"at U+D" + "800", false, nil},
+		{"at CPU+D" + "7", false, []string{"bare-decision"}},
+		{"by GM-" + cmd + "1 and OC-" + cmd + "012", false, nil},
+		{"by " + cmd + "1 and GM-" + cmd + "2", false, []string{"decision"}},
+		{"by fix-" + cmd + "1", false, []string{"decision"}},
 		{"ci-" + "lead said", false, []string{"agent"}},
 		{"L-hea" + "vy said", false, []string{"agent"}},
 		{"ci-runner said", false, nil},
@@ -46,6 +54,11 @@ func TestEachClassAndKeyRefusesAndPasses(t *testing.T) {
 		{"\x01 " + plan + " " + milestone + " " + bareID, true, nil},
 		{"\x01 " + milestone, false, []string{"milestone"}},
 		{"text " + milestone, true, []string{"milestone"}},
+		{"\x01 " + label + " " + cmd + "7", true, nil},
+		{"\x01 " + label + " " + cmd + "7", false, []string{"decision", "agent"}},
+		{"text " + label + " " + cmd + "7", true, []string{"decision", "agent"}},
+		{"\x01 " + label + " ci-" + "lead", true, []string{"agent", "agent"}},
+		{cmd + "7 \x01 " + cmd + "12", true, []string{"decision", "decision"}},
 	} {
 		hs, err := scanAs(classes, c.line, c.binary)
 		if err != nil {
