@@ -41,7 +41,7 @@ func TestMain(m *testing.M) {
 			}
 		}
 		standInCount(os.Stderr, os.Args[len(os.Args)-1]) //nolint:forbidigo // the stand-in is a child process: its own stderr is the stream the scan reads
-		os.Exit(0)                                       //nolint:forbidigo // the stand-in is a child process
+		os.Exit(0)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "git" {
 		os.Exit(fakeGitleaks(os.Args[2:], os.Stdout, os.Stderr)) //nolint:forbidigo // the stand-in is a child process: its own stdout and stderr are the streams the scan reads

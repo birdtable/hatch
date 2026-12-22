@@ -50,6 +50,8 @@ func TestTheIDClassesAreNotReadOnASignaturesBase64(t *testing.T) {
 			"header gpgsig line 2: "},
 		{"text after a block in a mergetag", "public-text", signedTag(block("PGP", chance) + "\nafter"),
 			"header mergetag line 7: "},
+		{"text after a block in a gpgsig", "public-text", continued("gpgsig", block("PGP", chance)+"\nafter"),
+			"header gpgsig line 2: "},
 		{"a block in another header", "public-text", continued("x-note", block("PGP", chance)), "header x-note line 2: "},
 		{"a listed name on a base64 line", "names", continued("gpgsig", block("PGP", "ab/"+planted+"/cd")),
 			"header gpgsig line 2: a name on the private list"},
@@ -79,6 +81,12 @@ func TestTheIDClassesAreNotReadOnASignaturesBase64(t *testing.T) {
 		if code, text := tagged("signed-"+kind, "a release\n"+block(kind, chance)); !strings.Contains(text, "public-text ok") {
 			t.Errorf("a %s signed tag: exit %d\n%s", kind, code, text)
 		}
+	}
+	if code, text := tagged("no-end", "a release\n-----BEGIN PGP SIGNATURE-----\n"+chance); code != 1 || !strings.Contains(text, "public-text refused") {
+		t.Errorf("a tag's block with no end: exit %d\n%s", code, text)
+	}
+	if code, text := tagged("other-kind", "a release\n-----BEGIN SSH SIGNATURE-----\n"+chance+"\n-----END PGP SIGNATURE-----"); code != 1 || !strings.Contains(text, "public-text refused") {
+		t.Errorf("a tag's block that ends as another kind: exit %d\n%s", code, text)
 	}
 	if code, text := tagged("after", block("PGP", chance)+"\nafter"); code != 1 || !strings.Contains(text, "public-text refused") {
 		t.Errorf("text after a tag's block: exit %d\n%s", code, text)

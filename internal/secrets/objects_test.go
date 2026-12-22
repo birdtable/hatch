@@ -232,6 +232,38 @@ func TestTheFurthestMarkIsPassedToo(t *testing.T) {
 	markedObjects(t, map[string]int{"CD001": 32769})
 }
 
+// A short object in which the near padding alone would put CD001 at byte 32769 of the file.
+//
+// What it costs when this fails: an object just under the far offset gets the short padding, and gitleaks skips it.
+func TestAMarkTheShortPaddingWouldMoveOntoTheFarOffsetIsPassed(t *testing.T) {
+	t.Parallel()
+	markedObjects(t, map[string]int{"CD001": 32769 - nearPadding})
+}
+
+// A commit too long for one chunk of gitleaks is counted to the byte, with blank lines in it and without.
+//
+// What it costs when this fails: a clean push with a long message is refused, or the end of one goes unread.
+func TestALongObjectIsCountedExactlyAndReadToItsEnd(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaksInPush(t)
+	secret := tokenForTest(t)
+	dir := repo(t, map[string]string{"a.txt": "one\n"})
+	base := strings.TrimSpace(testgit.Out(t, dir, "rev-parse", "HEAD"))
+	tree := strings.TrimSpace(testgit.Out(t, dir, "rev-parse", base+"^{tree}"))
+	for name, line := range map[string]string{"no blank line": "some plain words here\n", "blank lines": "some plain words here\n\n"} {
+		long := strings.Repeat(line, 250_000/len(line))
+		for tail, want := range map[string]int{"": 0, "token = " + secret + "\n": 1} {
+			write(t, dir, ".git/long-message", long+tail)
+			id := strings.TrimSpace(testgit.Out(t, dir, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit-tree", tree, "-p", base, "-F", ".git/long-message"))
+			code, stdout, stderr := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--range", base+".."+id)
+			all := stdout + stderr
+			if code != want || strings.Contains(all, secret) || (want == 1 && !strings.Contains(all, "rule github-pat in commit "+id)) {
+				t.Errorf("%s, %d bytes of tail: exit %d, want %d:\n%s", name, len(tail), code, want, all)
+			}
+		}
+	}
+}
+
 // An object gitleaks does not read whole is red and named, whatever the reason it passed over it.
 //
 // What it costs when this fails: a skipped object is green.

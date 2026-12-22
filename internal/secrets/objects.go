@@ -114,7 +114,7 @@ func (s rulesScan) objects(ctx context.Context, passes, scope []string, tags []t
 			return fmt.Sprintf("%s %s holds a NUL byte, which gitleaks reads as a binary file and skips", kind, id)
 		}
 		kinds[id] = kind
-		if err := os.WriteFile(filepath.Join(dir, id), append(bytes.Repeat([]byte("\n"), objectPadding), withoutGitIDs(kind, obj)...), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, id), padded(withoutGitIDs(kind, obj)), 0o600); err != nil {
 			return "a copy of the objects cannot be made: " + gitrun.Bare(err).Error()
 		}
 		return ""
@@ -141,11 +141,27 @@ func (s rulesScan) objects(ctx context.Context, passes, scope []string, tags []t
 	return ""
 }
 
-// objectPadding is the newlines written ahead of each object. gitleaks takes a file whose first chunk carries another
-// file type's mark at that type's offset for a binary one, and ends green without reading it. The furthest offset of
-// gitleaks 8.30.1 (h2non/filetype 1.1.3) is that of CD001, byte 32769, which is read only in a chunk longer than 32773
-// bytes, so the padding puts every such offset among the newlines. A finding here names no line, so none moves.
-const objectPadding = 40_000
+// gitleaks takes a file whose first chunk carries another file type's mark for a binary one, and ends green without
+// reading it, so each object is written after newlines. Read in gitleaks 8.30.1 (h2non/filetype 1.1.3, its matchers):
+// those that search a range (the office documents, to 6000 bytes on; matroska and webm, in 4096) and those that follow
+// a length inside the file (zstd, the ftyp family) need a magic in the first 16 bytes, which a newline is not. The
+// other fixed offsets end at byte 513, but for CD001 at 32769, which is read only in a chunk longer than 32773 bytes.
+// So nearPadding passes the near offsets and leaves a short object too short for the far one, and a longer object gets
+// farPadding, past it. A finding here names no line, so none moves.
+const (
+	nearPadding = 1024
+	farPadding  = 40_000
+	farLength   = 32773
+)
+
+// padded is obj after the newlines that keep gitleaks from taking it for another type.
+func padded(obj []byte) []byte {
+	n := nearPadding
+	if n+len(obj) > farLength {
+		n = farPadding
+	}
+	return append(bytes.Repeat([]byte("\n"), n), obj...)
+}
 
 var (
 	readLine    = regexp.MustCompile(`(?m)\bscanned ~([0-9]+) bytes`)
