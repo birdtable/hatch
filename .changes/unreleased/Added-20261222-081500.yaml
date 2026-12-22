@@ -1,0 +1,4 @@
+kind: Added
+body: |-
+    `hatch leak --gitleaks <path>` runs an installed gitleaks in place of building one, for a run with no module cache and no proxy. Its build info must say it is the pinned gitleaks at the pinned version, and no pushed commit may track it; anything else is exit 2.
+time: 2026-12-22T08:15:00+00:00
