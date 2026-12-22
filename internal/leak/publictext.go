@@ -307,7 +307,8 @@ func (d *diffScan) header(raw string) error {
 	case strings.HasPrefix(raw, "rename to "):
 		return d.begin(unquote(strings.TrimPrefix(raw, "rename to ")))
 	case strings.HasPrefix(raw, "+++ "):
-		if p := unquote(raw[4:]); p != "/dev/null" {
+		// git adds a tab after a name that holds a space; a tab of the name itself is inside its quotes.
+		if p := unquote(strings.TrimSuffix(raw[4:], "\t")); p != "/dev/null" {
 			return d.begin(strings.TrimPrefix(p, "b/"))
 		}
 	case strings.HasPrefix(raw, "@@ "):
