@@ -500,11 +500,13 @@ func TestAMergePathThatCannotBeAskedForIsNotPrinted(t *testing.T) {
 	git(t, dir, "switch", "-q", "topic")
 	git(t, dir, "merge", "-q", "--no-commit", "--no-ff", "main")
 	blob := git(t, dir, "rev-parse", "HEAD:g.txt")
+	tree := git(t, dir, "write-tree")
 	git(t, dir, "-c", "core.protectNTFS=false", "update-index", "--add", "--cacheinfo", "100644,"+blob+`,a\`+planted+".txt")
 	git(t, dir, "-c", "core.protectNTFS=false", "commit", "-q", "-m", "merge")
 	merge := git(t, dir, "rev-parse", "HEAD")
-	// Removed again, so that the net diff, which the hooks step lists, holds no such path.
-	git(t, dir, "-c", "core.protectNTFS=false", "update-index", "--force-remove", `a\`+planted+".txt")
+	// Removed again, so that the net diff, which the hooks step lists, holds no such path. The tree from before is
+	// read back, which names no path: Windows's git takes the backslash of a named one as a folder's end.
+	git(t, dir, "-c", "core.protectNTFS=false", "read-tree", tree)
 	git(t, dir, "commit", "-q", "-m", "remove")
 	code, out, errb := pushed(t, dir, ours)
 	unread(t, merge, "the merge's paths cannot be read: a path that cannot be asked for", code, out, errb)
