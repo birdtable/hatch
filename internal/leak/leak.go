@@ -718,7 +718,18 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 	if err != nil {
 		return 0, nil, nil, err
 	}
-	files, hits, err := scanDiffAllowing(classes, string(got.diff), allow.passes)
+	// A root commit's binary files stay in its patch, so their lines are told apart here.
+	var binary []string
+	if c.root {
+		bins, err := r.binaries(c)
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		for _, b := range bins {
+			binary = append(binary, b.path)
+		}
+	}
+	files, hits, err := scanDiffAllowing(classes, string(got.diff), binary, allow.passes)
 	if err != nil {
 		return 0, nil, nil, err
 	}

@@ -71,6 +71,7 @@ func (r *runner) readBinaries(classes []class, names bool, bins []exemption, pat
 	if err != nil {
 		return 0, nil, err
 	}
+	m.binary = true
 	ctx, cancel := context.WithTimeoutCause(r.ctx, r.timeout, fmt.Errorf("--timeout %v passed", r.timeout))
 	defer cancel()
 	var found []string

@@ -23,7 +23,7 @@ var others = []struct{ os, arch string }{ //nolint:gochecknoglobals // a fixed l
 }
 
 // sharedRepo is the repository whose public-text folder the parity tests read.
-const sharedRepo = "https://github.com/birdtable/.github"
+const sharedRepo = "https://github.com/birdtable/ci"
 
 // lintOthers runs go vet, then golangci-lint, for each of the other systems with GOOS set, and runs every one
 // before it is red, as test.yml's lint job did. golangci-lint is built for the runner first (go tool -n), so
@@ -78,7 +78,7 @@ func parityRun(ctx context.Context, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-// sharedFolder checks out birdtable/.github at the commit leak.PatternsSHA names into a new temporary folder and
+// sharedFolder checks out birdtable/ci at the commit leak.PatternsSHA names into a new temporary folder and
 // returns it, which the caller removes. A non-zero code or an error means the folder was not made, and it is removed.
 func sharedFolder(ctx context.Context, stdout, stderr io.Writer) (string, int, error) {
 	dir, err := os.MkdirTemp("", "hatch-parity-")

@@ -593,7 +593,7 @@ func TestTheTabGitAddsAfterAPathIsNoPartOfIt(t *testing.T) {
 		"+++ \"b/ab\\t\"":    "ab\t",
 		"+++ b/ab.txt":       "ab.txt",
 	} {
-		files, _, err := scanDiffAllowing(nil, "diff --git x y\n"+header+"\n", nil)
+		files, _, err := scanDiffAllowing(nil, "diff --git x y\n"+header+"\n", nil, nil)
 		if err != nil || len(files) != 1 || files[0] != want {
 			t.Errorf("%q: files %q, err %v, want %q", header, files, err, want)
 		}

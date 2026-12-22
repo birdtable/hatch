@@ -27,6 +27,7 @@ import (
 //     whose group numbers it would move) is run on every line, alone.
 type matcher struct {
 	classes []class
+	binary  bool      // the lines read are a binary file's
 	lit     *literals // the plain literal classes, counted; nil when none
 	exact   *literals // the required literals of the classes in gated that are case-sensitive, found in the line
 	fold    *literals // the same of the classes that fold case, found in the line folded
@@ -365,6 +366,14 @@ func (m *matcher) line(ls *lineState, counts, gate []int, n int) ([]hit, error) 
 	}
 	var hs []hit
 	for ci, k := range counts {
+		if k == 0 {
+			continue
+		}
+		if whole, err := m.classes[ci].wholeLine(ls.line, m.binary); err != nil {
+			return nil, err
+		} else if whole {
+			continue
+		}
 		for range k {
 			hs = append(hs, hit{n, &m.classes[ci]})
 		}

@@ -15,10 +15,10 @@ import (
 	"github.com/dlclark/regexp2"
 )
 
-// PatternsSHA is the commit of birdtable/.github whose public-text/patterns.json is embedded as
+// PatternsSHA is the commit of birdtable/ci whose public-text/patterns.json is embedded as
 // patterns.json. A test holds the embedded file to the one at that repository's main, and a CI job holds
 // this step's verdicts to the shared check.mjs's, so the one list is one behaviour.
-const PatternsSHA = "10f63ab391174f9c2422200d64c53e75faa1af1e"
+const PatternsSHA = "1ae000cbcb9f71585c62da8082fc7f1be0779be7"
 
 //go:embed patterns.json
 var patternsJSON []byte
@@ -33,7 +33,27 @@ type class struct {
 	re         *regexp2.Regexp
 	opts       regexp2.RegexOptions // the options re was compiled with, as the matcher's alternation needs them
 	allow      []*regexp2.Regexp
+	allowLine  []*regexp2.Regexp // whole lines that hold no hit of the class
+	binaryLine []*regexp2.Regexp // the same, for the lines of a binary file alone
 	group      int
+}
+
+// wholeLine says whether the class holds no hit in line, whatever it matches there.
+func (c *class) wholeLine(line string, binary bool) (bool, error) {
+	exprs := c.allowLine
+	if binary {
+		exprs = slices.Concat(c.allowLine, c.binaryLine)
+	}
+	for _, e := range exprs {
+		ok, err := e.MatchString(line)
+		if err != nil {
+			return false, fmt.Errorf("a pattern of class %s ran past its time", c.name)
+		}
+		if ok {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 type rawClass struct {
@@ -43,6 +63,59 @@ type rawClass struct {
 	Flags      string   `json:"flags"`
 	Allow      []string `json:"allow"`
 	AllowGroup int      `json:"allowGroup"`
+	AllowLine  []string `json:"allowLine"`
+	BinaryLine []string `json:"binaryLine"`
+}
+
+// patternsKeys and classKeys are every key this scanner reads. Any other is an error: a key it passed over would
+// change what the shared check refuses and not what this one does.
+var (
+	patternsKeys = []string{"version", "about", "classes"}
+	classKeys    = []string{"name", "what", "pattern", "flags", "allow", "allowGroup", "allowLine", "binaryLine"}
+)
+
+func knownKeys(text []byte) error {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(text, &doc); err != nil {
+		return fmt.Errorf("patterns: %w", err)
+	}
+	for key := range doc {
+		if !slices.Contains(patternsKeys, key) {
+			return fmt.Errorf("patterns: key %q is not one this check reads", key)
+		}
+	}
+	var classes []map[string]json.RawMessage
+	if err := json.Unmarshal(doc["classes"], &classes); err != nil {
+		return fmt.Errorf("patterns: classes: %w", err)
+	}
+	for _, c := range classes {
+		for key := range c {
+			if !slices.Contains(classKeys, key) {
+				return fmt.Errorf("patterns: class key %q is not one this check reads", key)
+			}
+		}
+	}
+	return nil
+}
+
+// anchored is an expression of allowLine or binaryLine as it has to be written.
+var anchored = regexp.MustCompile(`^\^.*[^\\]\$$`)
+
+// lineExprs compiles a class's allowLine or binaryLine, each matching a whole line and no part of one, with case.
+func lineExprs(class, key string, written []string) ([]*regexp2.Regexp, error) {
+	var out []*regexp2.Regexp
+	for _, a := range written {
+		if !anchored.MatchString(a) {
+			return nil, fmt.Errorf("patterns: class %s: %s is a list of expressions anchored by ^ and $", class, key)
+		}
+		re, err := regexp2.Compile("^(?:"+a+")$", regexp2.ECMAScript)
+		if err != nil {
+			return nil, fmt.Errorf("patterns: class %s: %w", class, err)
+		}
+		re.MatchTimeout = matchTimeout
+		out = append(out, re)
+	}
+	return out, nil
 }
 
 var classNameRe = regexp.MustCompile(`^[a-z][a-z-]*$`)
@@ -56,6 +129,9 @@ func loadClasses(text []byte) ([]class, error) {
 	}
 	if err := json.Unmarshal(text, &doc); err != nil {
 		return nil, fmt.Errorf("patterns: %w", err)
+	}
+	if err := knownKeys(text); err != nil {
+		return nil, err
 	}
 	if doc.Version != 1 || len(doc.Classes) == 0 {
 		return nil, errors.New("patterns: want version 1 and at least one class")
@@ -101,6 +177,12 @@ func loadClasses(text []byte) ([]class, error) {
 			are.MatchTimeout = matchTimeout
 			cl.allow = append(cl.allow, are)
 		}
+		if cl.allowLine, err = lineExprs(c.Name, "allowLine", c.AllowLine); err != nil {
+			return nil, err
+		}
+		if cl.binaryLine, err = lineExprs(c.Name, "binaryLine", c.BinaryLine); err != nil {
+			return nil, err
+		}
 		out = append(out, cl)
 	}
 	return out, nil
@@ -115,11 +197,21 @@ type hit struct {
 // scan is the hits in text, one a match, as check.mjs's scan is: a match is a hit unless an allow
 // expression finds the match's allow group. A match that times out is an error.
 func scan(classes []class, text string) ([]hit, error) {
+	return scanAs(classes, text, false)
+}
+
+// scanAs is scan, with each class's binaryLine read too when text is lines of a binary file.
+func scanAs(classes []class, text string, binary bool) ([]hit, error) {
 	var out []hit
 	for i, raw := range strings.Split(text, "\n") {
 		line := strings.TrimSuffix(raw, "\r")
 		for ci := range classes {
 			c := &classes[ci]
+			if whole, err := c.wholeLine(line, binary); err != nil {
+				return nil, err
+			} else if whole {
+				continue
+			}
 			m, err := c.re.FindStringMatch(line)
 			for ; err == nil && m != nil; m, err = c.re.FindNextMatch(m) {
 				part := ""
@@ -207,12 +299,12 @@ func unquote(p string) string {
 // new file, and in the paths it adds, changes or renames to, as check.mjs's scanDiff is. files are the
 // paths in the diff's order.
 func scanDiff(classes []class, diff string) (files []string, hits []placed, err error) {
-	return scanDiffAllowing(classes, diff, nil)
+	return scanDiffAllowing(classes, diff, nil, nil)
 }
 
 // scanAdded is the hits in one added line of path, less its email-class hits when allow says true for it.
-func scanAdded(classes []class, path, line string, allow func(path, line string) bool) ([]hit, error) {
-	hs, err := scan(classes, line)
+func scanAdded(classes []class, path, line string, binary bool, allow func(path, line string) bool) ([]hit, error) {
+	hs, err := scanAs(classes, line, binary)
 	if err != nil {
 		return nil, err
 	}
@@ -227,6 +319,7 @@ func scanAdded(classes []class, path, line string, allow func(path, line string)
 type diffScan struct {
 	classes    []class
 	allow      func(path, line string) bool
+	binary     []string // the paths of the diff git calls binary
 	files      []string
 	hits       []placed
 	file, next int
@@ -251,7 +344,7 @@ func (d *diffScan) begin(path string) error {
 func (d *diffScan) body(raw string) error {
 	switch {
 	case strings.HasPrefix(raw, "+") && d.news > 0:
-		hs, err := scanAdded(d.classes, d.files[d.file], raw[1:], d.allow)
+		hs, err := scanAdded(d.classes, d.files[d.file], raw[1:], slices.Contains(d.binary, d.files[d.file]), d.allow)
 		if err != nil {
 			return err
 		}
@@ -320,8 +413,8 @@ func (d *diffScan) header(raw string) error {
 // scanDiffAllowing is scanDiff, except that a line added to a file for which allow says true has its email-class
 // hits dropped: lineFile's entries, and no other class, no other line. The line allow is given is as scan reads it,
 // without its line ending.
-func scanDiffAllowing(classes []class, diff string, allow func(path, line string) bool) (files []string, hits []placed, err error) {
-	d := &diffScan{classes: classes, allow: allow, file: -1}
+func scanDiffAllowing(classes []class, diff string, binary []string, allow func(path, line string) bool) (files []string, hits []placed, err error) {
+	d := &diffScan{classes: classes, binary: binary, allow: allow, file: -1}
 	sc := bufio.NewScanner(strings.NewReader(diff))
 	sc.Buffer(nil, 1<<30)
 	for sc.Scan() {
