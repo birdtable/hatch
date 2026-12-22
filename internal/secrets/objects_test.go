@@ -61,6 +61,13 @@ func TestASecretInACommitOrTagObjectIsFound(t *testing.T) {
 	mergetag := out("hash-object", "-t", "commit", "-w", "--literally", ".git/merge-object")
 	red("a mergetag header", "commit "+mergetag, "--range", base+".."+mergetag)
 
+	// git's own tools show nothing past a NUL byte, so an object that holds one is red whatever follows it.
+	write(t, dir, ".git/nul-object", "tree "+out("rev-parse", base+"^{tree}")+"\nparent "+base+"\nauthor T <t@example.invalid> 1 +0000\ncommitter T <t@example.invalid> 1 +0000\n\nshown\x00hidden\n")
+	nul := out("hash-object", "-t", "commit", "-w", "--literally", ".git/nul-object")
+	if code, stdout, stderr := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--range", base+".."+nul); code != 1 || !strings.Contains(stdout+stderr, "commit "+nul+" holds a NUL byte") {
+		t.Errorf("a NUL byte in a message: exit %d, want 1 naming the commit:\n%s%s", code, stdout, stderr)
+	}
+
 	held := tag("held", "token = "+secret)
 	red("a pushed tag, over an empty range", "tag "+held, "--range", base+".."+base, "--tag", held)
 	out("tag", "-a", "-m", "outer", "outer", held)
