@@ -115,20 +115,62 @@ func TestAResetInTheBodyIsTriedAgain(t *testing.T) {
 	}
 }
 
+// refusing fails every request as it does when no connection could be made.
+type refusing struct {
+	tries *int
+	said  string
+}
+
+func (r refusing) RoundTrip(*http.Request) (*http.Response, error) {
+	*r.tries++
+	return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New(r.said)}
+}
+
+// A connection reset while it is being made is tried again; a refused one is not.
+//
+// What it costs when this fails: a reset costs a CI job.
+func TestAResetWhileConnectingIsTriedAgain(t *testing.T) {
+	t.Parallel()
+	for said, want := range map[string]int{
+		"connect: connection reset by peer":                                         3,
+		"connectex: An existing connection was forcibly closed by the remote host.": 3,
+		"connect: connection refused":                                               1,
+	} {
+		var tries int
+		var out strings.Builder
+		j := job{client: &http.Client{Transport: refusing{&tries, said}}, waits: []time.Duration{0, 0}, stderr: &out}
+		if _, err := downloaded(t.Context(), j, mustParse(t, "https://example.invalid/z")); err == nil || tries != want {
+			t.Errorf("%s: %d tries, want %d: %v", said, tries, want, err)
+		}
+	}
+}
+
 // A try that times out is tried again; a certificate that does not verify is not.
 //
 // What it costs when this fails: a slow host costs a CI job, or a false host is asked again.
 func TestATimeoutIsTriedAgainAndABadCertificateIsNot(t *testing.T) {
 	t.Parallel()
-	s := flaky(t,
-		func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
-		func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
+	var slow atomic.Bool
+	slow.Store(true)
+	s := flaky(t, func(w http.ResponseWriter, r *http.Request) {
+		if slow.Load() {
+			<-r.Context().Done()
+			return
+		}
+		_, _ = w.Write([]byte("ok"))
+	})
 	client := s.client()
-	client.Timeout = 2 * time.Second
+	client.Timeout = 200 * time.Millisecond
 	var said strings.Builder
-	j := job{client: client, waits: []time.Duration{0, 0}, stderr: &said}
-	if body, err := downloaded(t.Context(), j, mustParse(t, s.URL+"/z")); err != nil || string(body) != "ok" || s.hits.Load() != 2 {
-		t.Fatalf("%d requests, %q, %v", s.hits.Load(), body, err)
+	// The line about the next try is written before it starts: from there the server answers and the limit is long.
+	j := job{client: client, waits: []time.Duration{0, 0}, stderr: writer(func(p []byte) (int, error) {
+		slow.Store(false)
+		client.Timeout = time.Minute
+		return said.Write(p)
+	})}
+	body, err := downloaded(t.Context(), j, mustParse(t, s.URL+"/z"))
+	if err != nil || string(body) != "ok" || !strings.Contains(said.String(), "(2 of 3)") || strings.Contains(said.String(), "(3 of 3)") {
+		t.Fatalf("%q, %v\n%s", body, err, said.String())
 	}
 	said.Reset()
 	j.client = newClient() // it does not trust the test server
