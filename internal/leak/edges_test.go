@@ -1,6 +1,10 @@
 package leak
 
-import "testing"
+import (
+	"strconv"
+	"strings"
+	"testing"
+)
 
 // A line of the names list is found by either word edge, the shared check's or Go's: a name beside a letter outside
 // ASCII, and a name that starts or ends with such a letter, whether or not the line holds it.
@@ -44,5 +48,59 @@ func TestAListedNameIsFoundByEitherWordEdge(t *testing.T) {
 		if len(all[0]) != 1 {
 			t.Errorf("%s in %q by the matcher: %d hits, want 1", c.line, text, len(all[0]))
 		}
+	}
+}
+
+// An id of each class of the shared patterns that has a word edge is found beside a letter outside ASCII, by the plain
+// scan and by the matcher, and is still not found inside a longer ASCII word. The last row is a line of 1 MiB, which
+// no match may take past its limit.
+//
+// What it costs when this fails: a push lets an id out that the pull request's check refuses when it is public.
+func TestASharedPatternsIDIsFoundBesideALetterOutsideASCII(t *testing.T) {
+	t.Parallel()
+	cs := mustClasses(t)
+	m, err := newMatcher(cs, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(label, text, want string) {
+		t.Helper()
+		plain, err := scan(cs, text)
+		if err != nil {
+			t.Fatalf("%s: %v", label, err)
+		}
+		if got := classNames(plain); got != want {
+			t.Errorf("%s: got %q, want %q", label, got, want)
+		}
+		all, err := scanPiece(t.Context(), []*matcher{m}, text)
+		if err != nil {
+			t.Fatalf("%s by the matcher: %v", label, err)
+		}
+		if got := classNames(all[0]); got != want {
+			t.Errorf("%s by the matcher: got %q, want %q", label, got, want)
+		}
+	}
+	// Each id is written with a ! inside, so this file holds nothing the check refuses.
+	var line []string
+	var classes []string
+	for _, c := range []struct{ class, id string }{
+		{"decision", "P!D-225"},
+		{"session", "ses!sion_0123456789abcdefXY"},
+		{"agent", "con!sole-3"},
+		{"private", "github.com/acme/thing-priv!ate"},
+		{"plan", "g!1.2"},
+		{"milestone", "G!12"},
+		{"bare-decision", "D!34"},
+	} {
+		id := strings.ReplaceAll(c.id, "!", "")
+		for _, text := range []string{"é" + id, id + "é", "中" + id + "中"} {
+			check(c.class+" in "+strconv.Quote(text), text, c.class)
+		}
+		check(c.class+" inside a longer word", "x"+id+"x", "")
+		line, classes = append(line, "é"+id+"é"), append(classes, c.class)
+	}
+	for i := range line {
+		long := strings.Repeat("zé ", 1<<18) + line[i]
+		check(classes[i]+" at the end of a line of 1 MiB", long, classes[i])
 	}
 }
