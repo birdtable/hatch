@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -48,6 +49,39 @@ func TestAnAllowanceHeldToOneRuleIsNeverSilent(t *testing.T) {
 		}
 		if strings.Contains(got, message) {
 			t.Errorf("%s: the output holds the made-up secret", c.name)
+		}
+	}
+}
+
+// The names the test binary is given to stand in for a gitleaks that does not say which rule it left unrun, and for
+// one whose second run over the objects does not end well: TestMain sees them in os.Args[0].
+const (
+	muteName = "gitleaks-mute"
+	cutName  = "gitleaks-cut"
+)
+
+// A gitleaks that ends 0 over the plant and does not say the rule was left unrun, or whose trace run over the commit
+// and tag objects does not exit 0, is red: what it left unrun cannot be told.
+//
+// What it costs when this fails: another build, or a run cut short, passes a text one rule was kept from.
+func TestARunThatCannotTellWhatWasLeftUnrunIsRed(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, map[string]string{"a.txt": "one\n"})
+	for _, c := range []struct{ name, want string }{
+		{muteName, "does not say which rule"},
+		{cutName, "did not run to its end a second time"},
+	} {
+		exe := self(t)
+		bin := filepath.Join(t.TempDir(), c.name+filepath.Ext(exe))
+		// As gitwrap's: a link, else a copy that a child makes, so this process never holds a program open for writing.
+		if os.Link(exe, bin) != nil {
+			if out, err := exec.CommandContext(t.Context(), exe, copyName, bin).CombinedOutput(); err != nil { //nolint:gosec // the test binary itself
+				t.Fatal(err, string(out))
+			}
+		}
+		code, out, errb := runSecrets(t, "--gitleaks", bin, "--config", config(t, "clean"), "--all", "--dir", dir)
+		if code != 1 || !strings.Contains(out+errb, c.want) {
+			t.Errorf("%s: exit %d, want 1 and %q:\n%s%s", c.name, code, c.want, out, errb)
 		}
 	}
 }

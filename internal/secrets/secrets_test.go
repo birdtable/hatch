@@ -44,8 +44,13 @@ func TestMain(m *testing.M) {
 			}
 		}
 		standInCount(os.Stderr, os.Args[len(os.Args)-1]) //nolint:forbidigo // the stand-in is a child process: its own stderr is the stream the scan reads
+		name := strings.TrimSuffix(filepath.Base(os.Args[0]), filepath.Ext(os.Args[0]))
 		// Over the plant, it says the rule was left unrun, as gitleaks does.
-		if _, err := os.Stat(plantName); err == nil {
+		_, err := os.Stat(plantName)
+		if err != nil && name == cutName && slices.Contains(os.Args, "trace") {
+			os.Exit(3)
+		}
+		if err == nil && name != muteName {
 			fmt.Fprintln(os.Stderr, "1:00PM TRC skipping file: rule allowlist path="+plantName+" rule-id="+plantName) //nolint:forbidigo // the stand-in is a child process: its own stderr is the stream the scan reads
 		}
 		os.Exit(0)
