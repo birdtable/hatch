@@ -17,8 +17,8 @@
 //	             has its content left out and named
 //	             It reads the range's net diff, and each commit of the range as its own change, so a line one commit
 //	             adds and a later one removes is read, and refused by that commit's id. The commits read are the ones
-//	             neither the ref's sha on the remote nor the base ref reaches. A merge is read, over its first parent,
-//	             for the paths it differs at from every parent; a root commit over the empty tree. An exemption holds
+//	             neither the ref's sha on the remote nor the base ref reaches. A merge is read
+//	             for the lines it adds over every parent; a root commit over the empty tree. An exemption holds
 //	             at a commit only where the file has the exempted blob. Messages and identities are read for each
 //	             commit of the range
 //	             Each binary file the range adds or changes (git's rule, attributes of the empty tree) is read raw by blob
@@ -187,6 +187,8 @@ type runner struct {
 		err  error
 		used map[lineSource]int // the lines each entry let pass the email check, since the step began
 	} // the base ref's lineFile, read once, and what it allowed
+	empty string             // the empty tree, asked of git once
+	idLen int                // the length of an object name, asked of git once
 	reads map[string]reading // each change's paths and patch, read once for public-text and names
 }
 
@@ -676,6 +678,11 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 		return 0, nil, nil, err
 	}
 	allow.count()
+	if c.merge {
+		if hits, err = r.ownHits(classes, c, got, files, hits); err != nil {
+			return 0, nil, nil, err
+		}
+	}
 	// git prints no ---, +++ or rename line for an empty file, so scanDiff never sees its path: scan each path
 	// the range changes that the diff did not show, an exempted file's among them.
 	for _, p := range paths {
@@ -722,6 +729,36 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 		left = append(left, leftOut{e, place})
 	}
 	return len(files), found, left, nil
+}
+
+// ownHits keeps of a merge's hits over its first parent those every other parent's patch has too, by path, line of
+// the merged file and class: a line any parent holds is that parent's, published or read at its own commit.
+func (r *runner) ownHits(classes []class, c change, got reading, files []string, hits []placed) ([]placed, error) {
+	type place struct {
+		path string
+		line int
+		what string
+	}
+	for _, o := range got.others {
+		// The lines the lists let pass are counted over the first parent alone.
+		allow, err := r.lineAllow(classes, c)
+		if err != nil {
+			return nil, err
+		}
+		theirs, more, err := scanDiffAllowing(classes, string(o.diff), allow.passes)
+		if err != nil {
+			return nil, err
+		}
+		added := map[place]bool{}
+		for _, h := range more {
+			added[place{theirs[h.file], h.line, h.cls.what}] = true
+		}
+		hits = slices.DeleteFunc(hits, func(h placed) bool {
+			path := files[h.file]
+			return h.line > 0 && !slices.Contains(o.binary, path) && !added[place{path, h.line, h.cls.what}]
+		})
+	}
+	return hits, nil
 }
 
 // names reads what each range adds against the private-names list the caller's variable names, in the list's

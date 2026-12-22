@@ -2,6 +2,7 @@ package leak
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,10 +44,8 @@ func based(t *testing.T, base map[string]*string) (string, string) {
 	t.Helper()
 	dir := t.TempDir()
 	gittest.Init(t, dir, "-b", "main")
-	files := map[string]*string{"README": holds("hello\n")}
-	for k, v := range base {
-		files[k] = v
-	}
+	files := map[string]*string{"README": new("hello\n")}
+	maps.Copy(files, base)
 	sha := apply(t, dir, "base", files)
 	git(t, dir, "update-ref", "refs/remotes/origin/main", sha)
 	git(t, dir, "switch", "-q", "-c", "topic")
@@ -63,18 +62,18 @@ func pushed(t *testing.T, dir, remote string) (int, string, string) {
 }
 
 // refused wants step's refusal to name the commit by its full id and hold each of wants, and to print no planted text.
-func refused(t *testing.T, step, commit string, code int, out, errb string, wants ...string) {
+func refused(t *testing.T, step, commit string, code int, text string, wants ...string) {
 	t.Helper()
-	if code != 1 || !strings.Contains(out, step+" refused") {
-		t.Fatalf("want %s refused: exit %d\nout %s\nerr %s", step, code, out, errb)
+	if code != 1 || !strings.Contains(text, step+" refused") {
+		t.Fatalf("want %s refused: exit %d\n%s", step, code, text)
 	}
 	for _, want := range append(wants, "commit "+commit+", ", "has to be rewritten") {
-		if !strings.Contains(errb, want) {
-			t.Errorf("the refusal lacks %q:\n%s", want, errb)
+		if !strings.Contains(text, want) {
+			t.Errorf("the refusal lacks %q:\n%s", want, text)
 		}
 	}
-	if strings.Contains(strings.ToLower(out+errb), planted) {
-		t.Errorf("the refusal printed the text it found:\n%s%s", out, errb)
+	if strings.Contains(strings.ToLower(text), planted) {
+		t.Errorf("the refusal printed the text it found:\n%s", text)
 	}
 }
 
@@ -86,12 +85,12 @@ func addedThenRemoved(t *testing.T, step string, first, second map[string]*strin
 		dir, _ := based(t, nil)
 		remote := ""
 		if existing {
-			remote = apply(t, dir, "earlier", map[string]*string{"earlier.txt": holds("fine\n")})
+			remote = apply(t, dir, "earlier", map[string]*string{"earlier.txt": new("fine\n")})
 		}
 		bad := apply(t, dir, "add", first)
 		apply(t, dir, "remove", second)
 		code, out, errb := pushed(t, dir, remote)
-		refused(t, step, bad, code, out, errb, wants...)
+		refused(t, step, bad, code, out+errb, wants...)
 	}
 }
 
@@ -99,9 +98,10 @@ func addedThenRemoved(t *testing.T, step string, first, second map[string]*strin
 //
 // What it costs when this fails: a private name is readable in a public repository's history.
 func TestANameAddedAndRemovedInOnePushIsRefused(t *testing.T) {
+	t.Parallel()
 	addedThenRemoved(t, "names",
-		map[string]*string{"a.txt": holds("fine\nsay " + planted + "\n")},
-		map[string]*string{"a.txt": holds("fine\n")},
+		map[string]*string{"a.txt": new("fine\nsay " + planted + "\n")},
+		map[string]*string{"a.txt": new("fine\n")},
 		"a.txt, line 2: a name on the private list")
 }
 
@@ -109,9 +109,10 @@ func TestANameAddedAndRemovedInOnePushIsRefused(t *testing.T) {
 //
 // What it costs when this fails: a home folder's owner is readable in the history.
 func TestAHomePathAddedAndRemovedInOnePushIsRefused(t *testing.T) {
+	t.Parallel()
 	addedThenRemoved(t, "public-text",
-		map[string]*string{"a.txt": holds(plantedHome)},
-		map[string]*string{"a.txt": holds("fine\n")},
+		map[string]*string{"a.txt": new(plantedHome)},
+		map[string]*string{"a.txt": new("fine\n")},
 		"a.txt, line 1: a home folder path")
 }
 
@@ -119,8 +120,9 @@ func TestAHomePathAddedAndRemovedInOnePushIsRefused(t *testing.T) {
 //
 // What it costs when this fails: a deleted notes file stays readable in the history.
 func TestAFileAddedAndDeletedInOnePushIsRead(t *testing.T) {
+	t.Parallel()
 	addedThenRemoved(t, "names",
-		map[string]*string{"gone.txt": holds(planted + "\n")},
+		map[string]*string{"gone.txt": new(planted + "\n")},
 		map[string]*string{"gone.txt": nil},
 		"gone.txt, line 1: a name on the private list")
 }
@@ -129,8 +131,9 @@ func TestAFileAddedAndDeletedInOnePushIsRead(t *testing.T) {
 //
 // What it costs when this fails: a file's name stays in the history.
 func TestAPathNameRemovedInOnePushIsRead(t *testing.T) {
+	t.Parallel()
 	addedThenRemoved(t, "names",
-		map[string]*string{planted + ".txt": holds("fine\n")},
+		map[string]*string{planted + ".txt": new("fine\n")},
 		map[string]*string{planted + ".txt": nil},
 		"the path of file 1")
 }
@@ -139,8 +142,9 @@ func TestAPathNameRemovedInOnePushIsRead(t *testing.T) {
 //
 // What it costs when this fails: a binary that holds a name stays in the history.
 func TestABinaryFileAddedAndDeletedInOnePushIsRead(t *testing.T) {
+	t.Parallel()
 	addedThenRemoved(t, "names",
-		map[string]*string{"blob.bin": holds("\x00\x01" + planted + "\x00")},
+		map[string]*string{"blob.bin": new("\x00\x01" + planted + "\x00")},
 		map[string]*string{"blob.bin": nil},
 		"blob.bin")
 }
@@ -149,97 +153,104 @@ func TestABinaryFileAddedAndDeletedInOnePushIsRead(t *testing.T) {
 //
 // What it costs when this fails: a name typed while resolving a conflict is published unread.
 func TestANameInAMergeResolutionThatIsRemovedIsRead(t *testing.T) {
-	dir, _ := based(t, map[string]*string{"f.txt": holds("one\n")})
-	remote := apply(t, dir, "ours", map[string]*string{"f.txt": holds("ours\n")})
+	t.Parallel()
+	dir, _ := based(t, map[string]*string{"f.txt": new("one\n")})
+	remote := apply(t, dir, "ours", map[string]*string{"f.txt": new("ours\n")})
 	git(t, dir, "switch", "-q", "-c", "side", "main")
-	apply(t, dir, "theirs", map[string]*string{"f.txt": holds("theirs\n")})
+	apply(t, dir, "theirs", map[string]*string{"f.txt": new("theirs\n")})
 	git(t, dir, "switch", "-q", "topic")
 	git(t, dir, "merge", "-q", "--no-ff", "-s", "ours", "--no-commit", "side")
-	merged := apply(t, dir, "merge", map[string]*string{"f.txt": holds("both " + planted + "\n")})
-	apply(t, dir, "remove", map[string]*string{"f.txt": holds("both\n")})
+	merged := apply(t, dir, "merge", map[string]*string{"f.txt": new("both " + planted + "\n")})
+	apply(t, dir, "remove", map[string]*string{"f.txt": new("both\n")})
 	code, out, errb := pushed(t, dir, remote)
-	refused(t, "names", merged, code, out, errb, "f.txt, line 1: a name on the private list")
+	refused(t, "names", merged, code, out+errb, "f.txt, line 1: a name on the private list")
 }
 
 // A name in a commit message alone is refused. This was so before the range was read commit by commit.
 //
 // What it costs when this fails: a message publishes a name.
 func TestANameInACommitMessageAloneIsRefused(t *testing.T) {
+	t.Parallel()
 	dir, _ := based(t, nil)
 	bad := apply(t, dir, "about "+planted, nil)
-	apply(t, dir, "more", map[string]*string{"a.txt": holds("fine\n")})
+	apply(t, dir, "more", map[string]*string{"a.txt": new("fine\n")})
 	code, out, errb := pushed(t, dir, "")
-	refused(t, "names", bad, code, out, errb, "message line 1")
+	refused(t, "names", bad, code, out+errb, "message line 1")
 }
 
 // An exempted file is left out only at a commit where it has the exempted blob: an earlier version is read.
 //
 // What it costs when this fails: an exemption for one version of a file passes every version before it.
 func TestAnEarlierVersionOfAnExemptedFileIsRead(t *testing.T) {
+	t.Parallel()
 	exempted := "the exempted text\n"
 	scratch := t.TempDir()
 	gittest.Init(t, scratch, "-b", "main")
 	apply(t, scratch, "x", map[string]*string{"doc.txt": &exempted})
 	blob := git(t, scratch, "rev-parse", "HEAD:doc.txt")
-	dir, _ := based(t, map[string]*string{exemptFile: holds(blob + " doc.txt\n")})
-	bad := apply(t, dir, "draft", map[string]*string{"doc.txt": holds(planted + "\n")})
+	dir, _ := based(t, map[string]*string{exemptFile: new(blob + " doc.txt\n")})
+	bad := apply(t, dir, "draft", map[string]*string{"doc.txt": new(planted + "\n")})
 	apply(t, dir, "final", map[string]*string{"doc.txt": &exempted})
 	code, out, errb := pushed(t, dir, "")
-	refused(t, "names", bad, code, out, errb, "doc.txt, line 1")
+	refused(t, "names", bad, code, out+errb, "doc.txt, line 1")
 }
 
 // A commit only a second remote holds is not public, so it is read.
 //
 // What it costs when this fails: a commit fetched from a private fork is pushed unread.
 func TestACommitOnASecondRemoteIsStillRead(t *testing.T) {
+	t.Parallel()
 	dir, _ := based(t, nil)
-	bad := apply(t, dir, "add", map[string]*string{"a.txt": holds(planted + "\n")})
+	bad := apply(t, dir, "add", map[string]*string{"a.txt": new(planted + "\n")})
 	git(t, dir, "update-ref", "refs/remotes/private/fix", bad)
 	apply(t, dir, "remove", map[string]*string{"a.txt": nil})
 	code, out, errb := pushed(t, dir, "")
-	refused(t, "names", bad, code, out, errb, "a.txt, line 1")
+	refused(t, "names", bad, code, out+errb, "a.txt, line 1")
 }
 
 // A root commit of an unrelated history merged into the branch is read over the empty tree.
 //
 // What it costs when this fails: a grafted history publishes what its first commit holds.
 func TestARootCommitMergedIntoTheRangeIsRead(t *testing.T) {
+	t.Parallel()
 	dir, _ := based(t, nil)
 	git(t, dir, "switch", "-q", "--orphan", "other")
-	bad := apply(t, dir, "root", map[string]*string{"o.txt": holds(planted + "\n")})
-	apply(t, dir, "clean", map[string]*string{"o.txt": holds("fine\n")})
+	bad := apply(t, dir, "root", map[string]*string{"o.txt": new(planted + "\n")})
+	apply(t, dir, "clean", map[string]*string{"o.txt": new("fine\n")})
 	git(t, dir, "switch", "-q", "topic")
 	git(t, dir, "merge", "-q", "--allow-unrelated-histories", "-m", "merge", "other")
 	code, out, errb := pushed(t, dir, "")
-	refused(t, "names", bad, code, out, errb, "o.txt, line 1")
+	refused(t, "names", bad, code, out+errb, "o.txt, line 1")
 }
 
 // A replace ref does not hide a commit of the range.
 //
 // What it costs when this fails: a clone's replace ref shows the check a clean commit and pushes the other.
 func TestAReplaceRefHidesNoCommitOfTheRange(t *testing.T) {
+	t.Parallel()
 	dir, base := based(t, nil)
-	bad := apply(t, dir, "add", map[string]*string{"a.txt": holds(planted + "\n")})
+	bad := apply(t, dir, "add", map[string]*string{"a.txt": new(planted + "\n")})
 	apply(t, dir, "remove", map[string]*string{"a.txt": nil})
 	clean := git(t, dir, "commit-tree", base+"^{tree}", "-p", base, "-m", "clean")
 	git(t, dir, "replace", bad, clean)
 	code, out, errb := pushed(t, dir, "")
-	refused(t, "names", bad, code, out, errb, "a.txt, line 1")
+	refused(t, "names", bad, code, out+errb, "a.txt, line 1")
 }
 
 // A push of several clean commits, one of them a merge of a base that moved, stays green.
 //
 // What it costs when this fails: every branch that merges main is refused.
 func TestACleanPushThatMergedTheBaseStaysGreen(t *testing.T) {
-	dir, _ := based(t, map[string]*string{"f.txt": holds("1\n2\n3\n4\n5\n")})
-	remote := apply(t, dir, "mine", map[string]*string{"f.txt": holds("mine\n2\n3\n4\n5\n")})
+	t.Parallel()
+	dir, _ := based(t, map[string]*string{"f.txt": new("1\n2\n3\n4\n5\n")})
+	remote := apply(t, dir, "mine", map[string]*string{"f.txt": new("mine\n2\n3\n4\n5\n")})
 	git(t, dir, "switch", "-q", "main")
 	// The base holds text the check refuses, public already.
-	moved := apply(t, dir, "theirs", map[string]*string{"f.txt": holds("1\n2\n3\n4\ntheirs\n"), "old.txt": holds(planted + "\n")})
+	moved := apply(t, dir, "theirs", map[string]*string{"f.txt": new("1\n2\n3\n4\ntheirs\n"), "old.txt": new(planted + "\n")})
 	git(t, dir, "update-ref", "refs/remotes/origin/main", moved)
 	git(t, dir, "switch", "-q", "topic")
 	git(t, dir, "merge", "-q", "-m", "merge main", "main")
-	apply(t, dir, "after", map[string]*string{"g.txt": holds("fine\n")})
+	apply(t, dir, "after", map[string]*string{"g.txt": new("fine\n")})
 	_, out, errb := pushed(t, dir, "")
 	if !strings.Contains(out, "public-text ok") || !strings.Contains(out, "names ok") {
 		t.Errorf("new ref:\nout %s\nerr %s", out, errb)
@@ -257,8 +268,9 @@ func TestACleanPushThatMergedTheBaseStaysGreen(t *testing.T) {
 //
 // What it costs when this fails: a push is passed over commits the check never saw.
 func TestAShallowCloneIsExit2(t *testing.T) {
+	t.Parallel()
 	src, _ := based(t, nil)
-	apply(t, src, "two", map[string]*string{"a.txt": holds("fine\n")})
+	apply(t, src, "two", map[string]*string{"a.txt": new("fine\n")})
 	dir := filepath.Join(t.TempDir(), "shallow")
 	git(t, src, "clone", "-q", "--depth=1", "--branch=topic", "file://"+filepath.ToSlash(src), dir)
 	head := git(t, dir, "rev-parse", "HEAD")
@@ -272,10 +284,12 @@ func TestAShallowCloneIsExit2(t *testing.T) {
 // commit, which is what was read of any push before each commit was. The times are a record, not a limit.
 //
 // What it costs when this fails: a long push is refused, or what each commit costs goes unmeasured.
+//
+//nolint:paralleltest // serial: it times a push, which other tests beside it would slow
 func TestTheTimeOfAFiftyCommitPush(t *testing.T) {
 	dir, base := based(t, nil)
 	for i := range 50 {
-		apply(t, dir, fmt.Sprintf("step %d", i), map[string]*string{fmt.Sprintf("f%d.txt", i%5): holds(fmt.Sprintf("line %d\n", i))})
+		apply(t, dir, fmt.Sprintf("step %d", i), map[string]*string{fmt.Sprintf("f%d.txt", i%5): new(fmt.Sprintf("line %d\n", i))})
 	}
 	timed := func(label string) {
 		start := time.Now()
@@ -289,4 +303,80 @@ func TestTheTimeOfAFiftyCommitPush(t *testing.T) {
 	one := git(t, dir, "commit-tree", "HEAD^{tree}", "-p", base, "-m", "squashed")
 	git(t, dir, "reset", "-q", "--hard", one)
 	timed("the same tree as 1 commit")
+}
+
+// A merge is refused for a line only it wrote, never for one a parent holds: the base's published line in a file the
+// branch also changed is not the merge's, though the file differs from both parents.
+//
+// What it costs when this fails: a branch that merged the base cannot be pushed.
+func TestAMergeOfABaseLineIntoAChangedFileStaysGreen(t *testing.T) {
+	t.Parallel()
+	lines := "a\nb\nc\nd\ne\nf\ng\n"
+	for _, published := range []string{planted + "\n", plantedHome} {
+		dir, _ := based(t, map[string]*string{"f.txt": new(lines)})
+		apply(t, dir, "ours", map[string]*string{"f.txt": new("A\n" + lines[2:])})
+		git(t, dir, "switch", "-q", "main")
+		sha := apply(t, dir, "theirs", map[string]*string{"f.txt": new(lines + published)})
+		git(t, dir, "update-ref", "refs/remotes/origin/main", sha)
+		git(t, dir, "switch", "-q", "topic")
+		git(t, dir, "merge", "-q", "--no-ff", "-m", "merge main", "main")
+		_, out, errb := pushed(t, dir, "")
+		if !strings.Contains(out, "public-text ok") || !strings.Contains(out, "names ok") {
+			t.Errorf("a parent's line is not the merge's:\nout %s\nerr %s", out, errb)
+		}
+	}
+}
+
+// An octopus merge is refused for a line only it wrote, and not for one a single parent holds.
+//
+// What it costs when this fails: a line written in a merge of three is published unread, or the merge never pushes.
+func TestAnOctopusIsReadForItsOwnLinesAlone(t *testing.T) {
+	t.Parallel()
+	for _, own := range []bool{true, false} {
+		dir, base := based(t, map[string]*string{"f.txt": new("a\n")})
+		var sides []string
+		for _, side := range []string{"one", "two"} {
+			git(t, dir, "switch", "-q", "-c", side, base)
+			apply(t, dir, side, map[string]*string{side + ".txt": new(side + "\n")})
+			sides = append(sides, side)
+		}
+		if !own {
+			git(t, dir, "switch", "-q", "main")
+			sha := apply(t, dir, "published", map[string]*string{"f.txt": new("a\n" + planted + "\n")})
+			git(t, dir, "update-ref", "refs/remotes/origin/main", sha)
+			sides = append(sides, "main")
+		}
+		git(t, dir, "switch", "-q", "topic")
+		apply(t, dir, "ours", map[string]*string{"ours.txt": new("ours\n")})
+		git(t, dir, append([]string{"merge", "-q", "--no-commit"}, sides...)...)
+		if own {
+			merge := apply(t, dir, "octopus", map[string]*string{"f.txt": new("a\n" + planted + "\n")})
+			apply(t, dir, "remove", map[string]*string{"f.txt": new("a\n")})
+			code, out, errb := pushed(t, dir, "")
+			refused(t, "names", merge, code, out+errb, "f.txt, line 2")
+			continue
+		}
+		git(t, dir, "commit", "-q", "-m", "octopus")
+		_, out, errb := pushed(t, dir, "")
+		if !strings.Contains(out, "public-text ok") || !strings.Contains(out, "names ok") {
+			t.Errorf("one parent's line is not the merge's:\nout %s\nerr %s", out, errb)
+		}
+	}
+}
+
+// A merge's line is its own when the other parent's version of the file is binary, which shows no lines to hold it.
+//
+// What it costs when this fails: text written over a binary conflict is published unread.
+func TestALineAMergeWritesOverABinaryIsRead(t *testing.T) {
+	t.Parallel()
+	dir, base := based(t, map[string]*string{"f.dat": new("a\n")})
+	git(t, dir, "switch", "-q", "-c", "side", base)
+	apply(t, dir, "binary", map[string]*string{"f.dat": new("\x00\x01\n")})
+	git(t, dir, "switch", "-q", "topic")
+	apply(t, dir, "ours", map[string]*string{"f.dat": new("b\n")})
+	git(t, dir, "merge", "-q", "--no-commit", "-s", "ours", "side")
+	merge := apply(t, dir, "merge", map[string]*string{"f.dat": new("b\n" + planted + "\n")})
+	apply(t, dir, "remove", map[string]*string{"f.dat": new("b\n")})
+	code, out, errb := pushed(t, dir, "")
+	refused(t, "names", merge, code, out+errb, "f.dat, line 2")
 }

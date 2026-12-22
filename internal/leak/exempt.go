@@ -70,15 +70,20 @@ func (r *runner) readExemptions() ([]exemption, error) {
 
 // idLength is the length in hex of an object id in this repository: 40 for sha1, 64 for sha256, as git says.
 func (r *runner) idLength() (int, error) {
+	if r.idLen > 0 {
+		return r.idLen, nil
+	}
 	f, err := r.git.Read(r.ctx, r.top, []string{"rev-parse", "--show-object-format"}, gitrun.Expr)
 	if err != nil {
 		return 0, fmt.Errorf("git's object format cannot be read: %v", gitrun.Bare(err))
 	}
 	switch strings.TrimSpace(f) {
 	case "sha1":
-		return 40, nil
+		r.idLen = 40
+		return r.idLen, nil
 	case "sha256":
-		return 64, nil
+		r.idLen = 64
+		return r.idLen, nil
 	}
 	return 0, errors.New("git's object format is neither sha1 nor sha256, so an exemption's blob id cannot be read")
 }

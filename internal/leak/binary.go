@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-
-	"github.com/birdtable/hatch/internal/secrets"
 )
 
 // binaryCap is the most bytes one binary file a push adds or changes may hold: 60 MiB, under go-gitrun's BlobTo
@@ -23,7 +21,7 @@ func (r *runner) binaries(c change) ([]exemption, error) {
 	if !full(c.base) || !full(c.head) {
 		return nil, fmt.Errorf("%s%s: the range's ends are no full object names, so its binary files cannot be listed", c.where, "the diff")
 	}
-	tree, err := secrets.EmptyTree(r.ctx, r.git, r.top)
+	tree, err := r.emptyBase()
 	if err != nil {
 		return nil, fmt.Errorf("%sthe empty tree cannot be read: %w", c.where, err)
 	}

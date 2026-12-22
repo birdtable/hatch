@@ -60,7 +60,15 @@ func (r *runner) emptyOrigin() (bool, error) {
 
 // emptyBase is the base of a first push: the repository's empty tree, over which every file is new.
 func (r *runner) emptyBase() (string, error) {
-	return secrets.EmptyTree(r.ctx, r.git, r.top)
+	if r.empty != "" {
+		return r.empty, nil
+	}
+	tree, err := secrets.EmptyTree(r.ctx, r.git, r.top)
+	if err != nil {
+		return "", fmt.Errorf("the empty tree: %w", err)
+	}
+	r.empty = tree
+	return tree, nil
 }
 
 // ownPin writes hatch's own pin into dir as go.mod and go.sum.
