@@ -14,14 +14,13 @@ One small command for the checks that Go projects share: layers
 [![Go reference](https://pkg.go.dev/badge/github.com/birdtable/hatch.svg)](https://pkg.go.dev/github.com/birdtable/hatch)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-hatch runs the checks around your Go code: tests, secrets, workflows, git hooks, releases. It judges them the same way on every machine, and you pin one copy for all your projects.
+hatch runs the checks around your Go code: tests, secrets, git hooks, releases. It judges them the same way on every machine, and you pin one copy for all your projects.
 
 ## Features
 
 - Runs `go test` and tells you green or red by the rule you set: failed, skipped, or no test ran at all.
 - Scans a push for secrets and private names before it leaves your machine, and shows you where, never what.
 - Installs git hooks from your main branch, so a branch you check out can't swap in its own.
-- Checks your CI workflows: actions pinned to a commit, a read-only token, no secrets you didn't name.
 - Checks a release: the tree before you tag it, the checksums and archives after you build them, and the public API.
 - Holds a tier to its time, with the machine's load taken into account, and kills a hung command with everything it started.
 - Works the same on Linux, macOS and Windows.
@@ -72,7 +71,6 @@ The first command is a Go example test in this repository, so it runs on every c
 | `hatch names` | Looks for a list of hashed names in the tree, the branch, the history and any text you pass in. A name is never printed. |
 | `hatch leak` | The check of a push: your hooks, the shared public-text patterns, private names and secrets in what the push adds. |
 | `hatch hook` | Runs a git hook's task with a clean environment, on the tree being pushed. `arm` installs your main branch's hooks into a clone. |
-| `hatch workflows` | Checks CI workflows for unpinned actions, a writable token, unnamed secrets and `pull_request_target`. |
 | `hatch tag` | Checks a tree is what a release must be, before the tag and after it. |
 | `hatch release check` | Checks a release folder against its checksum file, and each archive for entries that unpack differently on some system. |
 | `hatch apigate` | Holds a module's public API the same on macOS, Linux and Windows, and each break since the last tag written down. |
