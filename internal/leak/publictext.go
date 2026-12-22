@@ -18,7 +18,7 @@ import (
 // PatternsSHA is the commit of birdtable/ci whose public-text/patterns.json is embedded as
 // patterns.json. A test holds the embedded file to the one at that repository's main, and a CI job holds
 // this step's verdicts to the shared check.mjs's, so the one list is one behaviour.
-const PatternsSHA = "1ae000cbcb9f71585c62da8082fc7f1be0779be7"
+const PatternsSHA = "4605521b65b597ae283a5a37569e57b32bc4c3a6"
 
 //go:embed patterns.json
 var patternsJSON []byte
