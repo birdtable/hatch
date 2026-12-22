@@ -69,8 +69,9 @@ func parseBusy(s string) (load.BusyReading, bool) {
 	return load.BusyReading{Busy: b, CPUs: n}, true
 }
 
-// keepsNoAverage says the load is unknown because the system keeps no load average (Windows), and not
-// because one it keeps could not be read: only then do the busy CPUs stand in its place.
+// keepsNoAverage says go-proc refused to read a load average. Every refusal of load.Read matches ErrNoAverage,
+// so this holds for a system that keeps none (Windows) and for one whose load could not be read alike. The busy
+// CPUs can stand in its place on Windows alone, where go-proc reads them.
 func keepsNoAverage(err error) bool { return errors.Is(err, load.ErrNoAverage) }
 
 // busyFigure is a reading in words. It is never called a load.

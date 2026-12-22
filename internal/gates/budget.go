@@ -96,18 +96,26 @@ func held(ctx context.Context, tier, since, load string, stdout, stderr io.Write
 		fmt.Fprintf(stdout, "%s: no budget for this kind of host (%s), so none applies\n", tier, kind)
 		return exitOK
 	}
-	args := []string{"--budgets", "budgets.yaml", "--row", rowExpr, "--tier", id, "--since", since}
-	if tier != "release" {
-		args = append(args, "--window", "1", "--limit", "15", "--loaded-when", "before",
-			"--noun", "the tier", "--excused", "load, not the code", "--busy-share", "0.9")
-		switch {
-		case strings.Contains(load, "/"):
-			args = append(args, "--busy-before", load)
-		case load != "":
-			args = append(args, "--load-before", load)
-		}
+	return budget.Run(ctx, budgetArgs(rowExpr, id, tier, since, load), time.Now(), budget.HostLoad, stdout, stderr)
+}
+
+// budgetArgs are hatch budget's arguments for tier under the row id. load is what currentLoad gave as the tier
+// started: busy/CPUs goes to --busy-before, any other text to --load-before, and "" to neither. The release tier
+// is held at any load, so it gets none of them.
+func budgetArgs(row, id, tier, since, load string) []string {
+	args := []string{"--budgets", "budgets.yaml", "--row", row, "--tier", id, "--since", since}
+	if tier == "release" {
+		return args
 	}
-	return budget.Run(ctx, args, time.Now(), budget.HostLoad, stdout, stderr)
+	args = append(args, "--window", "1", "--limit", "15", "--loaded-when", "before",
+		"--noun", "the tier", "--excused", "load, not the code", "--busy-share", "0.9")
+	switch {
+	case strings.Contains(load, "/"):
+		args = append(args, "--busy-before", load)
+	case load != "":
+		args = append(args, "--load-before", load)
+	}
+	return args
 }
 
 // currentLoad is what the budget is told of the machine before a tier: the 1-minute load average on Linux and
