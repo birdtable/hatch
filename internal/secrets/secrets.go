@@ -64,6 +64,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -98,8 +99,9 @@ caller's line cannot widen the scan.
 --all       scan the whole history of every ref
 --range     scan only the commits of <base>..<head>, and be red unless gitleaks scanned as many commits as
             git counts in it (a commit that adds no text is in neither count; a merge is, by its diff
-            against its first parent; the paths of a merge are those where its file differs from
-            every parent's, as git's combined diff gives them)
+             against its first parent; the paths of a merge are those where its file differs from
+            every parent's, as git's combined diff gives them). The rules are read from <base>, the
+            left end, so it must be a commit already reviewed, never the branch's own last push
 --ref       scan only the commits reachable from <ref> (a ref or a sha), every root included, under the
             count of --range; a name git knows as no commit is red
 --staged    scan only the staged change, as a range of one temporary commit of the index on HEAD (an
@@ -141,7 +143,10 @@ or changes it leaves a regular file. With --range or --staged and a --config nam
 file or deletes it: it is read by the base's rules as the config, and its pushed text is scanned as text under another name, since
 gitleaks's default allow-list skips that path unread (red on a NUL byte, or an [extend] path in it). With --range or --staged a --config in the work tree is read from the
 base of what is scanned, never the pushed copy, and is red when the base holds no regular file at its path, or the
-config or a folder of its path is a link; the scan is red too when what is scanned adds or changes a tracked file an
+config or a folder of its path is a link. A scope with no
+base (a staged change with no commit yet) is red with such a config. Each --config in the work tree passes, changed, as the root
+.gitleaks.toml does: its pushed text is scanned apart by the same rules (red on a NUL byte or an [extend] path in it), and each
+of these files that changed is named on stdout, "hatch secrets: rules changed:"; the scan is red too when what is scanned adds or changes a tracked file an
 outside --config extends, or one it is read through by a link; a deletion passes. It is red too when a --config in
 the work tree holds more than useDefault under [extend], or the word extend elsewhere outside a comment.
 A --config outside the work tree is read for its [extend] path only, relative to the work tree's top as
@@ -192,7 +197,7 @@ func (c *configs) Set(s string) error {
 // Run runs hatch secrets and returns its exit code. It fails closed: a result
 // it cannot read is red, never green.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	return run(ctx, args, false, stdout, stderr)
+	return run(ctx, args, false, "", stdout, stderr)
 }
 
 // RunAllowingRules is Run, but a commit of what is scanned may add or change the root .gitleaks.toml, as a
@@ -200,13 +205,21 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 // person sets for one push, and the caller names a --config of its own, so the file's rules scan nothing.
 // gitleaks's default allow-list still skips the file's own text. hatch secrets has no flag for it.
 func RunAllowingRules(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	return run(ctx, args, true, stdout, stderr)
+	return run(ctx, args, true, "", stdout, stderr)
+}
+
+// RunCopy is Run, or with allow RunAllowingRules, for a caller whose --config is a copy it made outside the tree of
+// the base's standsFor, a slash path from the work tree's top ("" for no such copy). A range then holds the file of
+// that path as it holds an in-tree --config. It is hatch leak's; hatch secrets has no flag for it.
+func RunCopy(ctx context.Context, args []string, standsFor string, allow bool, stdout, stderr io.Writer) int {
+	return run(ctx, args, allow, standsFor, stdout, stderr)
 }
 
 // rulesFile is the root path RunAllowingRules lets a commit add or change.
 const rulesFile = ".gitleaks.toml"
 
-func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Writer) int {
+//nolint:gocognit,gocyclo // the command's checks in their order; splitting them is a change of its own
+func run(ctx context.Context, args []string, rules bool, standsFor string, stdout, stderr io.Writer) int {
 	fl := flag.NewFlagSet("secrets", flag.ContinueOnError)
 	fl.SetOutput(io.Discard)
 	var gitleaks, dir, rng, ref string
@@ -384,7 +397,7 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 		}
 	}
 	// A range and a staged change never bring the rules that scan them: an in-tree config is read from the base.
-	passes, frozen, cleanup, reason := scanConfigs(ctx, g, top, rng, cfgs, ranged || staged)
+	passes, own, frozen, cleanup, reason := scanConfigs(ctx, g, top, rng, cfgs, ranged || staged)
 	defer func() {
 		if err := cleanup(); err != nil {
 			red("a copy of the base's config could not be removed: %v", gitrun.Bare(err))
@@ -393,7 +406,19 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 	if reason != "" {
 		return red("%s", reason)
 	}
-	reason, texts := ignoredPath(ctx, pathScan{g: g, top: top, attrs: attrs, scope: scope, rules: rules, explicit: len(cfgs) > 0 && (ranged || staged), named: rootConfigs(top, cfgs), frozen: frozen})
+	// The rules files of a range or a staged change: each is read by the base's copy, and its own text apart.
+	explicit := len(cfgs) > 0 && (ranged || staged)
+	files := map[string]bool{}
+	if explicit {
+		files[rulesFile] = true
+		for _, p := range own {
+			files[p] = true
+		}
+		if standsFor != "" {
+			files[standsFor] = true
+		}
+	}
+	reason, texts, changed := ignoredPath(ctx, pathScan{g: g, top: top, attrs: attrs, scope: scope, rules: rules, explicit: explicit, files: files, named: rootConfigs(top, cfgs), frozen: frozen})
 	if reason != "" {
 		return red("%s", reason)
 	}
@@ -407,6 +432,9 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 	}
 	if err := reportSkipped(stdout, skipped, capMB); err != nil {
 		return red("the files over the cap could not be named: %v", err)
+	}
+	if err := reportChanged(stdout, changed, len(own) > 0 || standsFor != ""); err != nil {
+		return red("the changed rules files could not be named: %v", err)
 	}
 	scanner := rulesScan{g: g, top: top, bin: bin, timeout: timeout, stdout: stdout, stderr: stderr, capMB: capMB}
 	if reason := scanner.run(ctx, passes, texts); reason != "" {
@@ -468,6 +496,21 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 		fmt.Fprintf(stdout, "hatch secrets: green, %d commits scanned, no secret found\n", n)
 	}
 	return exitGreen
+}
+
+// reportChanged names each rules file that what is scanned changes, on stdout, so that a run, a green one too, says
+// that the rules changed: a change of them is for a reviewer, since it decides what the next push is scanned by.
+func reportChanged(stdout io.Writer, changed []string, baseCopy bool) error {
+	by := "the --config named did the scan, not this file"
+	if baseCopy {
+		by = "the base's copy of the rules did the scan, not this one"
+	}
+	for _, p := range changed {
+		if _, err := fmt.Fprintf(stdout, "hatch secrets: rules changed: %q: what is scanned changes it, and %s\n", p, by); err != nil {
+			return fmt.Errorf("print that the rules changed: %w", err)
+		}
+	}
+	return nil
 }
 
 // scan is one gitleaks pass over scope with config ("" for gitleaks's own) and
@@ -553,19 +596,21 @@ func (s rulesScan) scan(ctx context.Context, config, attrs string, scope []strin
 // rules, the root .gitleaks.toml passes where leftRegular allows it with no
 // deletion; a root file in named passes where leftRegular allows it. A path
 // that is one of the frozen files on disk is refused unless it is only deleted. With explicit, the root rules file
-// passes where leftRegular allows it, and the blob of each change is returned for rulesScan.
-func ignoredPath(ctx context.Context, s pathScan) (string, []rulesChange) {
+// passes where leftRegular allows it. Each of files passes the same way unless its path holds gitleaks.toml outside
+// the root; the blob of each of their changes is returned for rulesScan, and the name of each that changed, sorted.
+func ignoredPath(ctx context.Context, s pathScan) (string, []rulesChange, []string) {
 	g := s.g
 	g.MaxOutput = maxOutput
 	args := append([]string{"--attr-source=" + s.attrs, "log", "--no-show-signature", allSubmodules, pathDiffs, "--no-renames", "--raw", "--no-abbrev", "-z", "--format="}, s.scope...)
 	res, err := g.Run(ctx, s.top, withDisplay(args)...)
 	if err != nil {
-		return "git could not list the paths of what is scanned: " + gitrun.Bare(err).Error(), nil
+		return "git could not list the paths of what is scanned: " + gitrun.Bare(err).Error(), nil, nil
 	}
 	if res.Code != 0 {
-		return "git could not list the paths of what is scanned", nil
+		return "git could not list the paths of what is scanned", nil, nil
 	}
 	var blobs []rulesChange
+	changed := map[string]bool{}
 	// Each change is a meta field and then the path (see leftRegular). A rename is read as a deletion of
 	// the old path and an addition of the new, so the old side of a rename is a deletion here.
 	fields := strings.Split(string(res.Stdout), "\x00")
@@ -582,15 +627,18 @@ func ignoredPath(ctx context.Context, s pathScan) (string, []rulesChange) {
 		p := strings.Trim(fields[i+1], "\n")
 		i++
 		if reason := s.entry(ctx, p, deleted); reason != "" {
-			return reason, nil
+			return reason, nil, nil
 		}
-		// A root rules file a push changes is read by the base's copy: its pushed text is scanned apart,
+		// A rules file a push changes is read by the base's copy: its pushed text is scanned apart,
 		// under a name gitleaks's default allow-list does not skip.
-		if p == rulesFile && s.explicit && !deleted {
-			blobs = append(blobs, rulesChange{blob: meta[2*parents+1], olds: meta[parents+1 : 2*parents+1]})
+		if s.files[p] {
+			changed[p] = true
+			if !deleted {
+				blobs = append(blobs, rulesChange{path: p, blob: meta[2*parents+1], olds: meta[parents+1 : 2*parents+1]})
+			}
 		}
 	}
-	return "", blobs
+	return "", blobs, slices.Sorted(maps.Keys(changed))
 }
 
 // entry is why one path that a commit of the scope adds, changes or deletes is refused, or "".
@@ -613,6 +661,8 @@ func (s pathScan) entry(ctx context.Context, p string, deleted bool) string {
 		return left(p, true, false)
 	case s.explicit && p == rulesFile:
 		return left(rulesFile, true, false)
+	case s.files[p] && !strings.Contains(p, "gitleaks.toml"):
+		return left(p, true, false)
 	case strings.Contains(p, "gitleaks.toml") && !deleted:
 		return fmt.Sprintf("%q holds gitleaks.toml, which gitleaks's default allow-list skips unread, and the scan refuses it: rename it", p)
 	}
@@ -620,13 +670,14 @@ func (s pathScan) entry(ctx context.Context, p string, deleted bool) string {
 }
 
 // pathScan is what ignoredPath reads: the scope of a scan and the files its configs hold. rules is the switch of
-// RunAllowingRules; explicit is a range or a staged change with a --config named.
+// RunAllowingRules; explicit is a range or a staged change with a --config named, and files its rules files.
 type pathScan struct {
 	g          gitrun.Git
 	top, attrs string
 	scope      []string
 	rules      bool
 	explicit   bool
+	files      map[string]bool
 	named      map[string]bool
 	frozen     []fs.FileInfo
 }

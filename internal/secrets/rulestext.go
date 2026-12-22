@@ -2,6 +2,7 @@ package secrets
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -19,23 +20,43 @@ import (
 	"github.com/birdtable/hatch/internal/gitrun"
 )
 
-// rulesScan scans the pushed text of a root .gitleaks.toml. gitleaks's default allow-list skips a path holding
+// rulesScan scans the pushed text of a rules file: the root .gitleaks.toml, or one a --config stands for. gitleaks's default allow-list skips a path holding
 // gitleaks.toml unread, so each text is written under a neutral name in a folder of its own and read there.
 type rulesScan struct {
 	g              gitrun.Git
 	top, bin       string
 	timeout        time.Duration
 	stdout, stderr io.Writer
-	capMB          int // --max-target-megabytes, 0 for none
+	capMB          int    // --max-target-megabytes, 0 for none
+	name           string // the rules file being scanned, "" for rulesFile
 }
 
-// run scans each blob of blobs with each of passes (the base's rules) as the config. A blob that holds a NUL byte is
+// file is the path of the rules file being scanned, as a reason names it.
+func (r rulesScan) file() string { return cmp.Or(r.name, rulesFile) }
+
+// run scans the blobs of each rules file apart, in the order the files are first seen.
+func (r rulesScan) run(ctx context.Context, passes []string, blobs []rulesChange) (reason string) {
+	var names []string
+	of := map[string][]rulesChange{}
+	for _, b := range blobs {
+		if _, seen := of[b.path]; !seen {
+			names = append(names, b.path)
+		}
+		of[b.path] = append(of[b.path], b)
+	}
+	for _, name := range names {
+		r.name = name
+		if reason := r.one(ctx, passes, of[name]); reason != "" {
+			return reason
+		}
+	}
+	return ""
+}
+
+// one scans each blob of blobs with each of passes (the base's rules) as the config. A blob that holds a NUL byte is
 // red, since git's own tools show a reader nothing past one, and so is one whose [extend] holds more than useDefault, which is the
 // file's check as a base. A reason is why the scan is red.
-func (r rulesScan) run(ctx context.Context, passes []string, blobs []rulesChange) (reason string) {
-	if len(blobs) == 0 {
-		return ""
-	}
+func (r rulesScan) one(ctx context.Context, passes []string, blobs []rulesChange) (reason string) {
 	dir, err := os.MkdirTemp("", "hatch-secrets-rules-")
 	if err != nil {
 		return "a copy of the pushed rules cannot be made: " + gitrun.Bare(err).Error()
@@ -57,9 +78,10 @@ func (r rulesScan) run(ctx context.Context, passes []string, blobs []rulesChange
 	return ""
 }
 
-// rulesChange is one change of the root rules file: the blob it leaves and the blobs it came from (one per parent,
+// rulesChange is one change of the rules file at path: the blob it leaves and the blobs it came from (one per parent,
 // the zero oid for an addition).
 type rulesChange struct {
+	path string
 	blob string
 	olds []string
 }
@@ -109,17 +131,17 @@ func (r rulesScan) write(ctx context.Context, dir string, blobs []rulesChange) (
 		seen[key] = true
 		body, err := r.g.Blob(ctx, r.top, change.blob)
 		if err != nil {
-			return nil, fmt.Sprintf("the pushed %s cannot be read: %v", rulesFile, gitrun.Bare(err))
+			return nil, fmt.Sprintf("the pushed %s cannot be read: %v", r.file(), gitrun.Bare(err))
 		}
 		if strings.ContainsRune(body, 0) {
-			return nil, fmt.Sprintf("the pushed %s holds a NUL byte, past which git's own tools show a reader nothing", rulesFile)
+			return nil, fmt.Sprintf("the pushed %s holds a NUL byte, past which git's own tools show a reader nothing", r.file())
 		}
 		if err := NoExtendPath([]byte(body)); err != nil {
-			return nil, fmt.Sprintf("the pushed %s would loosen the rules of the push after it: %v", rulesFile, err)
+			return nil, fmt.Sprintf("the pushed %s would loosen the rules of the push after it: %v", r.file(), err)
 		}
 		add, err := r.added(ctx, body, change.olds)
 		if err != nil {
-			return nil, fmt.Sprintf("the base's %s cannot be read: %v", rulesFile, gitrun.Bare(err))
+			return nil, fmt.Sprintf("the base's %s cannot be read: %v", r.file(), gitrun.Bare(err))
 		}
 		name := fmt.Sprintf("rules-%d", len(seen))
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
@@ -225,17 +247,17 @@ func (r rulesScan) pass(ctx context.Context, dir, config string, added map[strin
 		return reason
 	}
 	if err != nil {
-		return red("gitleaks did not run to its end over the pushed " + rulesFile + ": " + gitrun.Bare(err).Error())
+		return red("gitleaks did not run to its end over the pushed " + r.file() + ": " + gitrun.Bare(err).Error())
 	}
 	if errLine.Match(res.Stderr) || errLine.Match(res.Stdout) {
-		return red("gitleaks logged an error over the pushed " + rulesFile + ", so what it read cannot be trusted")
+		return red("gitleaks logged an error over the pushed " + r.file() + ", so what it read cannot be trusted")
 	}
-	if reason := reportReason(report, res.Code, added); reason != "" {
+	if reason := reportReason(report, res.Code, added, r.file()); reason != "" {
 		return red(reason)
 	}
 	// No padding here: a finding is placed by its line. A file of this pass that gitleaks passes over is red.
 	if !readWhole(res, dir) {
-		return red("gitleaks did not read the whole of the pushed " + rulesFile + ", so it is not known to be clean")
+		return red("gitleaks did not read the whole of the pushed " + r.file() + ", so it is not known to be clean")
 	}
 	return ""
 }
@@ -248,16 +270,16 @@ type placing struct {
 	added   bool
 }
 
-// place reads where f lies, or says why that cannot be told.
-func place(f finding, added map[string]map[int]bool) (placing, string) {
+// place reads where f lies in a copy of the rules file named file, or says why that cannot be told.
+func place(f finding, added map[string]map[int]bool, file string) (placing, string) {
 	if f.StartLine < 1 || f.EndLine < f.StartLine {
-		return placing{}, "gitleaks reported a finding in the pushed " + rulesFile + " with no line, so it cannot be told from an added one"
+		return placing{}, "gitleaks reported a finding in the pushed " + file + " with no line, so it cannot be told from an added one"
 	}
 	name := filepath.Base(f.File)
 	whole, before := placed(name)
 	lines, known := added[whole]
 	if !known {
-		return placing{}, "gitleaks reported a finding in a file that is not one of the pushed " + rulesFile + " copies, so it cannot be told from an added line"
+		return placing{}, "gitleaks reported a finding in a file that is not one of the pushed " + file + " copies, so it cannot be told from an added line"
 	}
 	at := placing{inPiece: whole != name, line: f.StartLine + before}
 	for n := at.line; n <= f.EndLine+before; n++ {
@@ -269,27 +291,27 @@ func place(f finding, added map[string]map[int]bool) (placing, string) {
 // reportReason is why the JSON report at path (a file this run asked gitleaks to write, in a folder of its own) is
 // red, or "": it cannot be read, gitleaks failed with no finding, or a finding touches a line the push adds. Each such
 // finding in a whole copy is listed; a piece adds only a rule and line not listed yet.
-func reportReason(path string, code int, added map[string]map[int]bool) string {
+func reportReason(path string, code int, added map[string]map[int]bool, file string) string {
 	raw, err := os.ReadFile(path) //nolint:gosec // G304: the path is the report this run named, in a 0700 folder it made
 	var found []finding
 	if err != nil || json.Unmarshal(raw, &found) != nil {
-		return "the report of gitleaks over the pushed " + rulesFile + " cannot be read, so what it found cannot be trusted"
+		return "the report of gitleaks over the pushed " + file + " cannot be read, so what it found cannot be trusted"
 	}
 	if code != 0 && len(found) == 0 {
-		return fmt.Sprintf("gitleaks exited %d over the pushed %s and reports no finding: it failed", code, rulesFile)
+		return fmt.Sprintf("gitleaks exited %d over the pushed %s and reports no finding: it failed", code, file)
 	}
 	var named []string
 	listed := map[string]bool{}
 	for _, inPiece := range []bool{false, true} {
 		for _, f := range found {
-			at, reason := place(f, added)
+			at, reason := place(f, added, file)
 			if reason != "" {
 				return reason
 			}
 			if at.inPiece != inPiece || !at.added {
 				continue
 			}
-			one := fmt.Sprintf("rule %s at %s:%d", plain(f.RuleID), rulesFile, at.line)
+			one := fmt.Sprintf("rule %s at %s:%d", plain(f.RuleID), file, at.line)
 			if inPiece && listed[one] {
 				continue
 			}
@@ -304,5 +326,5 @@ func reportReason(path string, code int, added map[string]map[int]bool) string {
 	if len(named) > maxNamed {
 		more, named = fmt.Sprintf("; and %d more", len(named)-maxNamed), named[:maxNamed]
 	}
-	return fmt.Sprintf("gitleaks exited %d over the pushed %s: it found a secret in it, named by rule and line, never by value: %s%s", max(code, 1), rulesFile, strings.Join(named, "; "), more)
+	return fmt.Sprintf("gitleaks exited %d over the pushed %s: it found a secret in it, named by rule and line, never by value: %s%s", max(code, 1), file, strings.Join(named, "; "), more)
 }

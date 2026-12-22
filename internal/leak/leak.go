@@ -143,9 +143,11 @@ file whose mode and content equal the base ref's, as last fetched, is left out a
 that is no commit, a push that lists a hooks file is exit 2. A change also passes without the variable when
 hooks/ at every pushed head holds hatch's shim alone (hatch hook shim prints it), as hooks/pre-push with mode
 100755, and that head's tools/hatch.mod pins a release of hatch.
-A push that adds or changes the root .gitleaks.toml is refused by the secrets step, unless
-HATCH_ALLOW_LEAK_RULES=1 is set on the push. The push is then scanned by the base ref's .gitleaks.toml, or by
-gitleaks' default rules where it holds none, never by the pushed file, whose own text the default rules skip.
+A push that adds or changes the root .gitleaks.toml, where the base ref holds that file or --secrets-config is
+given, is scanned by the base ref's rules, and the file's pushed text is scanned apart. Where the base ref holds
+none and no --secrets-config is given, such a push is refused unless HATCH_ALLOW_LEAK_RULES=1 is set on it, and is
+then scanned by gitleaks' default rules. Under that variable a push that deletes the file is refused. The secrets
+step names each rules file a push changes, on a line that starts "hatch secrets: rules changed:".
 A base ref's .gitleaks.toml whose [extend] table holds more than useDefault, or that holds the word extend
 elsewhere or a \u, \U or \x escape outside a comment line, is exit 2: it could name another file.
 A first push (the base ref left at its default and naming no commit, every pushed ref new, and git ls-remote
@@ -970,15 +972,11 @@ func (r *runner) scan(spans []span, bin string) (int, string) {
 		if s.tag != "" {
 			args = append(args, "--tag", s.tag)
 		}
-		run := secrets.Run
-		if r.rules {
-			run = secrets.RunAllowingRules
-		}
-		code := run(r.ctx, args, &out, &errs)
-		// What hatch secrets names as skipped for its size, or as a rule with a path of its own, is printed whatever its
+		code := secrets.RunCopy(r.ctx, args, r.standsFor(), r.rules, &out, &errs)
+		// What hatch secrets names as skipped for its size, as a rule with a path of its own, or as rules that changed, is printed whatever its
 		// verdict: never a silent skip. The config it names is this run's copy, so the repository's file is named for it.
 		for line := range strings.SplitSeq(out.String(), "\n") {
-			if strings.HasPrefix(line, "hatch secrets: skipped") || strings.HasPrefix(line, "hatch secrets: rule ") || strings.Contains(line, "files over the cap went unread") {
+			if strings.HasPrefix(line, "hatch secrets: skipped") || strings.HasPrefix(line, "hatch secrets: rule ") || strings.HasPrefix(line, "hatch secrets: rules changed: ") || strings.Contains(line, "files over the cap went unread") {
 				if config != "" {
 					line = strings.Replace(line, config, cmp.Or(r.secretsConfig, ".gitleaks.toml"), 1)
 				}
@@ -996,6 +994,19 @@ func (r *runner) scan(spans []span, bin string) (int, string) {
 		}
 	}
 	return exitOK, ""
+}
+
+// standsFor is the file of the tree whose copy by the base ref the scan's config is, or "" when it is hatch's own.
+func (r *runner) standsFor() string {
+	switch {
+	case r.first:
+		return ""
+	case r.secretsConfig != "":
+		return r.secretsConfig
+	case r.git.Has(r.ctx, r.top, r.baseRef+":.gitleaks.toml"):
+		return ".gitleaks.toml"
+	}
+	return ""
 }
 
 // redReason is why hatch secrets was red: the first line it wrote to stderr, where it keeps its reason, or its
