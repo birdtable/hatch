@@ -1,10 +1,12 @@
 package leak
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/birdtable/hatch/internal/gittest"
 )
@@ -264,4 +266,27 @@ func TestAShallowCloneIsExit2(t *testing.T) {
 	if code != 2 {
 		t.Errorf("exit %d\nout %s\nerr %s", code, out, errb)
 	}
+}
+
+// A clean push of 50 commits passes both steps, and its time is logged beside that of the same tree pushed as one
+// commit, which is what was read of any push before each commit was. The times are a record, not a limit.
+//
+// What it costs when this fails: a long push is refused, or what each commit costs goes unmeasured.
+func TestTheTimeOfAFiftyCommitPush(t *testing.T) {
+	dir, base := based(t, nil)
+	for i := range 50 {
+		apply(t, dir, fmt.Sprintf("step %d", i), map[string]*string{fmt.Sprintf("f%d.txt", i%5): holds(fmt.Sprintf("line %d\n", i))})
+	}
+	timed := func(label string) {
+		start := time.Now()
+		_, out, errb := pushed(t, dir, "")
+		t.Logf("%s: %v to the secrets step", label, time.Since(start).Round(time.Millisecond))
+		if !strings.Contains(out, "public-text ok") || !strings.Contains(out, "names ok") {
+			t.Errorf("%s: a clean push passes both steps:\nout %s\nerr %s", label, out, errb)
+		}
+	}
+	timed("50 commits")
+	one := git(t, dir, "commit-tree", "HEAD^{tree}", "-p", base, "-m", "squashed")
+	git(t, dir, "reset", "-q", "--hard", one)
+	timed("the same tree as 1 commit")
 }

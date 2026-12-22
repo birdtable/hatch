@@ -2,12 +2,10 @@ package leak
 
 import (
 	_ "embed"
-	"errors"
 	"fmt"
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -58,41 +56,6 @@ func (r *runner) emptyOrigin() (bool, error) {
 		return false, nil
 	}
 	return gitrun.EmptyOrigin(r.ctx, r.git, r.top, r.baseRef)
-}
-
-// change is one diff the public-text and names steps read: head over base, and where is how a hit names it, empty
-// for a pushed range.
-type change struct {
-	base, head, where string
-	root              bool // head is a root commit, and base is the empty tree
-}
-
-// changes is what to diff for a span: its net diff, or on a first push each commit of its history over its first
-// parent, a root over the empty tree, so that a line added by one commit and removed by a later one is still read.
-// A merge's other parents are commits of the history and are read as their own.
-func (r *runner) changes(s span) ([]change, error) {
-	if !r.first {
-		return []change{{base: s.base, head: s.head}}, nil
-	}
-	entries, err := r.git.R.Log(r.ctx, r.top, "", s.head)
-	if err != nil {
-		return nil, fmt.Errorf("the history cannot be read: %v", gitrun.Bare(err))
-	}
-	var all []change
-	// Log answers each commit after its parents; the check reads newest first, as git log did.
-	for _, e := range slices.Backward(entries) {
-		if !full(e.ID) {
-			return nil, errors.New("git log wrote a record the check cannot read")
-		}
-		c := change{base: s.base, head: e.ID, where: "commit " + e.ID + ", "}
-		if len(e.Parents) > 0 {
-			c.base = e.Parents[0]
-		} else {
-			c.root = true
-		}
-		all = append(all, c)
-	}
-	return all, nil
 }
 
 // emptyBase is the base of a first push: the repository's empty tree, over which every file is new.

@@ -15,6 +15,12 @@
 //	             patterns.json (home path, email, decision id, session link, agent name, private tracker); a
 //	             file .hatch-exempt names at its exact blob id (the base ref's entry, or one exempt read clean)
 //	             has its content left out and named
+//	             It reads the range's net diff, and each commit of the range as its own change, so a line one commit
+//	             adds and a later one removes is read, and refused by that commit's id. The commits read are the ones
+//	             neither the ref's sha on the remote nor the base ref reaches. A merge is read, over its first parent,
+//	             for the paths it differs at from every parent; a root commit over the empty tree. An exemption holds
+//	             at a commit only where the file has the exempted blob. Messages and identities are read for each
+//	             commit of the range
 //	             Each binary file the range adds or changes (git's rule, attributes of the empty tree) is read raw by blob
 //	             id, in the same pieces, under 60 MiB, and kept out of the patch, whose 4 MiB cap a binary would meet; a
 //	             binary past 60 MiB is refused by place and size. A root commit of a first push keeps its binary files
@@ -181,6 +187,7 @@ type runner struct {
 		err  error
 		used map[lineSource]int // the lines each entry let pass the email check, since the step began
 	} // the base ref's lineFile, read once, and what it allowed
+	reads map[string]reading // each change's paths and patch, read once for public-text and names
 }
 
 // Run runs hatch leak in dir with environ, as the pre-push task, and returns its exit code.
@@ -542,6 +549,10 @@ func (r *runner) publicText(spans []span, _, _ string) (int, string) {
 	return r.scanRange(classes, spans)
 }
 
+// rewrite is what a refusal over a commit says to do.
+const rewrite = "a commit named here has to be rewritten, or the branch started again from the base: a later commit " +
+	"that removes the line does not help"
+
 // scanRange reads what each range adds, its paths, lines, commit messages and identities, against classes,
 // and refuses on a hit. A hit prints its place and what it is, never the text.
 func (r *runner) scanRange(classes []class, spans []span) (int, string) {
@@ -553,12 +564,15 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 		if err != nil {
 			return exitError, err.Error()
 		}
-		for _, c := range changes {
+		for i, c := range changes {
 			n, hits, ex, err := r.scanChange(classes, c)
 			if err != nil {
 				return exitError, err.Error()
 			}
-			nfiles += n
+			// The report counts the files of the net diff, or of every commit of a first push.
+			if i == 0 || r.first {
+				nfiles += n
+			}
 			found = append(found, hits...)
 			for _, e := range ex {
 				if !slices.Contains(left, e) {
@@ -615,7 +629,11 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 	note := leftOutNote(left) + r.lineNote()
 	r.lines.used = nil
 	if len(found) > 0 {
-		return exitRefused, fmt.Sprintf("%d hits, none of them printed%s:\n  %s", len(found), note, strings.Join(found, "\n  "))
+		line := fmt.Sprintf("%d hits, none of them printed%s:\n  %s", len(found), note, strings.Join(found, "\n  "))
+		if slices.ContainsFunc(found, func(f string) bool { return strings.HasPrefix(f, "commit ") }) {
+			line += "\n" + rewrite
+		}
+		return exitRefused, line
 	}
 	return exitOK, fmt.Sprintf(", %d files and %d commits%s", nfiles, ncommits, note)
 }
@@ -644,50 +662,20 @@ func leftOutNote(left []leftOut) string {
 // scanChange reads the paths and lines one diff adds against classes, and returns how many files it read and its
 // hits, each by its place and what it is, and the files whose content an exemption left unread, each by its place.
 func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut, error) {
-	paths, err := r.git.R.Names(r.ctx, r.top, c.base, c.head, gg.NewPaths)
-	if err != nil {
-		return 0, nil, nil, fmt.Errorf("the range's paths cannot be read: %v", gitrun.Bare(err))
-	}
-	// A file the base ref's exemptFile names, with exactly the blob it names, is left out of the patch. Its path
-	// is still read below, as every path the range writes is.
-	var ex []exemption
-	if !c.root {
-		if ex, err = r.exempted(c, paths); err != nil {
-			return 0, nil, nil, err
-		}
-	}
-	// A binary file the change adds or changes, that no exemption leaves out, is read raw by its blob id and kept out
-	// of the patch, which a binary past its cap would refuse whole. A root commit has no path to leave out of its
-	// patch, so its binary files stay in it, under the cap, which refuses and never passes them unread.
-	raw, err := r.rawBinaries(c, ex)
+	got, err := r.read(c)
 	if err != nil {
 		return 0, nil, nil, err
 	}
-	// Patch takes two commits; a root commit's patch is against the empty tree, which CommitPatch reads.
-	var diff []byte
-	switch {
-	case c.root:
-		diff, err = r.git.R.CommitPatch(r.ctx, r.top, c.head)
-	case len(ex)+len(raw) > 0:
-		var skip []string
-		for _, e := range slices.Concat(ex, raw) {
-			skip = append(skip, e.path)
-		}
-		diff, err = r.patchWithout(c.base, c.head, skip)
-	default:
-		diff, err = r.git.R.Patch(r.ctx, r.top, c.base, c.head)
-	}
-	if err != nil {
-		return 0, nil, nil, fmt.Errorf("the range's diff cannot be read: %v", gitrun.Bare(err))
-	}
+	paths, ex, raw := got.paths, got.ex, got.raw
 	allow, err := r.lineAllow(classes, c)
 	if err != nil {
 		return 0, nil, nil, err
 	}
-	files, hits, err := scanDiffAllowing(classes, string(diff), allow.passes)
+	files, hits, err := scanDiffAllowing(classes, string(got.diff), allow.passes)
 	if err != nil {
 		return 0, nil, nil, err
 	}
+	allow.count()
 	// git prints no ---, +++ or rename line for an empty file, so scanDiff never sees its path: scan each path
 	// the range changes that the diff did not show, an exempted file's among them.
 	for _, p := range paths {

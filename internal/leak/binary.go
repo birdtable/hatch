@@ -112,6 +112,9 @@ func (r *runner) rawBinaries(c change, ex []exemption) ([]exemption, error) {
 	}
 	var raw []exemption
 	for _, b := range bins {
+		if c.merge && !slices.Contains(c.only, b.path) {
+			continue
+		}
 		if !slices.ContainsFunc(ex, func(e exemption) bool { return e.path == b.path }) {
 			raw = append(raw, b)
 		}
