@@ -95,8 +95,9 @@ func (r rulesScan) added(ctx context.Context, body string, olds []string) (map[i
 	return out, nil
 }
 
-// write puts the whole text of each distinct change of blobs in dir as rules-N.txt, and returns the added lines of
-// each file by its name, or says why it cannot be scanned. The blob is checked for a NUL byte and a loosened [extend].
+// write puts the whole text of each distinct change of blobs in dir as rules-N, a name with no extension, so that no
+// path allow-list written for a kind of file passes over it, and returns the added lines of each file by its name, or
+// says why it cannot be scanned. The blob is checked for a NUL byte and a loosened [extend].
 func (r rulesScan) write(ctx context.Context, dir string, blobs []rulesChange) (map[string]map[int]bool, string) {
 	seen := map[string]bool{}
 	lines := map[string]map[int]bool{}
@@ -120,7 +121,7 @@ func (r rulesScan) write(ctx context.Context, dir string, blobs []rulesChange) (
 		if err != nil {
 			return nil, fmt.Sprintf("the base's %s cannot be read: %v", rulesFile, gitrun.Bare(err))
 		}
-		name := fmt.Sprintf("rules-%d.txt", len(seen))
+		name := fmt.Sprintf("rules-%d", len(seen))
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
 			return nil, "a copy of the pushed rules cannot be made: " + gitrun.Bare(err).Error()
 		}
@@ -140,7 +141,7 @@ func writeRulesPieces(dir string, n int, body []byte) error {
 	}
 	starts, parts := pieces(body, pieceLength)
 	for i, part := range parts {
-		name := fmt.Sprintf("rules-%d+%d+%d.txt", n, bytes.Count(body[:starts[i]], []byte("\n")), i)
+		name := fmt.Sprintf("rules-%d+%d+%d", n, bytes.Count(body[:starts[i]], []byte("\n")), i)
 		if err := os.WriteFile(filepath.Join(dir, name), part, 0o600); err != nil {
 			return fmt.Errorf("write a piece: %w", err)
 		}
@@ -156,7 +157,7 @@ func placed(name string) (whole string, before int) {
 	if !isPiece || err != nil {
 		return name, 0
 	}
-	return stem + ".txt", before
+	return stem, before
 }
 
 // finding is the part of a gitleaks JSON report that says where a match lies.

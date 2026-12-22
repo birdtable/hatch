@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// A finding in a file that is not one of hatch's own rules-N.txt copies is red: there is no added-lines map for it,
+// A finding in a file that is not one of hatch's own rules-N copies is red: there is no added-lines map for it,
 // so it cannot be told from an added line, and a green scan would let it by.
 //
 // What it costs when this fails: a report that hatch did not write could decide the result.

@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+
+	"github.com/birdtable/hatch/internal/commithead"
 )
 
 // kind is which surface a finding is on.
@@ -21,6 +24,7 @@ const (
 	kindStdin
 	kindRewrite
 	kindUnused
+	kindHeader
 )
 
 // finding is one thing a scan found. text is all that is printed of it: it
@@ -37,6 +41,8 @@ type finding struct {
 type commit struct {
 	// id is its hash; author and committer are their addresses.
 	id, author, committer string
+	// headers is every header of its stored object past its tree and parents.
+	headers []commithead.Header
 	// message is its whole message.
 	message string
 	// patch is what it changes, as go-gitrun's CommitPatch answers it: a
@@ -119,11 +125,25 @@ func judge(l *List, ex *Exceptions, t taken, addresses *regexp.Regexp) []finding
 	return out
 }
 
-// judgeCommit gives add the findings in one commit: its message, the paths
+// judgeCommit gives add the findings in one commit: its headers, its message, the paths
 // it writes, the lines it adds, read across their line breaks with the line
 // of the file each lies on, and its two addresses.
 func judgeCommit(l *List, ex *Exceptions, c commit, addresses *regexp.Regexp, add func(kind, string, string)) {
 	id := "commit " + c.id[:min(len(c.id), 12)] + ": "
+	for _, h := range c.headers {
+		found := l.hits(h.Text)
+		if len(found) == 0 {
+			continue
+		}
+		// A header's name is what the commit's writer chose, so one that holds a name is said by its number.
+		place := h.Name
+		if !commithead.Plain(h.Name) || len(l.hits(h.Name)) > 0 {
+			place = strconv.Itoa(h.Number)
+		}
+		for _, x := range found {
+			add(kindHeader, "", fmt.Sprintf("%sheader %s:%d: %s", id, place, lineOf(h.Text, x.start), mask))
+		}
+	}
 	for _, h := range l.hits(c.message) {
 		add(kindMessage, "", fmt.Sprintf("%smessage:%d: %s", id, lineOf(c.message, h.start), mask))
 	}
