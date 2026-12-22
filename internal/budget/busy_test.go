@@ -93,7 +93,7 @@ func TestAQuietMachineIsStillRed(t *testing.T) {
 }
 
 // Busy CPUs are judged by --busy-share alone: without it nothing is read and nothing is excused, whatever
-// --limit and --load-before say.
+// --limit says.
 func TestWithNoBusyShareTheBusyCPUsExcuseNothing(t *testing.T) {
 	t.Parallel()
 	busy, reads := planted(8, nil)
