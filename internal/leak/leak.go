@@ -690,7 +690,7 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 }
 
 // leftOut is a file whose content an exemption left unread: the exemption, and the place the note gives it,
-// its path, or its number in the diff when the path is itself a hit, as a hit's place is.
+// its path, or its number in the diff when any list of the run hits the path, as a hit's place is.
 type leftOut struct {
 	e     exemption
 	place string
