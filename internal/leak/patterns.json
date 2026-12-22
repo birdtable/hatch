@@ -13,7 +13,7 @@
     {
       "name": "email",
       "what": "an email address that is neither a no-reply one nor a reserved name",
-      "pattern": "[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}",
+      "pattern": "[A-Za-z0-9._%+-]{1,8}@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}",
       "flags": "",
       "allow": [
         "^[^@]+@users\\.noreply\\.github\\.com$",
