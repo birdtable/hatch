@@ -68,11 +68,17 @@ func (r longRepo) message(kind string, offset int, text string) string {
 // missedWhole says whether the pinned gitleaks finds nothing in the whole object alone, written as the scan writes it.
 func (r longRepo) missedWhole(t *testing.T, kind, message string) bool {
 	t.Helper()
+	return missedBy(t, r.bin, padded(withoutGitIDs(kind, []byte(r.heads[kind]+message))))
+}
+
+// missedBy says whether the gitleaks at bin finds nothing in file, read alone.
+func missedBy(t *testing.T, bin string, file []byte) bool {
+	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "whole"), padded(withoutGitIDs(kind, []byte(r.heads[kind]+message))), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "whole"), file, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	res, err := proc.Run(context.Background(), proc.Cmd{Path: r.bin, Args: []string{"dir", "--no-banner", "--redact", "--exit-code", "1", "."}, Dir: dir, Env: gitenv.Env(proc.Bare()), Timeout: 5 * time.Minute, MaxOutput: 1 << 20, Drain: 2 * time.Second})
+	res, err := proc.Run(context.Background(), proc.Cmd{Path: bin, Args: []string{"dir", "--no-banner", "--redact", "--exit-code", "1", "."}, Dir: dir, Env: gitenv.Env(proc.Bare()), Timeout: 5 * time.Minute, MaxOutput: 1 << 20, Drain: 2 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}

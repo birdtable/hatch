@@ -133,7 +133,8 @@ func (s rulesScan) writeObjects(ctx context.Context, g gitrun.Git, dir string, c
 		text := withoutGitIDs(kind, obj)
 		files := map[string][]byte{id: padded(text)}
 		if len(files[id]) > oneChunk {
-			for i, piece := range pieces(text) {
+			_, parts := pieces(text, lineRoom)
+			for i, piece := range parts {
 				files[id+pieceMark+strconv.Itoa(i)] = padded(piece)
 			}
 		}
@@ -195,18 +196,20 @@ const (
 	pieceMark = "-"
 )
 
-// pieces is text cut into overlapping parts of at most pieceLength bytes.
-func pieces(text []byte) [][]byte {
-	var out [][]byte
+// pieces is text cut into overlapping parts of at most pieceLength bytes, and where in text each starts. A part starts
+// at the start of a line where one is at most room bytes back and past the start of the part before it.
+func pieces(text []byte, room int) (starts []int, parts [][]byte) {
 	for start := 0; ; {
 		end := min(start+pieceLength, len(text))
-		out = append(out, text[start:end])
+		starts, parts = append(starts, start), append(parts, text[start:end])
 		if end == len(text) {
-			return out
+			return starts, parts
 		}
+		prev := start
 		start = end - pieceOverlap
-		if i := bytes.LastIndexByte(text[start-lineRoom:start], '\n'); i >= 0 {
-			start += i + 1 - lineRoom
+		from := max(prev, start-room)
+		if i := bytes.LastIndexByte(text[from:start], '\n'); i >= 0 {
+			start = from + i + 1
 		}
 	}
 }
