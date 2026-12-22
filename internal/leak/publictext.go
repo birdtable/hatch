@@ -37,6 +37,7 @@ type class struct {
 	allowLine  []*regexp2.Regexp // whole lines that hold no hit of the class
 	binaryLine []*regexp2.Regexp // the same, for the lines of a binary file alone
 	group      int
+	lead       *lead // where its matches can start, when the pattern says so; nil when it does not
 }
 
 // wholeLine says whether the class holds no hit in line, whatever it matches there.
@@ -165,6 +166,9 @@ func loadClasses(text []byte) ([]class, error) {
 		}
 		re.MatchTimeout = matchTimeout
 		cl := class{name: c.Name, what: c.What, src: c.Pattern, re: re, opts: opts, group: c.AllowGroup}
+		if cl.lead, err = leadOf(c.Pattern, opts); err != nil {
+			return nil, fmt.Errorf("patterns: class %s: %w", c.Name, err)
+		}
 		for _, a := range c.Allow {
 			are, err := compile(a, regexp2.ECMAScript|regexp2.IgnoreCase)
 			if err != nil {
@@ -199,22 +203,22 @@ func scan(classes []class, text string) ([]hit, error) {
 // hits is how many matches of the class in line no allow expression lets through.
 func (c *class) hits(line string) (int, error) {
 	n := 0
-	m, err := c.re.FindStringMatch(line)
-	for ; err == nil && m != nil; m, err = c.re.FindNextMatch(m) {
+	err := c.matches([]rune(line), func(m *regexp2.Match) error {
 		part := ""
 		if g := m.GroupByNumber(c.group); g != nil {
 			part = g.String()
 		}
-		allowed, aerr := c.allows(part)
-		if aerr != nil {
-			return 0, aerr
-		}
+		allowed, err := c.allows(part)
 		if !allowed {
 			n++
 		}
+		return err
+	})
+	if errors.Is(err, errPastTime) {
+		return 0, fmt.Errorf("a pattern of class %s ran past its time", c.name)
 	}
 	if err != nil {
-		return 0, fmt.Errorf("a pattern of class %s ran past its time", c.name)
+		return 0, err
 	}
 	return n, nil
 }

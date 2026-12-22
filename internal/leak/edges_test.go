@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A line of the names list is found by either word edge, the shared check's or Go's: a name beside a letter outside
@@ -113,33 +114,49 @@ func TestASharedPatternsIDIsFoundBesideALetterOutsideASCII(t *testing.T) {
 	}
 }
 
+// longLineLimit is the limit of a match in the test below, in place of a push's matchTimeout: no runner is so slow that
+// a match whose time grows with its line passes it, and one whose time grows with the square of the line, billions of
+// steps here, is past it on any. So the test says the same on a slow runner and a fast one.
+const longLineLimit = time.Minute
+
 // Every class of the shared patterns reads a long line to its end, by the plain scan and by the matcher: one unbroken
-// run of word characters, as base64 is, and short runs with no @. The unit job runs with the race detector, so the
-// limit on a match is held there.
+// run of word characters, as base64 is, short runs with no @, the unbroken run ending in an address, and a line of @s.
 //
 // What it costs when this fails: a push with one long line is held, or ends red on the limit of a match.
 func TestEverySharedPatternReadsALongLineInItsTime(t *testing.T) {
 	t.Parallel()
 	cs := mustClasses(t)
+	for i := range cs {
+		cs[i].re.MatchTimeout = longLineLimit
+		if cs[i].lead != nil {
+			cs[i].lead.at.MatchTimeout = longLineLimit
+		}
+	}
 	m, err := newMatcher(cs, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct{ name, text string }{
-		{"one unbroken run of 256 KiB", strings.Repeat("Ab0+", 1<<16)},
-		{"short runs over 256 KiB", strings.Repeat("zé ", 1<<16)},
+	if m.any != nil {
+		m.any.MatchTimeout = longLineLimit
+	}
+	run := strings.Repeat("Ab0+", 1<<16)
+	for _, c := range []struct{ name, text, want string }{
+		{"one unbroken run of 256 KiB", run, ""},
+		{"short runs over 256 KiB", strings.Repeat("zé ", 1<<16), ""},
+		{"one unbroken run of 256 KiB that ends in an address", run + "@" + "mail.io", "email"},
+		{"a line of 256 KiB of @s", strings.Repeat("a@", 1<<17), ""},
 	} {
 		plain, err := scan(cs, c.text)
 		if err != nil {
 			t.Errorf("%s: %v", c.name, err)
-		} else if got := classNames(plain); got != "" {
-			t.Errorf("%s: got %q, want no hit", c.name, got)
+		} else if got := classNames(plain); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
 		all, err := scanPiece(t.Context(), []*matcher{m}, c.text)
 		if err != nil {
 			t.Errorf("%s by the matcher: %v", c.name, err)
-		} else if got := classNames(all[0]); got != "" {
-			t.Errorf("%s by the matcher: got %q, want no hit", c.name, got)
+		} else if got := classNames(all[0]); got != c.want {
+			t.Errorf("%s by the matcher: got %q, want %q", c.name, got, c.want)
 		}
 	}
 }
