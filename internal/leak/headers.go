@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -56,6 +57,8 @@ func (r *runner) headerHits(classes []class, id string, obj []byte, read map[str
 		if err != nil {
 			return nil, err
 		}
+		signed := headerSignature(h)
+		hits = slices.DeleteFunc(hits, func(x hit) bool { return chance(x.cls, signed[x.line]) })
 		// Only a header with a hit is named, so only its name is asked about.
 		if len(hits) == 0 {
 			seen[h.name] = true

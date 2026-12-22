@@ -619,12 +619,16 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 			found = append(found, fmt.Sprintf("the pushed ref name %d: %s", si+1, h.cls.what))
 		}
 		for i, text := range s.tags {
+			signed := tagSignature(text)
 			for n, line := range strings.Split(text, "\n") {
 				hs, err := scan(classes, line)
 				if err != nil {
 					return exitError, err.Error()
 				}
 				for _, h := range hs {
+					if chance(h.cls, signed[n+1]) {
+						continue
+					}
 					found = append(found, fmt.Sprintf("the pushed tag object %d, line %d: %s", i+1, n+1, h.cls.what))
 				}
 			}
