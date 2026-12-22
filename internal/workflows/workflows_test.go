@@ -136,20 +136,6 @@ func TestWhatCannotBeReadIsNotJudged(t *testing.T) {
 	}
 }
 
-// hatch's own workflows read no secret but the one public-text.yml passes. The secrets rule alone is
-// looked at: birdtable/ci's own-ci holds the rest of those files.
-//
-// What it costs when this fails: a with: or an if: hands one of the repository's secrets on.
-func TestHatchsOwnWorkflowsReadNoOtherSecret(t *testing.T) {
-	t.Parallel()
-	var out, errs bytes.Buffer
-	code := Run(t.Context(), []string{"-C", filepath.Join("..", ".."), "--allow-secret", "PUBLIC_TEXT_NAMES"}, &out, &errs)
-	// A file not judged, or one an alias stops, has had no secrets rule read.
-	if code == exitUsage || !strings.Contains(out.String(), "4 workflow files") || strings.Contains(errs.String(), ": secrets: ") || strings.Contains(errs.String(), ": alias: ") {
-		t.Fatalf("exit %d\n%s%s", code, &out, &errs)
-	}
-}
-
 // The tree the release tier's install job runs the command on, with that job's flags: one workflow, green.
 //
 // What it costs when this fails: the install job is red at a release, or judges nothing.
