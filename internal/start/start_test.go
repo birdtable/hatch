@@ -89,18 +89,24 @@ func TestAHungRunIsEndedWithItsTreeAndIsRed(t *testing.T) {
 	if code != 1 || !strings.Contains(out, "ended at the --timeout of 5s") {
 		t.Fatalf("exit %d, want 1 and the timeout:\n%s%s", code, out, errs)
 	}
-	before, err := os.Stat(beat)
+	last, err := os.Stat(beat)
 	if err != nil {
 		t.Fatalf("the child never ran, so its end proves nothing: %v", err)
 	}
-	time.Sleep(time.Second)
-	after, err := os.Stat(beat)
-	if err != nil {
-		t.Fatal(err)
+	// The kill may land after the run returns, so what is asked is that the file stops growing. A child that lives on
+	// writes some twenty bytes between two reads.
+	for range 10 {
+		time.Sleep(time.Second) //nolint:forbidigo // tests.isolation.6: a grandchild gives no signal but its file, so the reads are spaced by beats
+		next, err := os.Stat(beat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if next.Size() == last.Size() {
+			return
+		}
+		last = next
 	}
-	if after.Size() != before.Size() {
-		t.Fatalf("the child outlived the run: it wrote %d bytes after", after.Size()-before.Size())
-	}
+	t.Fatalf("the child outlived the run: still writing, %d bytes so far", last.Size())
 }
 
 // A program that fails fast is not a fast start.
