@@ -112,6 +112,9 @@ func (s rulesScan) objects(ctx context.Context, passes, scope []string, tags []t
 	if reason != "" {
 		return reason
 	}
+	if reason := s.saysHeld(ctx); reason != "" {
+		return reason
+	}
 	for _, config := range passes {
 		if reason := s.objectsPass(ctx, dir, config, kinds); reason != "" {
 			return reason
@@ -350,7 +353,7 @@ func (s rulesScan) objectsPass(ctx context.Context, dir, config string, kinds ma
 		return namedByObject(res.Code, found, kinds)
 	}
 	if readWhole(res, dir) {
-		return ""
+		return traced(run, kinds)
 	}
 	// A second run, at debug level, is where the file passed over is named; none of its output is shown.
 	again, err := run("--log-level", "debug")

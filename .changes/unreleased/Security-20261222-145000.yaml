@@ -1,0 +1,3 @@
+kind: Security
+body: "`hatch secrets` is red where an allowance by path held to one rule keeps that rule from a commit's or a tag's text, and names a rule of the config that has a path of its own."
+time: 2026-12-22T14:50:00Z

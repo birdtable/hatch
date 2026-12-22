@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/birdtable/go-proc/proc"
 )
 
 // A made-up secret in a commit message is never green in silence when the rule that reads it is kept from the
@@ -16,7 +18,7 @@ import (
 // What it costs when this fails: a secret in a commit or tag message is pushed while the scan says it is clean.
 func TestAnAllowanceHeldToOneRuleIsNeverSilent(t *testing.T) {
 	t.Parallel()
-	bin := realGitleaks(t)
+	bin := realGitleaksInPush(t)
 	raw := make([]byte, 16)
 	if _, err := rand.Read(raw); err != nil {
 		t.Fatal(err)
@@ -46,6 +48,28 @@ func TestAnAllowanceHeldToOneRuleIsNeverSilent(t *testing.T) {
 		}
 		if strings.Contains(got, message) {
 			t.Errorf("%s: the output holds the made-up secret", c.name)
+		}
+	}
+}
+
+// Only a line gitleaks itself logged for the plant counts: a build that words it another way, or a text that holds the
+// words, is not taken for it.
+//
+// What it costs when this fails: a gitleaks that no longer says which rule it left unrun passes every text as clean.
+func TestOnlyGitleaksOwnLineShowsThePlant(t *testing.T) {
+	t.Parallel()
+	line := "1:00PM TRC skipping file: rule allowlist condition=OR path=" + plantName + " rule-id=" + plantName
+	for _, c := range []struct {
+		name, out string
+		want      bool
+	}{
+		{"its line", line + "\n", true},
+		{"nothing", "", false},
+		{"other words", "1:00PM TRC skipped: rule allowlist path=" + plantName + " rule-id=" + plantName, false},
+		{"the words inside another line", "1:00PM TRC skipping finding: low entropy finding=\"" + line + "\"", false},
+	} {
+		if got := plantShown(proc.Result{Stderr: []byte(c.out)}); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
 }

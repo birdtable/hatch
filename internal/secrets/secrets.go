@@ -443,6 +443,17 @@ func run(ctx context.Context, args []string, rules bool, stdout, stderr io.Write
 		}
 		held = append(held, named...)
 	}
+	for i, c := range cfgs {
+		ids, err := pathRules(passes[i])
+		if err != nil {
+			return red("--config %s cannot be read: %v", c, gitrun.Bare(err))
+		}
+		for _, id := range ids {
+			if _, err := fmt.Fprintf(stdout, "hatch secrets: rule %s of --config %s has a path of its own: it reads a commit's or a tag's text only where that path matches the object's id\n", plain(id), c); err != nil {
+				return red("the rules with a path could not be named: %v", err)
+			}
+		}
+	}
 	if reason := scanner.objects(ctx, passes, scope, held); reason != "" {
 		return red("%s", reason)
 	}
