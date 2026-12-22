@@ -15,6 +15,12 @@
 //	             patterns.json (home path, email, decision id, session link, agent name, private tracker); a
 //	             file .hatch-exempt names at its exact blob id (the base ref's entry, or one exempt read clean)
 //	             has its content left out and named
+//	             It reads the range's net diff, and each commit of the range as its own change, so a line one commit
+//	             adds and a later one removes is read, and refused by that commit's id. The commits read are the ones
+//	             neither the ref's sha on the remote nor the base ref reaches. A merge is read
+//	             for the lines it adds that no file of any parent holds whole; a root commit over the empty tree. An exemption holds
+//	             at a commit only where the file has the exempted blob. Messages and identities are read for each
+//	             commit of the range
 //	             Each binary file the range adds or changes (git's rule, attributes of the empty tree) is read raw by blob
 //	             id, in the same pieces, under 60 MiB, and kept out of the patch, whose 4 MiB cap a binary would meet; a
 //	             binary past 60 MiB is refused by place and size. A root commit of a first push keeps its binary files
@@ -181,6 +187,9 @@ type runner struct {
 		err  error
 		used map[lineSource]int // the lines each entry let pass the email check, since the step began
 	} // the base ref's lineFile, read once, and what it allowed
+	empty string             // the empty tree, asked of git once
+	idLen int                // the length of an object name, asked of git once
+	reads map[string]reading // each change's paths and patch, read once for public-text and names
 }
 
 // Run runs hatch leak in dir with environ, as the pre-push task, and returns its exit code.
@@ -394,7 +403,7 @@ func (r *runner) hooks(spans []span, _, _ string) (int, string) {
 	for _, s := range spans {
 		names, err := r.git.R.Names(r.ctx, r.top, s.base, s.head, gg.NoRenames)
 		if err != nil {
-			return exitError, fmt.Sprintf("the range's hooks/ cannot be read: %v", gitrun.Bare(err))
+			return exitError, "the range's hooks/ cannot be read: " + why(err)
 		}
 		for _, f := range names {
 			if !strings.HasPrefix(f, "hooks/") {
@@ -476,7 +485,7 @@ func (r *runner) shimmed(spans []span) (string, error) {
 	for _, s := range spans {
 		out, err := r.git.Tree(r.ctx, r.top, s.head, "hooks/", true)
 		if err != nil {
-			return "", fmt.Errorf("the pushed hooks/ cannot be read: %v", gitrun.Bare(err))
+			return "", fmt.Errorf("the pushed hooks/ cannot be read: %s", why(err))
 		}
 		meta, name, _ := strings.Cut(strings.TrimSuffix(out, "\x00"), "\t")
 		oid, ok := strings.CutPrefix(meta, shim.Mode+" blob ")
@@ -492,7 +501,7 @@ func (r *runner) shimmed(spans []span) (string, error) {
 		}
 		pin, err := r.entry(s.head, shim.PinPath)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("%s: %w", shim.PinPath, err)
 		}
 		mode, rest, _ := strings.Cut(pin, " ")
 		oid, ok = strings.CutPrefix(rest, "blob ")
@@ -520,7 +529,9 @@ func (r *runner) shimmed(spans []span) (string, error) {
 func (r *runner) entry(rev, p string) (string, error) {
 	out, err := r.git.Tree(r.ctx, r.top, rev, ":(literal)"+p, false)
 	if err != nil {
-		return "", fmt.Errorf("%s at %s cannot be read: %v", p, rev, gitrun.Bare(err))
+		// Neither error holds the path: it can be one the push alone holds, a hit itself. A caller that asks for a
+		// fixed file names it.
+		return "", fmt.Errorf("an entry at %s cannot be read: %s", rev, why(err))
 	}
 	if out == "" {
 		return "", nil
@@ -528,7 +539,7 @@ func (r *runner) entry(rev, p string) (string, error) {
 	rec := strings.TrimSuffix(out, "\x00")
 	meta, name, ok := strings.Cut(rec, "\t")
 	if !ok || strings.Contains(rec, "\x00") || name != p {
-		return "", fmt.Errorf("%s at %s is read as an entry other than itself", p, rev)
+		return "", fmt.Errorf("an entry at %s is read as an entry other than itself", rev)
 	}
 	return meta, nil
 }
@@ -542,6 +553,10 @@ func (r *runner) publicText(spans []span, _, _ string) (int, string) {
 	return r.scanRange(classes, spans)
 }
 
+// rewrite is what a refusal over a commit says to do.
+const rewrite = "a commit named here has to be rewritten, or the branch started again from the base: a later commit " +
+	"that removes the line does not help"
+
 // scanRange reads what each range adds, its paths, lines, commit messages and identities, against classes,
 // and refuses on a hit. A hit prints its place and what it is, never the text.
 func (r *runner) scanRange(classes []class, spans []span) (int, string) {
@@ -553,12 +568,15 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 		if err != nil {
 			return exitError, err.Error()
 		}
-		for _, c := range changes {
+		for i, c := range changes {
 			n, hits, ex, err := r.scanChange(classes, c)
 			if err != nil {
 				return exitError, err.Error()
 			}
-			nfiles += n
+			// The report counts the files of the net diff, or of every commit of a first push.
+			if i == 0 || r.first {
+				nfiles += n
+			}
 			found = append(found, hits...)
 			for _, e := range ex {
 				if !slices.Contains(left, e) {
@@ -615,7 +633,11 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 	note := leftOutNote(left) + r.lineNote()
 	r.lines.used = nil
 	if len(found) > 0 {
-		return exitRefused, fmt.Sprintf("%d hits, none of them printed%s:\n  %s", len(found), note, strings.Join(found, "\n  "))
+		line := fmt.Sprintf("%d hits, none of them printed%s:\n  %s", len(found), note, strings.Join(found, "\n  "))
+		if slices.ContainsFunc(found, func(f string) bool { return strings.HasPrefix(f, "commit ") }) {
+			line += "\n" + rewrite
+		}
+		return exitRefused, line
 	}
 	return exitOK, fmt.Sprintf(", %d files and %d commits%s", nfiles, ncommits, note)
 }
@@ -644,49 +666,24 @@ func leftOutNote(left []leftOut) string {
 // scanChange reads the paths and lines one diff adds against classes, and returns how many files it read and its
 // hits, each by its place and what it is, and the files whose content an exemption left unread, each by its place.
 func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut, error) {
-	paths, err := r.git.R.Names(r.ctx, r.top, c.base, c.head, gg.NewPaths)
-	if err != nil {
-		return 0, nil, nil, fmt.Errorf("the range's paths cannot be read: %v", gitrun.Bare(err))
-	}
-	// A file the base ref's exemptFile names, with exactly the blob it names, is left out of the patch. Its path
-	// is still read below, as every path the range writes is.
-	var ex []exemption
-	if !c.root {
-		if ex, err = r.exempted(c, paths); err != nil {
-			return 0, nil, nil, err
-		}
-	}
-	// A binary file the change adds or changes, that no exemption leaves out, is read raw by its blob id and kept out
-	// of the patch, which a binary past its cap would refuse whole. A root commit has no path to leave out of its
-	// patch, so its binary files stay in it, under the cap, which refuses and never passes them unread.
-	raw, err := r.rawBinaries(c, ex)
+	got, err := r.read(c)
 	if err != nil {
 		return 0, nil, nil, err
 	}
-	// Patch takes two commits; a root commit's patch is against the empty tree, which CommitPatch reads.
-	var diff []byte
-	switch {
-	case c.root:
-		diff, err = r.git.R.CommitPatch(r.ctx, r.top, c.head)
-	case len(ex)+len(raw) > 0:
-		var skip []string
-		for _, e := range slices.Concat(ex, raw) {
-			skip = append(skip, e.path)
-		}
-		diff, err = r.patchWithout(c.base, c.head, skip)
-	default:
-		diff, err = r.git.R.Patch(r.ctx, r.top, c.base, c.head)
-	}
-	if err != nil {
-		return 0, nil, nil, fmt.Errorf("the range's diff cannot be read: %v", gitrun.Bare(err))
-	}
+	paths, ex, raw := got.paths, got.ex, got.raw
 	allow, err := r.lineAllow(classes, c)
 	if err != nil {
 		return 0, nil, nil, err
 	}
-	files, hits, err := scanDiffAllowing(classes, string(diff), allow.passes)
+	files, hits, err := scanDiffAllowing(classes, string(got.diff), allow.passes)
 	if err != nil {
 		return 0, nil, nil, err
+	}
+	allow.count()
+	if c.merge {
+		if hits, err = r.ownHits(c, got.paths, files, hits); err != nil {
+			return 0, nil, nil, err
+		}
 	}
 	// git prints no ---, +++ or rename line for an empty file, so scanDiff never sees its path: scan each path
 	// the range changes that the diff did not show, an exempted file's among them.
@@ -734,6 +731,83 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 		left = append(left, leftOut{e, place})
 	}
 	return len(files), found, left, nil
+}
+
+// ownHits keeps of a merge's hits over its first parent those on a line no parent holds: a line any file of a parent
+// has whole is that parent's, published or read at its own commit, wherever the merge moved it. A hit on a path
+// stays.
+func (r *runner) ownHits(c change, paths, files []string, hits []placed) ([]placed, error) {
+	lines := map[string][]string{} // each file of the merge with a hit, by line
+	var own []placed
+	for _, h := range hits {
+		if h.line == 0 {
+			own = append(own, h)
+			continue
+		}
+		path := files[h.file]
+		if lines[path] == nil {
+			text, err := r.fileAt(c.head, path)
+			if err != nil {
+				return nil, fmt.Errorf("a merge's file cannot be read at commit %s: %s: %s", c.head, fileOf(paths, path), why(err))
+			}
+			lines[path] = strings.Split(text, "\n")
+		}
+		if h.line > len(lines[path]) {
+			return nil, fmt.Errorf("a merge's patch and its file differ at commit %s", c.head)
+		}
+		held, err := r.held(append([]string{c.base}, c.others...), lines[path][h.line-1])
+		if err != nil {
+			return nil, fmt.Errorf("whether a parent holds a line cannot be read at commit %s: %s", c.head, why(err))
+		}
+		if !held {
+			own = append(own, h)
+		}
+	}
+	return own, nil
+}
+
+// fileAt is the bytes of the file at path in the commit rev.
+func (r *runner) fileAt(rev, path string) (string, error) {
+	meta, err := r.entry(rev, path)
+	if err != nil {
+		return "", err
+	}
+	_, kind, id, ok := splitEntry(meta)
+	if !ok || kind != "blob" {
+		return "", errors.New("it is no file")
+	}
+	text, err := r.git.Blob(r.ctx, r.top, id)
+	if err != nil {
+		return "", fmt.Errorf("its blob: %w", gitrun.Bare(err))
+	}
+	return text, nil
+}
+
+// held says whether any file of any of the commits has line as a whole line. The line goes to git on stdin alone,
+// since a process list shows arguments, and is in no error.
+func (r *runner) held(commits []string, line string) (bool, error) {
+	// A pattern holds no NUL: such a line is taken as no parent's, which refuses it.
+	if strings.ContainsRune(line, 0) {
+		return false, nil
+	}
+	// Escaped: what a basic regular expression reads as more than itself.
+	basic := strings.NewReplacer(`\`, `\\`, `.`, `\.`, `*`, `\*`, `[`, `\[`, `^`, `\^`, `$`, `\$`)
+	pattern := "^" + basic.Replace(line) + "$\n"
+	for _, commit := range commits {
+		res, err := r.git.RunInput(r.ctx, r.top, strings.NewReader(pattern),
+			"grep", "-q", "-a", "-G", "--no-textconv", "--no-recurse-submodules", "-f", "-", commit)
+		if err != nil {
+			return false, fmt.Errorf("git grep: %w", gitrun.Bare(err))
+		}
+		switch res.Code {
+		case 0:
+			return true, nil
+		case 1:
+		default:
+			return false, fmt.Errorf("git grep exited %d", res.Code)
+		}
+	}
+	return false, nil
 }
 
 // names reads what each range adds against the private-names list the caller's variable names, in the list's

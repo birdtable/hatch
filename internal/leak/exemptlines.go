@@ -100,7 +100,7 @@ func (r *runner) readLineEntries() ([]lineEntry, error) {
 func (r *runner) listAt(rev, where string) ([]lineEntry, error) {
 	meta, err := r.entry(rev, lineFile)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", lineFile, err)
 	}
 	if meta == "" {
 		return nil, nil
@@ -123,6 +123,7 @@ func (r *runner) listAt(rev, where string) ([]lineEntry, error) {
 // lineAllowed says whether the email check lets line pass in the file at path, and counts what it let pass.
 type lineAllowed struct {
 	sums map[lineEntry]lineSource
+	used map[lineSource]int // the lines each entry let pass in this change
 	r    *runner
 }
 
@@ -137,8 +138,11 @@ func (r *runner) lineAllow(classes []class, c change) (*lineAllowed, error) {
 		return nil, err
 	}
 	// The pushed list is read to refuse one that cannot be read, never to allow a line by it.
-	if _, err := r.listAt(c.head, "in the pushed head"); err != nil {
-		return nil, err
+	// An older commit's list cannot become the base ref's.
+	if !c.older {
+		if _, err := r.listAt(c.head, "in the pushed head"); err != nil {
+			return nil, err
+		}
 	}
 	a := &lineAllowed{sums: map[lineEntry]lineSource{}, r: r}
 	for i, e := range base {
@@ -156,11 +160,29 @@ func (a *lineAllowed) passes(path, line string) bool {
 	if !ok {
 		return false
 	}
-	if a.r.lines.used == nil {
-		a.r.lines.used = map[lineSource]int{}
+	if a.used == nil {
+		a.used = map[lineSource]int{}
 	}
-	a.r.lines.used[src]++
+	a.used[src]++
 	return true
+}
+
+// count adds what one change let pass to the step's count. A first push reads each line once, so the counts add up;
+// another reads a line in its commit and again in the net diff, so the count is the most one change held.
+func (a *lineAllowed) count() {
+	if a == nil {
+		return
+	}
+	for src, n := range a.used {
+		if a.r.lines.used == nil {
+			a.r.lines.used = map[lineSource]int{}
+		}
+		if a.r.first {
+			a.r.lines.used[src] += n
+		} else {
+			a.r.lines.used[src] = max(a.r.lines.used[src], n)
+		}
+	}
 }
 
 // lineNote names each entry that let a line pass the email check, and how many lines it let pass, or is "" when

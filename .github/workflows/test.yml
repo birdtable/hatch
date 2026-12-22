@@ -37,10 +37,11 @@ jobs:
       no-test-packages: '["github.com/birdtable/hatch/internal/ending", "github.com/birdtable/hatch/internal/testgit"]'
       api: false
       gragas: blocking
-      # Windows's os leg ran 12m46s as one job: it runs as 6 parts by package (part 2 of 4 held internal/hook and internal/secrets and went past its 10m at 05c7683e), and go-lib's parts job is red unless
+      # Windows's os leg ran 12m46s as one job: it runs as 6 parts by the test files' size, so that internal/secrets and internal/leak, the two
+      # slowest packages, do not share a runner (together they went past the job's time at fac50fce), and go-lib's parts job is red unless
       # every reached package is in one part and every test ran once, with no test left out. The other systems' legs
       # run whole, under 10m.
-      split: '{"windows": {"by": "packages", "parts": 6}}'
+      split: '{"windows": {"by": "size", "parts": 6}}'
       # The whole history: ci-lint's golangci-lint reads issues.new-from-rev, and ci-checks' api gate holds the
       # breaks since the last v* tag; each is red on a shallow clone, as the lint and checks jobs said.
       fetch-depth: 0

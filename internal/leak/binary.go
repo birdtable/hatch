@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-
-	"github.com/birdtable/hatch/internal/secrets"
 )
 
 // binaryCap is the most bytes one binary file a push adds or changes may hold: 60 MiB, under go-gitrun's BlobTo
@@ -23,7 +21,7 @@ func (r *runner) binaries(c change) ([]exemption, error) {
 	if !full(c.base) || !full(c.head) {
 		return nil, fmt.Errorf("%s%s: the range's ends are no full object names, so its binary files cannot be listed", c.where, "the diff")
 	}
-	tree, err := secrets.EmptyTree(r.ctx, r.git, r.top)
+	tree, err := r.emptyBase()
 	if err != nil {
 		return nil, fmt.Errorf("%sthe empty tree cannot be read: %w", c.where, err)
 	}
@@ -84,7 +82,10 @@ func (r *runner) readBinaries(classes []class, names bool, bins []exemption, pat
 			place = fmt.Sprintf("file %d of the range's paths", slices.Index(paths, e.path)+1)
 		}
 		place = where + place
-		rd, err := r.readBlob(ctx, e, idLen, []*matcher{m}, place, binaryCap)
+		// A failed read names the file by its number alone: a path this step finds no hit in can hold the other's.
+		// The size refusal names it as a finding does.
+		numbered := fmt.Sprintf("%sfile %d of the range's paths", where, slices.Index(paths, e.path)+1)
+		rd, err := r.readBlob(ctx, e, idLen, []*matcher{m}, numbered, place)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -112,6 +113,9 @@ func (r *runner) rawBinaries(c change, ex []exemption) ([]exemption, error) {
 	}
 	var raw []exemption
 	for _, b := range bins {
+		if c.merge && !slices.Contains(c.only, b.path) {
+			continue
+		}
 		if !slices.ContainsFunc(ex, func(e exemption) bool { return e.path == b.path }) {
 			raw = append(raw, b)
 		}
