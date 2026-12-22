@@ -219,8 +219,12 @@ func way(p string) ([]string, error) {
 		if links++; links > maxLinks {
 			return nil, errors.New("--gitleaks leads through too many links")
 		}
-		if v := filepath.VolumeName(to); v != "" || filepath.IsAbs(to) {
+		switch v := filepath.VolumeName(to); {
+		case v != "" || filepath.IsAbs(to):
 			at, to = v+string(filepath.Separator), to[len(v):]
+		case strings.HasPrefix(filepath.ToSlash(to), "/"):
+			// Windows reads a target with a root and no drive from the root of the drive it is on.
+			at = filepath.VolumeName(at) + string(filepath.Separator)
 		}
 		rest = append(strings.Split(filepath.ToSlash(to), "/"), rest...)
 	}

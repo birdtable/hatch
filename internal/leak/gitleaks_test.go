@@ -222,3 +222,49 @@ func TestOnWindowsTheNameEndsInExe(t *testing.T) {
 		t.Error("elsewhere the name is the file")
 	}
 }
+
+// A link whose target has a root and no drive, as Windows takes one, leads from the drive's root: the tracked file
+// it names is met. Elsewhere the same target is an absolute path.
+//
+// What it costs when this fails: the walk reads another file than the system opens.
+func TestALinkToARootedTargetIsFollowedFromTheRoot(t *testing.T) {
+	t.Parallel()
+	dir, refs := push(t, map[string]string{
+		"tools/gitleaks.mod": string(ownMod), "tools/gitleaks.sum": string(ownSum), "tools/other": "#!/bin/sh\n",
+	}, "pin")
+	head, _, _ := strings.Cut(refs, ":")
+	git(t, dir, "update-ref", "refs/remotes/origin/main", head)
+	to := filepath.Join(dir, "tools", "other")
+	link := filepath.Join(t.TempDir(), proc.LocalFileName("gitleaks"))
+	if err := os.Symlink(to[len(filepath.VolumeName(to)):], link); err != nil {
+		return // no links here (Windows without the privilege)
+	}
+	if code, _, errb := scanWith(t, dir, refs+":"+topic, link); code != exitError || !strings.Contains(errb, "tracks") {
+		t.Errorf("exit %d\nerr %s", code, errb)
+	}
+}
+
+// The pinned gitleaks under a name without .exe is refused where Windows would start another file for that name,
+// and runs elsewhere.
+//
+// What it costs when this fails: the file read is not the file run.
+func TestThePinnedProgramWithoutExeIsRefusedOnWindows(t *testing.T) {
+	t.Parallel()
+	b, err := os.ReadFile(pinned(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bare := filepath.Join(t.TempDir(), "gitleaks")
+	if err := os.WriteFile(bare, b, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir, refs := unpushed(t, map[string]*string{"a.txt": new("hello\n")})
+	code, out, errb := scanWith(t, dir, refs+":"+topic, bare)
+	if proc.LocalFileName("gitleaks") == "gitleaks" {
+		if code != exitOK {
+			t.Errorf("exit %d\nout %s\nerr %s", code, out, errb)
+		}
+	} else if code != exitError || !strings.Contains(errb, "without .exe") {
+		t.Errorf("exit %d\nerr %s", code, errb)
+	}
+}
