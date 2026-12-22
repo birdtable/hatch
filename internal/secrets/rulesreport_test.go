@@ -19,14 +19,14 @@ func TestAFindingInAnUnknownFileIsRed(t *testing.T) {
 		t.Fatal(err)
 	}
 	added := map[string]map[int]bool{"rules-1.txt": {1: true}}
-	if got := reportReason(report, 1, added); got == "" {
+	if got := reportReason(report, 1, added, rulesFile); got == "" {
 		t.Error("a finding in other.txt, which is none of the copies: green, want red")
 	}
 	known := `[{"File":"/x/rules-1.txt","StartLine":2,"EndLine":2}]`
 	if err := os.WriteFile(report, []byte(known), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := reportReason(report, 1, added); got != "" {
+	if got := reportReason(report, 1, added, rulesFile); got != "" {
 		t.Errorf("a finding in a known copy on a line it does not add: red (%s), want green", got)
 	}
 }
@@ -46,7 +46,7 @@ func TestARulesFileRefusalNamesEachRuleAndLineAndNoValue(t *testing.T) {
 		t.Fatal(err)
 	}
 	added := map[string]map[int]bool{"rules-1.txt": {3: true, 9: true}}
-	got := reportReason(report, 1, added)
+	got := reportReason(report, 1, added, rulesFile)
 	for _, want := range []string{"rule aws-access-token at " + rulesFile + ":3", "rule generic-api-key at " + rulesFile + ":9"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the refusal lacks %q: %s", want, got)
