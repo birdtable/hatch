@@ -133,3 +133,30 @@ func TestAPushedRulesFileGitleaksDoesNotReadIsRed(t *testing.T) {
 		t.Errorf("exit %d, want 1 naming the file:\n%s", code, all)
 	}
 }
+
+// A path allow-list of the config does not stop the pushed rules file, or a commit's text, from being read: neither
+// copy has a name such a list is written for.
+//
+// What it costs when this fails: a repository that allows its text files by path cannot change its rules file, and is
+// not told why.
+func TestAnAllowListOfTextFilesDoesNotMakeTheRulesScanRed(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaksInPush(t)
+	dir := repo(t, map[string]string{"a.txt": "nothing here\n", ".gitleaks.toml": baseRules})
+	config := filepath.Join(t.TempDir(), "gitleaks.toml")
+	if err := os.WriteFile(config, []byte(baseRules+"\n[[allowlists]]\npaths = ['''\\.txt$''']\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scan := func() (int, string) {
+		code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--config", config, "--range", "HEAD~1..HEAD")
+		return code, out + errb
+	}
+	commit(t, dir, "a comment", map[string]string{".gitleaks.toml": baseRules + "# a note\n"})
+	if code, got := scan(); code != 0 {
+		t.Errorf("a comment added to the rules file: exit %d, want 0:\n%s", code, got)
+	}
+	commit(t, dir, "a secret", map[string]string{".gitleaks.toml": baseRules + "# token = " + tokenForTest(t) + "\n"})
+	if code, got := scan(); code != 1 || !strings.Contains(got, "rule github-pat at "+rulesFile) {
+		t.Errorf("a secret added to the rules file: exit %d, want 1 naming the rule:\n%s", code, got)
+	}
+}

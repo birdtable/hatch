@@ -19,3 +19,7 @@ rule ids GM-CM!D-1 and OC-CM!D-012 pass, CM!D-1 and fix-CM!D-1 and GM/CM!D-1 do 
 gosec G!99 and G!799 and G!800, a code point U+D!800 and not CPU+D!7
 short forms in bytes  W!-14 PD!-3 CM!D-7
 longer ones in bytes  W!-14 ci!-lead PD!-3 PD!-34
+a letter before éP!D-34 éD!L-12 éCM!D-1 éG!12 éD!34 ég!1.2 éci!-lead éses!sion_0123456789abcdefXY
+a letter after PD!-34é DL!-12é CM!D-1é G!12é D!34é g!1.2é ci!-leadé ses!sion_0123456789abcdefXYé
+another script 中W!-14 W!-14中 中PD!-34中 中G!12中 中D!34中
+short beside long PD!-3 PD!-34é and W!-3 W!-14é

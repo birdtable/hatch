@@ -76,7 +76,7 @@ func (r *runner) exemptRead(_ []span, head, _ string) (int, string) {
 func overlapHolds(lists ...[]class) error {
 	for _, cs := range lists {
 		for _, c := range cs {
-			if len(c.re.String())+1 > pieceOverlap {
+			if len(c.src)+1 > pieceOverlap {
 				return fmt.Errorf("a pattern or name is longer than the %d-byte overlap of a piece allows, so a pushed %s entry cannot be read", pieceOverlap, exemptFile)
 			}
 		}
