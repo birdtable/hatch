@@ -35,7 +35,14 @@ func TestASecretInACommitOrTagObjectIsRefused(t *testing.T) {
 	}
 	refused := func(name, object, refs string) {
 		t.Helper()
-		code, out, errb := leak(t, dir, RefsVar+"="+refs, list)
+		var code int
+		var out, errb string
+		// The first goes through the whole check, the rest through the secrets step.
+		if name == "a message" {
+			code, out, errb = leak(t, dir, RefsVar+"="+refs, list)
+		} else {
+			code, out, errb = stepped(t, dir, []string{"secrets"}, RefsVar+"="+refs, list)
+		}
 		if code != 1 || !strings.Contains(out, "secrets refused") || !strings.Contains(errb, "rule github-pat in "+object) || strings.Contains(out+errb, token[8:]) {
 			t.Errorf("%s: exit %d, want the secrets step to name %q\n%s%s", name, code, object, out, errb)
 		}

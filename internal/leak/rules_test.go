@@ -11,6 +11,7 @@ import (
 //
 // What it costs when this fails: the switch does nothing, or the file passes with nobody having said so.
 func TestTheSecretsStepLetsTheRulesFileByOnlyUnderTheSwitch(t *testing.T) {
+	t.Parallel()
 	dir := repoWithConfig(t, "useDefault = true\n", "useDefault = true\n# changed\n")
 	spans := []span{{base: git(t, dir, "rev-parse", "HEAD~1"), head: git(t, dir, "rev-parse", "HEAD")}}
 	r := configRunner(t, dir)
@@ -29,6 +30,7 @@ func TestTheSecretsStepLetsTheRulesFileByOnlyUnderTheSwitch(t *testing.T) {
 // What it costs when this fails: a push lands a rules file that every later push refuses, the push that rewords it
 // included, and only a commit made on GitHub mends it.
 func TestAPushedRulesFileThatTheBaseCheckWouldRefuseIsRefusedUnderTheSwitch(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, text string
 		refused    bool
@@ -57,6 +59,7 @@ func TestAPushedRulesFileThatTheBaseCheckWouldRefuseIsRefusedUnderTheSwitch(t *t
 //
 // What it costs when this fails: the first rules file scans its own push.
 func TestUnderTheSwitchABaseWithNoRulesScansWithTheDefaults(t *testing.T) {
+	t.Parallel()
 	dir := repoWithConfig(t, "useDefault = true\n", "useDefault = true\n# changed\n")
 	r := configRunner(t, dir)
 	r.baseRef = "refs/remotes/origin/none"

@@ -8,6 +8,7 @@ import (
 )
 
 func TestParseNames(t *testing.T) {
+	t.Parallel()
 	cl, err := parseNames("# note\n\n  Zed+ie\t\nfoo(bar)?baz\n")
 	if err != nil || len(cl) != 2 {
 		t.Fatalf("want 2 entries, got %d, %v", len(cl), err)
@@ -30,6 +31,7 @@ func TestParseNames(t *testing.T) {
 }
 
 func TestLoadNamesRefusals(t *testing.T) {
+	t.Parallel()
 	top, out := t.TempDir(), t.TempDir()
 	good := filepath.Join(out, "names.txt")
 	if err := os.WriteFile(good, []byte("secretword\n"), 0o600); err != nil {
