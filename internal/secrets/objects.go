@@ -21,6 +21,7 @@ import (
 
 // A patch holds what a commit does to files, so the message and the other headers of a commit, and the text of an
 // annotated tag, are read here: each stored object is written to a file named by its id, and gitleaks reads the folder.
+// A long one is also written as overlapping pieces, beside the whole.
 
 // maxTagDepth is how many annotated tags one --tag may name through.
 const maxTagDepth = 16
@@ -129,8 +130,17 @@ func (s rulesScan) writeObjects(ctx context.Context, g gitrun.Git, dir string, c
 			return fmt.Sprintf("%s %s holds a NUL byte, past which git's own tools show a reader nothing", kind, id)
 		}
 		kinds[id] = kind
-		if err := os.WriteFile(filepath.Join(dir, id), padded(withoutGitIDs(kind, obj)), 0o600); err != nil {
-			return "a copy of the objects cannot be made: " + gitrun.Bare(err).Error()
+		text := withoutGitIDs(kind, obj)
+		files := map[string][]byte{id: padded(text)}
+		if len(files[id]) > oneChunk {
+			for i, piece := range pieces(text) {
+				files[id+pieceMark+strconv.Itoa(i)] = padded(piece)
+			}
+		}
+		for name, file := range files {
+			if err := os.WriteFile(filepath.Join(dir, name), file, 0o600); err != nil {
+				return "a copy of the objects cannot be made: " + gitrun.Bare(err).Error()
+			}
 		}
 		return ""
 	}
@@ -171,6 +181,40 @@ func padded(obj []byte) []byte {
 		n = farPadding
 	}
 	return append(bytes.Repeat([]byte("\n"), n), obj...)
+}
+
+// oneChunk is the longest file gitleaks 8.30.1 reads in one chunk. A piece and its padding fit in it, and two
+// neighbour pieces share pieceOverlap or more. lineRoom is how much further back a piece may start to start a line, so
+// that wrapped encoded text keeps its lines.
+const (
+	oneChunk     = 100_000
+	pieceLength  = oneChunk - farPadding
+	pieceOverlap = 16 << 10
+	lineRoom     = 4 << 10
+	// pieceMark ends the id in a piece's file name, ahead of its number. No id holds it.
+	pieceMark = "-"
+)
+
+// pieces is text cut into overlapping parts of at most pieceLength bytes.
+func pieces(text []byte) [][]byte {
+	var out [][]byte
+	for start := 0; ; {
+		end := min(start+pieceLength, len(text))
+		out = append(out, text[start:end])
+		if end == len(text) {
+			return out
+		}
+		start = end - pieceOverlap
+		if i := bytes.LastIndexByte(text[start-lineRoom:start], '\n'); i >= 0 {
+			start += i + 1 - lineRoom
+		}
+	}
+}
+
+// objectOf is the id of the object a file of the scan shows: the whole of it, or one of its pieces.
+func objectOf(path string) string {
+	id, _, _ := strings.Cut(filepath.Base(path), pieceMark)
+	return id
 }
 
 var (
@@ -308,29 +352,34 @@ func (s rulesScan) objectsPass(ctx context.Context, dir, config string, kinds ma
 	// A second run, at debug level, is where the file passed over is named; none of its output is shown.
 	again, err := run("--log-level", "debug")
 	if m := skippedLine.FindSubmatch(again.Stderr); err == nil && m != nil {
-		if id := filepath.Base(string(m[1])); kinds[id] != "" {
+		if id := objectOf(string(m[1])); kinds[id] != "" {
 			return fmt.Sprintf("gitleaks did not read %s %s, so it is not known to be clean", kinds[id], id)
 		}
 	}
 	return "gitleaks did not read all of the commit and tag objects, so they are not known to be clean"
 }
 
-// namedByObject is the red reason for what gitleaks found in the objects, each finding by its rule and object.
+// namedByObject is the red reason for what gitleaks found in the objects, each finding by its rule and object, said
+// once however many times, and in however many files of the object, gitleaks saw it.
 func namedByObject(code int, found []finding, kinds map[string]string) string {
 	var named []string
-	for i, f := range found {
-		if i == maxNamed {
-			named = append(named, fmt.Sprintf("and %d more", len(found)-maxNamed))
-			break
-		}
-		id := filepath.Base(f.File)
+	said := map[string]bool{}
+	for _, f := range found {
+		id := objectOf(f.File)
 		kind, known := kinds[id]
 		if !known {
 			return "gitleaks reported a finding in a file that is no object of the scan"
 		}
-		named = append(named, fmt.Sprintf("rule %s in %s %s", plain(f.RuleID), kind, id))
+		if one := fmt.Sprintf("rule %s in %s %s", plain(f.RuleID), kind, id); !said[one] {
+			said[one] = true
+			named = append(named, one)
+		}
 	}
-	return fmt.Sprintf("gitleaks exited %d: it found a secret: %d finding(s), named by rule and object, never by value: %s", max(code, 1), len(found), strings.Join(named, "; "))
+	count := len(named)
+	if count > maxNamed {
+		named = append(named[:maxNamed], fmt.Sprintf("and %d more", count-maxNamed))
+	}
+	return fmt.Sprintf("gitleaks exited %d: it found a secret: %d finding(s), named by rule and object, never by value: %s", max(code, 1), count, strings.Join(named, "; "))
 }
 
 // readFindings is the JSON report at path, a file this run asked gitleaks to write in a folder of its own.
