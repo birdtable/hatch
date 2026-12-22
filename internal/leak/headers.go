@@ -51,7 +51,7 @@ var headerWord = regexp.MustCompile(`^[A-Za-z0-9-]{1,40}$`)
 // headerHits reads each header of the commit id, its stored bytes obj, against classes. read is what the log's own
 // reading of the author and the committer already found, by header name: the stored line is read as well, since it
 // can hold more than the name and the address, and what both find is said once.
-func headerHits(classes []class, id string, obj []byte, read map[string]map[string]bool) ([]string, error) {
+func (r *runner) headerHits(classes []class, id string, obj []byte, read map[string]map[string]bool) ([]string, error) {
 	var found []string
 	seen := map[string]bool{}
 	for _, h := range headers(obj) {
@@ -59,12 +59,17 @@ func headerHits(classes []class, id string, obj []byte, read map[string]map[stri
 		if err != nil {
 			return nil, err
 		}
-		named, err := scan(classes, h.name)
+		// Only a header with a hit is named, so only its name is asked about.
+		if len(hits) == 0 {
+			seen[h.name] = true
+			continue
+		}
+		hide, err := r.hidden(h.name)
 		if err != nil {
 			return nil, err
 		}
 		place := h.name
-		if len(named) > 0 || !headerWord.MatchString(h.name) {
+		if hide || !headerWord.MatchString(h.name) {
 			place = strconv.Itoa(h.number)
 		}
 		// The log reads the first line of a name only.

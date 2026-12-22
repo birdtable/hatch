@@ -191,6 +191,10 @@ type runner struct {
 	empty string             // the empty tree, asked of git once
 	idLen int                // the length of an object name, asked of git once
 	reads map[string]reading // each change's paths and patch, read once for public-text and names
+
+	namesList string          // the names list's path, "" when the run was given none
+	lists     []class         // every list the run has, read at the first path a step would print
+	hits      map[string]bool // what hidden found of each path
 }
 
 // Run runs hatch leak in dir with environ, as the pre-push task, and returns its exit code.
@@ -253,6 +257,7 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	if list == "" {
 		return fail("%s is not set: the private-names list is required", listVar)
 	}
+	r.namesList = list
 	refs := value(environ, RefsVar)
 	unnamed := false
 	if refs == "" {
@@ -446,10 +451,22 @@ func (r *runner) hooks(spans []span, _, _ string) (int, string) {
 	}
 	sort.Strings(listed)
 	sort.Strings(differing)
+	// shown is each listed file as it is printed: by its number where a list hits its path.
+	shown := map[string]string{}
+	for i, f := range listed {
+		hide, err := r.hidden(f)
+		if err != nil {
+			return exitError, err.Error()
+		}
+		shown[f] = f
+		if hide {
+			shown[f] = fmt.Sprintf("file %d under hooks/", i+1)
+		}
+	}
 	var equal []string
 	for _, f := range listed {
 		if !slices.Contains(differing, f) {
-			equal = append(equal, f)
+			equal = append(equal, shown[f])
 		}
 	}
 	note := ""
@@ -458,6 +475,9 @@ func (r *runner) hooks(spans []span, _, _ string) (int, string) {
 	}
 	if len(differing) == 0 {
 		return exitOK, ", nothing under hooks/ differs from the base ref" + note
+	}
+	for i, f := range differing {
+		differing[i] = shown[f]
 	}
 	list := strings.Join(differing, ", ")
 	if value(r.environ, AllowHooksVar) == "1" {
@@ -641,7 +661,7 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 					}
 				}
 			}
-			more, err := headerHits(classes, e.ID, objs[i], read)
+			more, err := r.headerHits(classes, e.ID, objs[i], read)
 			if err != nil {
 				return exitError, err.Error()
 			}
@@ -718,11 +738,27 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 			hits = append(hits, placed{len(files) - 1, 0, h.cls})
 		}
 	}
+	// A file whose path any list hits is given by its number, and so is one whose path this step found a hit in. Only
+	// the paths about to be printed are asked about.
 	named := map[int]bool{}
 	for _, h := range hits {
 		if h.line == 0 {
 			named[h.file] = true
 		}
+	}
+	printed := map[int]bool{}
+	for _, h := range hits {
+		printed[h.file] = true
+	}
+	for i, p := range files {
+		if !printed[i] && !slices.ContainsFunc(ex, func(e exemption) bool { return e.path == p }) {
+			continue
+		}
+		hide, err := r.hidden(p)
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		named[i] = named[i] || hide
 	}
 	var found []string
 	for _, h := range hits {

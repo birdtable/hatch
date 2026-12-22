@@ -86,7 +86,11 @@ func leak(t *testing.T, dir string, env ...string) (int, string, string) {
 func leakExact(t *testing.T, dir string, env ...string) (int, string, string) {
 	t.Helper()
 	var out, errb bytes.Buffer
-	environ := append(os.Environ(), "NAMES_FILE="+filepath.Join(t.TempDir(), "none"))
+	list := filepath.Join(t.TempDir(), "names.txt")
+	if err := os.WriteFile(list, []byte("a-word-no-test-writes\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	environ := append(os.Environ(), "NAMES_FILE="+list)
 	code := Run(context.Background(), dir, append(environ, env...), []string{"--names-list-env", "NAMES_FILE"}, &out, &errb)
 	return code, out.String(), errb.String()
 }
@@ -106,8 +110,19 @@ func TestAChangeUnderHooksIsRefusedUnlessAllowed(t *testing.T) {
 	if !strings.Contains(out, "hooks ok, "+AllowHooksVar+"=1 allowed hooks/pre-push") || !strings.Contains(out, "public-text ok") {
 		t.Errorf("allowed? exit %d\nout %s\nerr %s", code, out, errb)
 	}
-	if code != 2 || !strings.Contains(errb, "names") {
-		t.Errorf("a list that cannot be read is exit 2 at the names step, got %d\n%s", code, errb)
+	// A list that cannot be read is exit 2: at the first step that would print a path, and on a push that names none
+	// at the names step.
+	missing := "NAMES_FILE=" + filepath.Join(t.TempDir(), "none")
+	code, _, errb = leak(t, dir, RefsVar+"="+refs, missing)
+	if code != 2 || !strings.Contains(errb, "hooks: ") || strings.Contains(errb, "hooks/pre-push") {
+		t.Errorf("an unread list, a path to print: got %d\n%s", code, errb)
+	}
+	dir, refs = push(t, map[string]string{"a.txt": "fine\n"}, "add a file")
+	_, base, _ = strings.Cut(refs, ":")
+	git(t, dir, "update-ref", "refs/remotes/origin/main", base)
+	code, _, errb = leak(t, dir, RefsVar+"="+refs, missing)
+	if code != 2 || !strings.Contains(errb, "names: ") {
+		t.Errorf("an unread list, no path to print: got %d\n%s", code, errb)
 	}
 }
 

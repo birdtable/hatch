@@ -54,7 +54,7 @@ func (r *runner) binaries(c change) ([]exemption, error) {
 
 // readBinaries reads each binary of bins raw, by blob id, in the overlapping pieces an exemption's blob is read in,
 // against the matcher of this step, one at a time and under the step's timeout. A hit is named by its path, or by
-// the file's number among the change's paths when the path is itself a hit, and never printed. A binary past
+// the file's number among the change's paths when a list hits the path, and never printed. A binary past
 // binaryCap is refused by that place and its size.
 func (r *runner) readBinaries(classes []class, names bool, bins []exemption, paths []string, where string) (int, []string, error) {
 	if len(bins) == 0 {
@@ -76,14 +76,13 @@ func (r *runner) readBinaries(classes []class, names bool, bins []exemption, pat
 	var found []string
 	for _, e := range bins {
 		place := e.path
-		if hs, err := scan(classes, e.path); err != nil {
+		if hide, err := r.hidden(e.path); err != nil {
 			return 0, nil, err
-		} else if len(hs) > 0 {
+		} else if hide {
 			place = fmt.Sprintf("file %d of the range's paths", slices.Index(paths, e.path)+1)
 		}
 		place = where + place
-		// A failed read names the file by its number alone: a path this step finds no hit in can hold the other's.
-		// The size refusal names it as a finding does.
+		// A failed read names the file by its number alone. The size refusal names it as a finding does.
 		numbered := fmt.Sprintf("%sfile %d of the range's paths", where, slices.Index(paths, e.path)+1)
 		rd, err := r.readBlob(ctx, e, idLen, []*matcher{m}, numbered, place)
 		if err != nil {
