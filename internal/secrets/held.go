@@ -23,7 +23,7 @@ import (
 
 var (
 	ruleSkipped = regexp.MustCompile(`(?m)^\S+ TRC skipping file: rule allowlist\b[^\n]*`)
-	skippedPath = regexp.MustCompile(`\bpath=(\S+)`)
+	skippedPath = regexp.MustCompile(`\spath=(\S+)`)
 	skippedRule = regexp.MustCompile(`\brule-id=("(?:[^"\\]|\\.)*"|\S+)`)
 )
 

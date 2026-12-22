@@ -58,7 +58,7 @@ func TestAnAllowanceHeldToOneRuleIsNeverSilent(t *testing.T) {
 // What it costs when this fails: a gitleaks that no longer says which rule it left unrun passes every text as clean.
 func TestOnlyGitleaksOwnLineShowsThePlant(t *testing.T) {
 	t.Parallel()
-	line := "1:00PM TRC skipping file: rule allowlist condition=OR path=" + plantName + " rule-id=" + plantName
+	line := "1:00PM TRC skipping file: rule allowlist allowed-path=true condition=OR path=" + plantName + " rule-id=" + plantName
 	for _, c := range []struct {
 		name, out string
 		want      bool
