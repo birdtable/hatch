@@ -1,6 +1,7 @@
 package leak
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -63,7 +64,7 @@ func TestASharedPatternsIDIsFoundBesideALetterOutsideASCII(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	check := func(label, text, want string) {
+	check := func(cs []class, m *matcher, label, text, want string) {
 		t.Helper()
 		plain, err := scan(cs, text)
 		if err != nil {
@@ -94,13 +95,20 @@ func TestASharedPatternsIDIsFoundBesideALetterOutsideASCII(t *testing.T) {
 	} {
 		id := strings.ReplaceAll(c.id, "!", "")
 		for _, text := range []string{"é" + id, id + "é", "中" + id + "中"} {
-			check(c.class+" in "+strconv.Quote(text), text, c.class)
+			check(cs, m, c.class+" in "+strconv.Quote(text), text, c.class)
 		}
-		check(c.class+" inside a longer word", "x"+id+"x", "")
+		check(cs, m, c.class+" inside a longer word", "x"+id+"x", "")
 		line, classes = append(line, "é"+id+"é"), append(classes, c.class)
 	}
+	// The long line is read by the class under test alone: the limit is each match's own, and the classes with no word
+	// edge would only add their time under the race detector.
 	for i := range line {
+		one := slices.DeleteFunc(slices.Clone(cs), func(c class) bool { return c.name != classes[i] })
+		om, err := newMatcher(one, false)
+		if err != nil {
+			t.Fatal(err)
+		}
 		long := strings.Repeat("zé ", 1<<18) + line[i]
-		check(classes[i]+" at the end of a line of 1 MiB", long, classes[i])
+		check(one, om, classes[i]+" at the end of a line of 1 MiB", long, classes[i])
 	}
 }
