@@ -37,7 +37,7 @@ func TestTheReportIsWrittenInAFolderOfItsOwn(t *testing.T) {
 	}
 	seen := filepath.Join(t.TempDir(), "path")
 	fake := filepath.Join(t.TempDir(), "gitleaks")
-	script := "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --report-path ]; then\n    printf '%s' \"$2\" > '" + seen + "'\n    ls -ld \"$(dirname \"$2\")\" > '" + seen + ".mode'\n    printf '[]' > \"$2\"\n  fi\n  shift\ndone\nexit 0\n"
+	script := "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --report-path ]; then\n    printf '%s' \"$2\" > '" + seen + "'\n    ls -ld \"$(dirname \"$2\")\" > '" + seen + ".mode'\n    printf '[]' > \"$2\"\n  fi\n  shift\ndone\necho 'INF scanned ~0 bytes' >&2\nexit 0\n"
 	if err := os.WriteFile(fake, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}

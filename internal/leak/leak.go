@@ -20,7 +20,8 @@
 //	             neither the ref's sha on the remote nor the base ref reaches. A merge is read
 //	             for the lines it adds that no file of any parent holds whole; a root commit over the empty tree. An exemption holds
 //	             at a commit only where the file has the exempted blob. Messages and identities are read for each
-//	             commit of the range
+//	             commit of the range, and so is every header of its stored object past its tree and parents, a merged
+//	             tag's and a signature's among them
 //	             Each binary file the range adds or changes (git's rule, attributes of the empty tree) is read raw by blob
 //	             id, in the same pieces, under 60 MiB, and kept out of the patch, whose 4 MiB cap a binary would meet; a
 //	             binary past 60 MiB is refused by place and size. A root commit of a first push keeps its binary files
@@ -159,6 +160,7 @@ type span struct {
 	base, head string
 	ref        string // the remote ref name the push publishes
 	tags       []string
+	tag        string // the tag object the push names, "" when it names a commit
 }
 
 type runner struct {
@@ -190,6 +192,10 @@ type runner struct {
 	empty string             // the empty tree, asked of git once
 	idLen int                // the length of an object name, asked of git once
 	reads map[string]reading // each change's paths and patch, read once for public-text and names
+
+	namesList string          // the names list's path, "" when the run was given none
+	lists     []class         // every list the run has, read at the first path a step would print
+	hits      map[string]bool // what hidden found of each path
 }
 
 // Run runs hatch leak in dir with environ, as the pre-push task, and returns its exit code.
@@ -252,6 +258,7 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	if list == "" {
 		return fail("%s is not set: the private-names list is required", listVar)
 	}
+	r.namesList = list
 	refs := value(environ, RefsVar)
 	unnamed := false
 	if refs == "" {
@@ -358,6 +365,10 @@ func (r *runner) spans(refs, baseRef string, unnamed bool) ([]span, string, erro
 		if err != nil {
 			return nil, "", err
 		}
+		tag := ""
+		if len(tags) > 0 {
+			tag = l
+		}
 		l = peeled
 		if l != head {
 			return nil, "", errors.New("a pushed commit is not this run's HEAD, so what names and secrets read is not what is pushed")
@@ -374,7 +385,7 @@ func (r *runner) spans(refs, baseRef string, unnamed bool) ([]span, string, erro
 		} else if _, err := r.git.Commit(r.ctx, r.top, remote); err != nil {
 			return nil, "", errors.New("the remote's commit is not in this clone, so the pushed range is unknown: fetch first")
 		}
-		out = append(out, span{base: base, head: l, ref: name, tags: tags})
+		out = append(out, span{base: base, head: l, ref: name, tags: tags, tag: tag})
 	}
 	return out, head, nil
 }
@@ -445,10 +456,22 @@ func (r *runner) hooks(spans []span, _, _ string) (int, string) {
 	}
 	sort.Strings(listed)
 	sort.Strings(differing)
+	// shown is each listed file as it is printed: by its number where a list hits its path.
+	shown := map[string]string{}
+	for i, f := range listed {
+		hide, err := r.hidden(f)
+		if err != nil {
+			return exitError, err.Error()
+		}
+		shown[f] = f
+		if hide {
+			shown[f] = fmt.Sprintf("file %d under hooks/", i+1)
+		}
+	}
 	var equal []string
 	for _, f := range listed {
 		if !slices.Contains(differing, f) {
-			equal = append(equal, f)
+			equal = append(equal, shown[f])
 		}
 	}
 	note := ""
@@ -457,6 +480,9 @@ func (r *runner) hooks(spans []span, _, _ string) (int, string) {
 	}
 	if len(differing) == 0 {
 		return exitOK, ", nothing under hooks/ differs from the base ref" + note
+	}
+	for i, f := range differing {
+		differing[i] = shown[f]
 	}
 	list := strings.Join(differing, ", ")
 	if value(r.environ, AllowHooksVar) == "1" {
@@ -593,12 +619,16 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 			found = append(found, fmt.Sprintf("the pushed ref name %d: %s", si+1, h.cls.what))
 		}
 		for i, text := range s.tags {
+			signed := tagSignature(text)
 			for n, line := range strings.Split(text, "\n") {
 				hs, err := scan(classes, line)
 				if err != nil {
 					return exitError, err.Error()
 				}
 				for _, h := range hs {
+					if chance(h.cls, signed[n+1]) {
+						continue
+					}
 					found = append(found, fmt.Sprintf("the pushed tag object %d, line %d: %s", i+1, n+1, h.cls.what))
 				}
 			}
@@ -611,12 +641,21 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 		if err != nil {
 			return exitError, fmt.Sprintf("the range's commits cannot be read: %v", gitrun.Bare(err))
 		}
-		// Log answers each commit after its parents; the hits are listed newest first, as git log did.
-		for _, e := range slices.Backward(entries) {
+		ids := make([]string, len(entries))
+		for i, e := range entries {
 			if !full(e.ID) {
 				return exitError, "git log wrote a record the check cannot read"
 			}
+			ids[i] = e.ID
+		}
+		objs, err := r.git.Objects(r.ctx, r.top, "commit", ids)
+		if err != nil {
+			return exitError, err.Error()
+		}
+		// Log answers each commit after its parents; the hits are listed newest first, as git log did.
+		for i, e := range slices.Backward(entries) {
 			ncommits++
+			read := map[string]map[string]bool{"author": {}, "committer": {}}
 			author := e.Author.Name + " <" + e.Author.Email + ">"
 			committer := e.Committer.Name + " <" + e.Committer.Email + ">"
 			for _, t := range []struct{ place, text string }{{"author", author}, {"committer", committer}, {"message", e.Message}} {
@@ -626,8 +665,16 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 				}
 				for _, h := range hs {
 					found = append(found, fmt.Sprintf("commit %s, %s line %d: %s", e.ID, t.place, h.line, h.cls.what))
+					if read[t.place] != nil {
+						read[t.place][h.cls.what] = true
+					}
 				}
 			}
+			more, err := r.headerHits(classes, e.ID, objs[i], read)
+			if err != nil {
+				return exitError, err.Error()
+			}
+			found = append(found, more...)
 		}
 	}
 	note := leftOutNote(left) + r.lineNote()
@@ -643,7 +690,7 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 }
 
 // leftOut is a file whose content an exemption left unread: the exemption, and the place the note gives it,
-// its path, or its number in the diff when the path is itself a hit, as a hit's place is.
+// its path, or its number in the diff when any list of the run hits the path, as a hit's place is.
 type leftOut struct {
 	e     exemption
 	place string
@@ -675,7 +722,18 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 	if err != nil {
 		return 0, nil, nil, err
 	}
-	files, hits, err := scanDiffAllowing(classes, string(got.diff), allow.passes)
+	// A root commit's binary files stay in its patch, so their lines are told apart here.
+	var binary []string
+	if c.root {
+		bins, err := r.binaries(c)
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		for _, b := range bins {
+			binary = append(binary, b.path)
+		}
+	}
+	files, hits, err := scanDiffAllowing(classes, string(got.diff), binary, allow.passes)
 	if err != nil {
 		return 0, nil, nil, err
 	}
@@ -700,11 +758,27 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 			hits = append(hits, placed{len(files) - 1, 0, h.cls})
 		}
 	}
+	// A file whose path any list hits is given by its number, and so is one whose path this step found a hit in. Only
+	// the paths about to be printed are asked about.
 	named := map[int]bool{}
 	for _, h := range hits {
 		if h.line == 0 {
 			named[h.file] = true
 		}
+	}
+	printed := map[int]bool{}
+	for _, h := range hits {
+		printed[h.file] = true
+	}
+	for i, p := range files {
+		if !printed[i] && !slices.ContainsFunc(ex, func(e exemption) bool { return e.path == p }) {
+			continue
+		}
+		hide, err := r.hidden(p)
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		named[i] = named[i] || hide
 	}
 	var found []string
 	for _, h := range hits {
@@ -866,6 +940,9 @@ func (r *runner) scan(spans []span, bin string) (int, string) {
 		if config != "" {
 			args = append(args, "--config", config)
 		}
+		if s.tag != "" {
+			args = append(args, "--tag", s.tag)
+		}
 		run := secrets.Run
 		if r.rules {
 			run = secrets.RunAllowingRules
@@ -893,6 +970,12 @@ func (r *runner) scan(spans []span, bin string) (int, string) {
 // redReason is why hatch secrets was red: the first line it wrote to stderr, where it keeps its reason, or its
 // stdout when stderr is empty.
 func redReason(stdout, stderr string) string {
+	// What gitleaks printed of a scan that passed comes first on stderr, so hatch secrets's own red line is looked for.
+	for line := range strings.SplitSeq(stderr, "\n") {
+		if strings.HasPrefix(line, "hatch secrets: red: ") {
+			return strings.TrimSpace(line)
+		}
+	}
 	for _, line := range strings.Split(stderr, "\n") {
 		if line = strings.TrimSpace(line); line != "" {
 			return line

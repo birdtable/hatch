@@ -145,7 +145,7 @@ func TestAFirstPushListsEveryHooksFileAsNew(t *testing.T) {
 		t.Errorf("refused? exit %d\nout %s\nerr %s", code, out, errb)
 	}
 	// The run goes on past the hooks step; the secrets step needs the real gitleaks, which this row does not.
-	_, out, errb = leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+filepath.Join(t.TempDir(), "none"), AllowHooksVar+"=1")
+	_, out, errb = leak(t, dir, RefsVar+"="+refs, list, AllowHooksVar+"=1")
 	if !strings.Contains(out, "hooks ok, "+AllowHooksVar+"=1 allowed hooks/pre-push") {
 		t.Errorf("allowed? exit %d\nout %s\nerr %s", code, out, errb)
 	}

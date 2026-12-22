@@ -113,3 +113,23 @@ func TestAMatchThatSpansOldAndAddedLinesIsRefused(t *testing.T) {
 		})
 	}
 }
+
+// A pushed rules file that gitleaks takes for another file type, and so does not read, is red and named.
+//
+// What it costs when this fails: a token in a rules file with a tar file's mark at byte 257 is pushed unread.
+func TestAPushedRulesFileGitleaksDoesNotReadIsRed(t *testing.T) {
+	t.Parallel()
+	bin := realGitleaksInPush(t)
+	hatch := hatchBinary(t)
+	dir := repo(t, map[string]string{"a.txt": "nothing here\n", ".gitleaks.toml": baseRules})
+	config := filepath.Join(t.TempDir(), "gitleaks.toml")
+	if err := os.WriteFile(config, []byte(baseRules), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	marked := "#" + strings.Repeat("a", 256) + "ustar\n" + baseRules + "# token = " + tokenForTest(t) + "\n"
+	commit(t, dir, "a mark", map[string]string{".gitleaks.toml": marked})
+	code, all := runHatch(t, hatch, "secrets", "--gitleaks", bin, "--dir", dir, "--config", config, "--range", "HEAD~1..HEAD")
+	if code != 1 || !strings.Contains(all, "gitleaks did not read the whole of the pushed .gitleaks.toml") {
+		t.Errorf("exit %d, want 1 naming the file:\n%s", code, all)
+	}
+}

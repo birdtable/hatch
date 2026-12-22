@@ -13,7 +13,7 @@ import (
 	"github.com/birdtable/go-proc/proc"
 )
 
-// publicTextDir is the folder of the shared public-text check, a checkout of birdtable/.github at PatternsSHA
+// publicTextDir is the folder of the shared public-text check, a checkout of birdtable/ci at PatternsSHA
 // (its public-text folder), which CI names and a person may. A run without it skips: CI holds it set, and fails
 // the job when it is not.
 const publicTextDir = "HATCH_PUBLIC_TEXT_DIR"
@@ -22,7 +22,7 @@ func sharedDir(t *testing.T) string {
 	t.Helper()
 	dir := os.Getenv(publicTextDir)
 	if dir == "" {
-		t.Skipf("%s names the public-text folder of birdtable/.github at %s; CI sets it", publicTextDir, PatternsSHA)
+		t.Skipf("%s names the public-text folder of birdtable/ci at %s; CI sets it", publicTextDir, PatternsSHA) //nolint:forbidigo // on daily.yml's allow-list: it runs only under gates parity, which sets the folder
 	}
 	return dir
 }
@@ -36,7 +36,7 @@ func TestThePatternsAreTheSharedFilesAtThePinnedCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(want, patternsJSON) {
-		t.Errorf("internal/leak/patterns.json differs from birdtable/.github's public-text/patterns.json at %s: copy it and move PatternsSHA", PatternsSHA)
+		t.Errorf("internal/leak/patterns.json differs from birdtable/ci's public-text/patterns.json at %s: copy it and move PatternsSHA", PatternsSHA)
 	}
 }
 
@@ -66,18 +66,24 @@ func TestTheGoScannerFindsWhatTheSharedCheckFinds(t *testing.T) {
 		t.Fatalf("parity.mjs: %v, exit %d\n%s", err, res.Code, res.Stderr)
 	}
 	out := res.Stdout
-	hs, err := scan(mustClasses(t), corpus)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var got []string
-	for _, h := range hs {
-		got = append(got, fmt.Sprintf("%d %s", h.line, h.cls.name))
+	for _, binary := range []bool{false, true} {
+		hs, err := scanAs(mustClasses(t), corpus, binary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range hs {
+			prefix := ""
+			if binary {
+				prefix = "binary "
+			}
+			got = append(got, fmt.Sprintf("%s%d %s", prefix, h.line, h.cls.name))
+		}
 	}
 	if g, w := strings.Join(got, "\n"), strings.TrimSpace(string(out)); g != w {
 		t.Errorf("Go found\n%s\nthe shared check found\n%s", g, w)
 	}
-	if len(hs) < 8 {
-		t.Errorf("the corpus yields %d hits, want the classes it holds", len(hs))
+	if len(got) < 8 {
+		t.Errorf("the corpus yields %d hits, want the classes it holds", len(got))
 	}
 }

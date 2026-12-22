@@ -5,3 +5,13 @@ mail jane@cor!p.io and jane@example.com and 12+jane@users.noreply.github.com and
 a decision ID PD!-225 and DL!-12 and BSD-3 and GD!-5 but not ABC!D-1
 a session claude.ai/code/ses!sion_ and ses!sion_0123456789abcdefXY
 a version tag pkg@v1.2.3 and pkg@v1.2.3-rc.1 and host@localhost
+homes refused /ho!me/a/f and passing /ho!me/x/f /ho!me/me/f /ho!me/test/f /ho!me/someone/f
+labels ci!-lead and L-hea!vy and W!-3, not ci-runner
+Signed-off-by: dependabot[bot] <support@git!hub.com>
+and Signed-off-by: dependabot[bot] <support@git!hub.com>
+a plan g!1.2 and not g12
+a milestone G!12 and not G201
+a decision D!34 and not 3D
+example.org/m v1.0.0 h1:+G!12/+D!34/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=
+example.org/m v1.0.0 h1:+G!12/+D!34/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa= and more
+� binary bytes g!1.2 G!12 D!34

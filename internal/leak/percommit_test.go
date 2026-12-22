@@ -554,3 +554,48 @@ func TestAnOddPathInTheNetDiffIsNotPrinted(t *testing.T) {
 	code, out, errb := pushed(t, dir, "")
 	stopped(t, code, out, errb)
 }
+
+// git ends the +++ line of a path that holds a space with a tab, which is no part of the path: a merge's line in
+// such a file is looked for in the parents' file of that name.
+//
+// What it costs when this fails: a push that merged the base cannot run, and a refusal cannot name the file.
+func TestAMergeInAFileWhoseNameHoldsASpaceIsRead(t *testing.T) {
+	t.Parallel()
+	const name = "a b.txt"
+	dir, _ := based(t, map[string]*string{name: new("1\n2\n3\n4\n5\n6\n7\n")})
+	apply(t, dir, "mine", map[string]*string{name: new("mine\n2\n3\n4\n5\n6\n7\n")})
+	git(t, dir, "switch", "-q", "main")
+	sha := apply(t, dir, "theirs", map[string]*string{name: new("1\n2\n3\n4\n5\n6\n" + planted + "\n")})
+	git(t, dir, "update-ref", "refs/remotes/origin/main", sha)
+	git(t, dir, "switch", "-q", "topic")
+	git(t, dir, "merge", "-q", "--no-edit", "main")
+	if code, out, errb := pushed(t, dir, ""); !strings.Contains(out, "names ok") {
+		t.Errorf("the base holds the line: exit %d\nout %s\nerr %s", code, out, errb)
+	}
+
+	git(t, dir, "switch", "-q", "main")
+	next := apply(t, dir, "more", map[string]*string{"c.txt": new("c\n")})
+	git(t, dir, "update-ref", "refs/remotes/origin/main", next)
+	git(t, dir, "switch", "-q", "topic")
+	git(t, dir, "merge", "-q", "--no-commit", "--no-ff", "main")
+	merge := apply(t, dir, "merge", map[string]*string{name: new("mine\n2\n3 " + planted + "\n4\n5\n6\n" + planted + "\n")})
+	code, out, errb := pushed(t, dir, "")
+	refused(t, "names", merge, code, out+errb, name+", line 3")
+}
+
+// A name that itself ends in a tab is quoted by git, and keeps it: only the tab git adds after the name is taken
+// off.
+func TestTheTabGitAddsAfterAPathIsNoPartOfIt(t *testing.T) {
+	t.Parallel()
+	for header, want := range map[string]string{
+		"+++ b/a b.txt\t":    "a b.txt",
+		"+++ \"b/a b\\t\"\t": "a b\t",
+		"+++ \"b/ab\\t\"":    "ab\t",
+		"+++ b/ab.txt":       "ab.txt",
+	} {
+		files, _, err := scanDiffAllowing(nil, "diff --git x y\n"+header+"\n", nil, nil)
+		if err != nil || len(files) != 1 || files[0] != want {
+			t.Errorf("%q: files %q, err %v, want %q", header, files, err, want)
+		}
+	}
+}

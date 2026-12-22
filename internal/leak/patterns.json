@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "about": "The patterns of the public-text check (check.mjs, called by .github/workflows/public-text.yml). Each class is a regular expression in JavaScript's syntax, matched against every line with the flags given and g. A match is a hit unless one of the class's allow expressions, matched without case, finds the match's allowGroup (0, the default, is the whole match). Any other reader of this file follows the same rule. The agent class writes a letter of each name as a one-letter class, so this file holds no name as written.",
+  "about": "The patterns of the public-text check (check.mjs, called by .github/workflows/public-text.yml). Each class is a regular expression in JavaScript's syntax, matched against every line with the flags given and g. A match is a hit unless one of the class's allow expressions, matched without case, finds the match's allowGroup (0, the default, is the whole match). A line that one of the class's allowLine expressions matches whole, with case, has no hit of that class; each is written anchored by ^ and $, and is also read as ^(?:expression)$. A class's binaryLine expressions are written and read as allowLine's are, and apply only to the lines a diff adds to a file git marks binary, in the head diff and in each commit's patch: never to a text file's line, a path, the branch name, the title, the body, a revision, a commit's message or identities, or a --texts entry. Any other reader of this file follows the same rule. The agent class writes a letter of each name as a one-letter class, so this file holds no name as written. It takes a lent session's label by its form, L-<word>-<n> and W-<n>, so a new numbered label needs no change here; the three unnumbered labels are words in the same pattern.",
   "classes": [
     {
       "name": "home",
@@ -8,7 +8,7 @@
       "pattern": "(?<![\\w.-])(?:/(?:Users|home)/|[A-Za-z]:[\\\\/]+Users[\\\\/]+)([^\\\\/\\s\"'`:]+)[\\\\/]",
       "flags": "i",
       "allowGroup": 1,
-      "allow": ["^(?:[a-z]|\\.|\\.\\.|<user>|someone)$"]
+      "allow": ["^(?:\\.|\\.\\.|<user>|someone|me|test|x)$"]
     },
     {
       "name": "email",
@@ -22,7 +22,8 @@
         "@(?:[^@]+\\.)?example\\.(?:com|org|net)$",
         "@(?:[^@]+\\.)?(?:example|invalid|test|localhost)$",
         "^[^@]+@v\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$"
-      ]
+      ],
+      "allowLine": ["^Signed-off-by: dependabot\\[bot\\] <support@github\\.com>$"]
     },
     {
       "name": "decision",
@@ -39,7 +40,7 @@
     {
       "name": "agent",
       "what": "an agent name",
-      "pattern": "(?<![-\\w])(?:platform-h[u]b|review-f[a]ble|f[a]ble-[a-z]+|files-r[e]view-\\d+|(?:process|files|console)-(?:lead|review|lander|\\d+))\\b",
+      "pattern": "(?<![-\\w])(?:platform-h[u]b|review-f[a]ble|f[a]ble-[a-z]+|files-r[e]view-\\d+|(?:process|files|console|ci)-(?:lead|review|lander|\\d+)|L-[a-z]+-\\d+|W-\\d+|L-(?:h[e]avy|pr[o]ver|sp[a]re))\\b",
       "flags": ""
     },
     {
@@ -47,6 +48,30 @@
       "what": "a private tracker's issue or a private repository's url",
       "pattern": "(?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]+-private(?:#\\d+|/(?:issues|pull)/\\d+)|github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+-private\\b",
       "flags": "i"
+    },
+    {
+      "name": "plan",
+      "what": "a plan id",
+      "pattern": "\\bg\\d+\\.\\d+\\b",
+      "flags": "",
+      "binaryLine": ["^[\\s\\S]*[\\x00-\\x08\\x0e-\\x1f\\x7f\\ufffd][\\s\\S]*$"]
+    },
+    {
+      "name": "milestone",
+      "what": "a milestone id",
+      "pattern": "\\bG\\d+\\b",
+      "flags": "",
+      "allow": ["^G(?:[1-6]\\d\\d|70\\d)$"],
+      "allowLine": ["^\\S+ v\\S+(?:/go\\.mod)? h1:[A-Za-z0-9+/]{43}=$"],
+      "binaryLine": ["^[\\s\\S]*[\\x00-\\x08\\x0e-\\x1f\\x7f\\ufffd][\\s\\S]*$"]
+    },
+    {
+      "name": "bare-decision",
+      "what": "a bare decision id",
+      "pattern": "\\bD\\d+\\b",
+      "flags": "",
+      "allowLine": ["^\\S+ v\\S+(?:/go\\.mod)? h1:[A-Za-z0-9+/]{43}=$"],
+      "binaryLine": ["^[\\s\\S]*[\\x00-\\x08\\x0e-\\x1f\\x7f\\ufffd][\\s\\S]*$"]
     }
   ]
 }
