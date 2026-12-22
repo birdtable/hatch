@@ -82,6 +82,7 @@ const usage = `usage: hatch hook pre-commit [--keep <names>] [--tools <folder>] 
                            [--timeout <duration>] -- <task> [args]
        hatch hook pre-push [<remote> <url>] [--remote=<name> --url=<url>]
        hatch hook arm [--hooks <folder>] [--from <ref>] [--tool <modfile>]
+                      [--worktree-hatch <path> [--worktree-hatch-remedy <words>]]
        hatch hook armed [--hooks <folder>] [--from <ref>] [--tool <modfile>]
        hatch hook shim
 
@@ -544,6 +545,13 @@ func (h *hook) prePush(ctx context.Context, stdin io.Reader) int {
 			return exitRefused
 		} else {
 			p.away = []string{strings.TrimSpace(head)}
+		}
+	}
+	// The built-in check runs this hatch alone, so no task of it runs a hatch of the worktree's.
+	if !h.c.builtin {
+		if err := h.oldWorktreeHatch(ctx); err != nil {
+			say(h.stderr, "hatch hook pre-push: refused: %v\n", err)
+			return exitRefused
 		}
 	}
 	if p.here {

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	gg "github.com/birdtable/go-gitrun/gitrun"
 	"github.com/birdtable/hatch/internal/gitrun"
@@ -111,6 +112,16 @@ arm replaces a core.hooksPath of the tracked folder (--hooks) or of its
 own install, and no other value: a person looks at it first. --hooks is
 the folder from the top of the tree: relative, clean, with / and no ..
 (default hooks). --from is the ref (default refs/remotes/origin/main).
+
+--worktree-hatch, off by default, names the hatch a worktree's own task runs, from the top of the
+worktree (.tools/bin/hatch say; where programs end in .exe, that file first). With it on, the armed
+pre-push reads that program's build info, without running it, before any task, and refuses the push
+unless it is github.com/birdtable/hatch at a release no older than the hatch that checks the push; a
+local build names no version and is refused. The installed hatch must name one, so arm refuses the
+flag where it would not, as in a clone whose hatch is built from its own commit.
+--worktree-hatch-remedy is what the refusal says to do. arm records both in the install, where no branch writes, and a later arm without
+--worktree-hatch keeps them; --worktree-hatch "" turns the check off. Build info is what a file says
+of itself: this stops a worktree that fell behind, not a person who means to get round it.
 
 Exit codes for arm and armed:
   0  armed
@@ -309,6 +320,10 @@ type arming struct {
 	version   string   // this hatch's version, "" for a local build
 	stdout    io.Writer
 	stderr    io.Writer
+	// worktree is what --worktree-hatch gave arm, nil when it was not given.
+	worktree *worktreeHatch
+	// remedy is what --worktree-hatch-remedy gave arm.
+	remedy string
 	// rename is os.Rename when nil; a test sets it to fail the swap.
 	rename func(oldpath, newpath string) error
 }
@@ -328,6 +343,8 @@ func runArm(ctx context.Context, name, dir string, environ, args []string, stdou
 	folder := fl.String("hooks", "hooks", "")
 	from := fl.String("from", defaultFrom, "")
 	tool := fl.String("tool", "", "")
+	worktree := fl.String("worktree-hatch", "", "")
+	remedy := fl.String("worktree-hatch-remedy", "", "")
 	usageErr := func(err error) int {
 		fmt.Fprintf(stderr, "hatch hook %s: %v\n", name, err)
 		fmt.Fprint(stderr, usage)
@@ -348,7 +365,27 @@ func runArm(ctx context.Context, name, dir string, environ, args []string, stdou
 	if *tool != "" && (!local(*tool) || !strings.HasSuffix(*tool, ".mod") || *tool == ".mod") {
 		return usageErr(errors.New("--tool is a modfile from the top of the tree: relative, clean, with / and no .., ending in .mod"))
 	}
+	given := map[string]bool{}
+	fl.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if name != "arm" && (given["worktree-hatch"] || given["worktree-hatch-remedy"]) {
+		return usageErr(errors.New("--worktree-hatch and --worktree-hatch-remedy are arm's: armed prints what arm recorded"))
+	}
+	var setting worktreeHatch
+	var err error
+	switch {
+	case given["worktree-hatch"]:
+		setting, err = newWorktreeHatch(*worktree, *remedy)
+	case strings.ContainsFunc(*remedy, unicode.IsControl):
+		err = errors.New("--worktree-hatch-remedy is one line")
+	}
+	if err != nil {
+		return usageErr(err)
+	}
 	a := &arming{name: name, folder: *folder, from: *from, tool: *tool, environ: environ, stdout: stdout, stderr: stderr, version: selfVersion()}
+	if given["worktree-hatch"] {
+		a.worktree = &setting
+	}
+	a.remedy = *remedy
 	if v := redirected(environ); v != "" {
 		return a.refuse("%s is set: it could point git at another repository or another config, so what %s reads or writes is not this clone's: unset it", v, name)
 	}
@@ -573,13 +610,35 @@ func (a *arming) arm(ctx context.Context, values []string, files []hookFile) int
 			return a.refuse("core.hooksPath is already %q, not %s or %s: arm replaces those alone and never another value; a person looks at it first", v, a.folder, filepath.ToSlash(a.installed))
 		}
 	}
+	// An arm with no --worktree-hatch keeps the last one: a hook arms again by itself when main moves.
+	var setting worktreeHatch
+	if a.worktree != nil {
+		setting = *a.worktree
+	} else {
+		var err error
+		if setting, err = readWorktreeHatch(a.installed); err != nil {
+			return a.refuse("%v", err)
+		}
+		if a.remedy != "" {
+			if setting.path == "" {
+				return a.refuse("--worktree-hatch-remedy goes with --worktree-hatch <path>, and none is recorded")
+			}
+			setting.remedy = a.remedy
+		}
+	}
 	built, err := a.buildFiles(ctx)
 	if err != nil {
 		return a.refuse("the hatch of %s cannot be built, so nothing is installed: %v", a.from, err)
 	}
+	if setting.path != "" && !versioned(built) {
+		return a.refuse("the hatch of %s names no version, so no worktree hatch can be held to it, and nothing is installed: --worktree-hatch needs a pinned release", a.from)
+	}
 	built = append(built, hookFile{name: fromName, body: []byte(a.commit + "\n")})
 	if a.version != "" {
 		built = append(built, hookFile{name: versionName, body: []byte(a.version + "\n")})
+	}
+	if setting.path != "" {
+		built = append(built, setting.file())
 	}
 	if err := a.install(append(files, built...)); err != nil {
 		return a.refuse("%v", err)
@@ -753,6 +812,13 @@ func (a *arming) armed(values []string, files []hookFile) int {
 			}
 			return no("%s/%s is installed, and %s does not hold it: run hatch hook arm", at, n, a.from)
 		}
+	}
+	held, err := readWorktreeHatch(a.installed)
+	if err != nil {
+		return a.refuse("%v", err)
+	}
+	if held.path != "" {
+		say(a.stdout, "hatch hook armed: pre-push refuses a worktree whose %s is older than the hatch that runs it; it then says: %s\n", held.path, held.remedy)
 	}
 	return say(a.stdout, "hatch hook armed: armed: %s/ of %s is what this clone runs, from %s; %s; a library's pre-push shim runs the hatch its tools/hatch.mod pins, and refuses a pin or sum that is not origin/main's unless it upgrades hatch to a newer release the public checksum database vouches for\n", a.folder, a.from, at, a.named())
 }
