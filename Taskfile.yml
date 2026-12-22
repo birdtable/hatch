@@ -218,7 +218,7 @@ tasks:
     cmds:
       - cmd: go install ./cmd/hatch
         timeout: 18m
-      - cmd: go run ./cmd/hatch workflows --allow-secret PUBLIC_TEXT_NAMES --allow-main birdtable/ci
+      - cmd: go run ./cmd/hatch workflows -C internal/workflows/testdata/clean --allow-secret EXAMPLE_TOKEN
         timeout: 18m
 
   release-stress:

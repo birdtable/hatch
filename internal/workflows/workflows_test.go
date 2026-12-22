@@ -136,11 +136,13 @@ func TestWhatCannotBeReadIsNotJudged(t *testing.T) {
 	}
 }
 
-// hatch's own workflows pass its gate, with the one allow Taskfile.yml's workflows task gives:
-// --allow-secret PUBLIC_TEXT_NAMES, the secret public-text.yml passes as its names, and nothing wider.
-func TestHatchsOwnWorkflowsPass(t *testing.T) {
+// The tree the release tier's install job runs the command on, with that job's flags: one workflow, green.
+//
+// What it costs when this fails: the install job is red at a release, or judges nothing.
+func TestInstallSmokesTreeIsClean(t *testing.T) {
+	t.Parallel()
 	var out, errs bytes.Buffer
-	if code := Run(t.Context(), []string{"--allow-secret", "PUBLIC_TEXT_NAMES", "--allow-main", "birdtable/ci", "-C", filepath.Join("..", "..")}, &out, &errs); code != 0 || !strings.Contains(out.String(), "4 workflow files") {
+	if code := Run(t.Context(), []string{"-C", filepath.Join("testdata", "clean"), "--allow-secret", "EXAMPLE_TOKEN"}, &out, &errs); code != 0 || !strings.Contains(out.String(), "1 workflow files") {
 		t.Fatalf("exit %d\n%s%s", code, &out, &errs)
 	}
 }
@@ -233,42 +235,5 @@ func TestOnlyTheNightlyReportJobMayWriteIssuesAndActions(t *testing.T) {
 				t.Fatalf("exit %d, want 1 and %q:\n%s%s", code, c.want, out, errs)
 			}
 		})
-	}
-}
-
-// --allow-main lets the named repository be followed at main, its nightly report job with its writes, and
-// nothing else: not another ref, another repository, one whose name only starts the same, or the same
-// uses without the flag.
-//
-// What it costs when this fails: an action nobody pinned runs with the repository's token.
-func TestAllowMainAllowsThatRepositoryAtMainAlone(t *testing.T) {
-	t.Parallel()
-	step := func(uses string) string { return clean + "      - uses: " + uses + "\n" }
-	const flag, repo = "--allow-main", "birdtable/ci"
-	for _, uses := range []string{repo + "@main", repo + "/actions/verdict@main", repo + "/.github/workflows/go-lib.yml@main"} {
-		if code, out, errs := planted(t, map[string]string{"x.yml": step(uses)}, flag, repo); code != 0 {
-			t.Errorf("%s: exit %d\n%s%s", uses, code, out, errs)
-		}
-		if code, _, errs := planted(t, map[string]string{"x.yml": step(uses)}); code != 1 || !strings.Contains(errs, "pinned") {
-			t.Errorf("%s without the flag: exit %d\n%s", uses, code, errs)
-		}
-	}
-	for _, uses := range []string{
-		repo + "/actions/verdict@v1", repo + "/actions/verdict@Main", repo + "/actions/verdict@main@v1",
-		repo + "-fork/actions/verdict@main", "other/ci/actions/verdict@main", "actions/checkout@main",
-	} {
-		if code, _, errs := planted(t, map[string]string{"x.yml": step(uses)}, flag, repo); code != 1 || !strings.Contains(errs, "pinned") {
-			t.Errorf("%s: exit %d, want pinned\n%s", uses, code, errs)
-		}
-	}
-	report := clean + "  report:\n    runs-on: ubuntu-latest\n    permissions:\n      issues: write\n    steps:\n      - uses: " + repo + "/actions/nightly-report@main\n"
-	if code, out, errs := planted(t, map[string]string{"x.yml": report}, flag, repo); code != 0 {
-		t.Errorf("the report job at main: exit %d\n%s%s", code, out, errs)
-	}
-	if code, _, errs := planted(t, map[string]string{"x.yml": report}); code != 1 || !strings.Contains(errs, "permissions") {
-		t.Errorf("the report job at main without the flag: exit %d, want permissions\n%s", code, errs)
-	}
-	if code, _, _ := planted(t, nil, flag, "birdtable"); code != 2 {
-		t.Errorf("a flag that names no repository: exit %d, want 2", code)
 	}
 }

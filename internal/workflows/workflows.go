@@ -33,12 +33,12 @@ const (
 // folder is where GitHub reads workflows from, under the repository.
 const folder = ".github/workflows"
 
-const usage = `usage: hatch workflows [-C <dir>] [--allow-secret <NAME>]... [--allow-main <owner>/<repo>]...
+const usage = `usage: hatch workflows [-C <dir>] [--allow-secret <NAME>]...
 
 Reads every .github/workflows/*.yml and *.yaml under -C (default .) and holds each to four rules:
 
   pinned               every uses: of a job or a step ends in @ and a full 40-hex commit sha; a
-                       local ./ one is exempt, and so is one of an --allow-main repository at @main
+                       local ./ one is exempt
   permissions          the top-level permissions: is there and read-only (read-all, or each scope
                        read or none), and no job grants a write
   secrets              no expression reads a secret --allow-secret does not name, none takes the
@@ -50,10 +50,6 @@ Aliases and merge keys are followed before a rule reads, in keys and values alik
 else of that file is judged.
 
 --allow-secret is repeated, one name each; a name is matched in any case, as GitHub matches it.
-
---allow-main names a repository of shared workflows that its callers follow at main, and is repeated,
-one each. A uses: of it may then end in @main, written so, as well as in a sha; its owner and name are
-matched as written. A nightly report job of birdtable/ci at @main then keeps its two writes.
 
 Each failure is one line on stderr: the file, the line, the rule and what is wrong. A folder with no
 workflow file is green, and says so. The actions a workflow uses, local ones too, are not read.
@@ -67,14 +63,10 @@ Exit codes:
 // secretName is a name GitHub gives a secret.
 var secretName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// repoName is a repository as --allow-main names one: its owner and its name.
-var repoName = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$`)
-
 // config is a parsed command line.
 type config struct {
 	dir     string
 	allowed []string
-	atMain  []string
 }
 
 func parse(args []string) (config, error) {
@@ -87,13 +79,6 @@ func parse(args []string) (config, error) {
 			return errors.New("not a secret's name: one name a flag, of letters, digits and underscore")
 		}
 		c.allowed = append(c.allowed, name)
-		return nil
-	})
-	fl.Func("allow-main", "", func(repo string) error {
-		if !repoName.MatchString(repo) {
-			return errors.New("not a repository: one <owner>/<repo> a flag")
-		}
-		c.atMain = append(c.atMain, repo)
 		return nil
 	})
 	if err := fl.Parse(args); err != nil {
@@ -128,7 +113,7 @@ func Run(_ context.Context, args []string, stdout, stderr io.Writer) int {
 	code, failures := exitGreen, 0
 	for _, name := range names {
 		shown := path.Join(folder, name)
-		found, err := judge(filepath.Join(c.dir, filepath.FromSlash(shown)), c.allowed, c.atMain)
+		found, err := judge(filepath.Join(c.dir, filepath.FromSlash(shown)), c.allowed)
 		if err != nil {
 			fmt.Fprintf(stderr, "hatch workflows: %s: %v: not judged\n", shown, err)
 			code = exitUsage
@@ -174,7 +159,7 @@ type failure struct {
 }
 
 // judge reads the one workflow in file and answers what it breaks, in line order.
-func judge(file string, allowed, atMain []string) ([]failure, error) {
+func judge(file string, allowed []string) ([]failure, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return nil, err
@@ -197,7 +182,7 @@ func judge(file string, allowed, atMain []string) ([]failure, error) {
 	if broken != nil {
 		return []failure{*broken}, nil
 	}
-	r := &read{lines: strings.Split(string(data), "\n"), allowed: allowed, atMain: atMain, seen: map[visit]bool{}}
+	r := &read{lines: strings.Split(string(data), "\n"), allowed: allowed, seen: map[visit]bool{}}
 	jobs := values(root, "jobs")
 	if len(jobs) == 0 {
 		return nil, errors.New("not a workflow: no jobs")
@@ -229,7 +214,6 @@ func judge(file string, allowed, atMain []string) ([]failure, error) {
 type read struct {
 	lines   []string
 	allowed []string
-	atMain  []string
 	found   []failure
 	seen    map[visit]bool
 }
@@ -380,8 +364,7 @@ func (r *read) job(id string, j *yaml.Node) {
 		}
 	}
 	// Only a job that is nothing but the action: no job-level uses, and one step.
-	report := len(values(j, "uses")) == 0 && len(all) == 1 && len(values(all[0], "uses")) == 1 && nightlyReport.MatchString(values(all[0], "uses")[0].Value) &&
-		(pinned.MatchString(values(all[0], "uses")[0].Value) || r.followed(values(all[0], "uses")[0].Value))
+	report := len(values(j, "uses")) == 0 && len(all) == 1 && len(values(all[0], "uses")) == 1 && nightlyReport.MatchString(values(all[0], "uses")[0].Value)
 	for _, p := range values(j, "permissions") {
 		r.permissions(p, "job "+id+" widens the token: its permissions", report)
 	}
@@ -392,26 +375,18 @@ func (r *read) job(id string, j *yaml.Node) {
 	}
 }
 
-// nightlyReport is birdtable/ci's nightly-report action at a full commit sha or at main: the job that is only that step opens and
+// nightlyReport is birdtable/ci's nightly-report action at a full commit sha: the job that is only that step opens and
 // closes the night's issue and cancels the runs it supersedes, so it may give issues and actions write, and
 // no other scope.
-var nightlyReport = regexp.MustCompile(`^birdtable/ci/actions/nightly-report@([0-9a-fA-F]{40}|main)$`)
+var nightlyReport = regexp.MustCompile(`^birdtable/ci/actions/nightly-report@[0-9a-fA-F]{40}$`)
 
 // pinned is an action or reusable workflow named at a full commit sha.
 var pinned = regexp.MustCompile(`^[^@]+@[0-9a-fA-F]{40}$`)
 
 func (r *read) uses(u *yaml.Node) {
-	if !strings.HasPrefix(u.Value, "./") && !pinned.MatchString(u.Value) && !r.followed(u.Value) {
+	if !strings.HasPrefix(u.Value, "./") && !pinned.MatchString(u.Value) {
 		r.fail(u.Line, "pinned", "uses %q, not a full 40-hex commit sha", u.Value)
 	}
-}
-
-// followed is a use of an --allow-main repository, its root or a path of it, at main.
-func (r *read) followed(uses string) bool {
-	what, ref, _ := strings.Cut(uses, "@")
-	return ref == "main" && slices.ContainsFunc(r.atMain, func(repo string) bool {
-		return what == repo || strings.HasPrefix(what, repo+"/")
-	})
 }
 
 // permissions holds one permissions value to read-only: read-all, or a mapping of read and none. A
