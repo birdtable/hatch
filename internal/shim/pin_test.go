@@ -112,6 +112,14 @@ func TestTheShimRunsAPinThatIsMainsOrAnUpgradeTheCheckSumDatabaseVouchesFor(t *t
 	}
 	const refusal = "pre-push: refused: "
 	good := sums(upper)
+	// asked is the line hatch's own go.mod brings into a pin at the release next, and askedSums its sum lines.
+	const (
+		prev, next = "v0.25.3", "v0.26.0"
+		asked      = "require github.com/power-devops/perfstat v0.0.0-20260805114148-88456608a4f6 // indirect\n"
+		askedSums  = "github.com/power-devops/perfstat v0.0.0-20260805114148-88456608a4f6 h1:jL3a8soXdzuTCcRnKhOmtcsVOObdDTFf4O2B403HPRU=\n" +
+			"github.com/power-devops/perfstat v0.0.0-20260805114148-88456608a4f6/go.mod h1:OmDBASR4679mdNQnz2pUhc2G8CO2JrUAVFDRBDP/hJE=\n"
+	)
+	nextSums := sums(next) + askedSums
 	bad := strings.Replace(good, "h1:", "h1:A", 1)
 
 	// granted are the pins that HATCH_ALLOW_HOOKS=1 passes: a change that is no verified newer release. A replace, a
@@ -167,6 +175,9 @@ func TestTheShimRunsAPinThatIsMainsOrAnUpgradeTheCheckSumDatabaseVouchesFor(t *t
 			return setup(strings.ReplaceAll(mod(upper), "\n", "\r\n"), "a\r\n", mod(upper), "a\n", true)
 		},
 		"a newer release whose sums are the database": func() string { return setup(mod(old), "a\n", mod(upper), good, true) },
+		"a move to the next release with the line hatch asks for": func() string {
+			return setup(mod(prev)+asked, "a\n", mod(next)+asked, nextSums, true)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
