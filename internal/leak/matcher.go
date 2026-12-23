@@ -86,7 +86,8 @@ func newMatcher(classes []class, names bool) (*matcher, error) {
 			flags += "s"
 		}
 		if names {
-			src = listEdges(src)
+			// parseNames has refused every line listEdges does not read.
+			src, _ = listEdges(src)
 		} else {
 			src = jsEdges(src)
 		}
