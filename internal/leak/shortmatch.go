@@ -29,7 +29,8 @@ type pieceAt struct {
 }
 
 // inText says whether the match at piece[from:to], of n characters, stands in a run of leastRun characters. One NUL
-// between two characters of a run joins them and is not counted. A run that reaches an end of the piece where the
+// between two characters of a run joins them and is not counted. Each side is read only as far as the length needs,
+// so a long line full of matches is not walked once for each. A run that reaches an end of the piece where the
 // file goes on cannot be read whole, and the match counts.
 func inText(piece string, from, to, n int, at pieceAt) bool {
 	left, atStart := runBeside(piece, from-1, -1)
@@ -38,9 +39,12 @@ func inText(piece string, from, to, n int, at pieceAt) bool {
 }
 
 // runBeside counts the characters of a run from piece[i] on, step -1 reading back and 1 forward, and says whether
-// the run reached the end of the piece.
+// the run reached the end of the piece. It stops at leastRun.
 func runBeside(piece string, i, step int) (n int, end bool) {
 	for ; i >= 0 && i < len(piece); i += step {
+		if n >= leastRun {
+			return n, false
+		}
 		switch next := i + step; {
 		case inRun(piece[i]):
 			n++
@@ -55,6 +59,8 @@ func runBeside(piece string, i, step int) (n int, end bool) {
 // piece before held whole left out.
 func (m *matcher) counted(c *class, ls *lineState) (int, error) {
 	n := 0
+	// The matches come in order, so the byte offset goes on from the last one: the line is walked once.
+	runes, offset := 0, 0
 	err := c.matches(ls.runesOf(), func(mt *regexp2.Match) error {
 		part := ""
 		if g := mt.GroupByNumber(c.group); g != nil {
@@ -63,10 +69,15 @@ func (m *matcher) counted(c *class, ls *lineState) (int, error) {
 		if allowed, err := c.allows(part); allowed || err != nil {
 			return err
 		}
-		from := byteOffset(ls.line, mt.Index)
-		to := from + byteOffset(ls.line[from:], mt.Length)
+		if mt.Length >= countedLength {
+			n++
+			return nil
+		}
+		offset += byteOffset(ls.line[offset:], mt.Index-runes)
+		runes = mt.Index
+		to := offset + byteOffset(ls.line[offset:], mt.Length)
 		switch {
-		case mt.Length >= countedLength || inText(ls.piece, ls.start+from, ls.start+to, mt.Length, ls.at):
+		case inText(ls.piece, ls.start+offset, ls.start+to, mt.Length, ls.at):
 			n++
 		case ls.start+to > ls.at.seen:
 			m.short++

@@ -196,7 +196,8 @@ func (r *runner) readChange(c change) (reading, error) {
 	}
 	// A binary file the change adds or changes, that no exemption leaves out, is read raw by its blob id and
 	// kept out of the patch, which a binary past its cap would refuse whole. A root commit has no path to leave
-	// out of its patch, so its binary files stay in it, under the cap, which refuses and never passes them unread.
+	// out of its patch, so its binary files stay in it, under the cap, which refuses and never passes them unread. The
+	// names step reads them raw as well (scanChange).
 	if got.raw, err = r.rawBinaries(c, got.ex); err != nil {
 		return got, err
 	}

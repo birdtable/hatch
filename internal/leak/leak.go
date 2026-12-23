@@ -25,9 +25,11 @@
 //	             Each binary file the range adds or changes (git's rule, attributes of the empty tree) is read raw by blob
 //	             id, in the same pieces, under 60 MiB, and kept out of the patch, whose 4 MiB cap a binary would meet; a
 //	             binary past 60 MiB is refused by place and size. A root commit of a first push keeps its binary files
-//	             in the patch, under the cap, which refuses them and never passes them unread
+//	             in the patch, under the cap, which refuses them and never passes them unread; against patterns.json
+//	             they are read there, by line
 //	names        the same reading against the private-names list the --names-list-env variable names, one
-//	             regular expression a line, read without case; a name never prints
+//	             regular expression a line, read without case; a name never prints. A root commit's binary files are
+//	             read raw here, and in a binary file a short match counts only in a run of text (shortmatch.go)
 //	secrets      hatch secrets over the range, with the gitleaks that tools/gitleaks.mod pins and, when the
 //	             base ref holds a root .gitleaks.toml, that file from the base ref as its --config
 //
@@ -752,7 +754,7 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 	if err != nil {
 		return 0, nil, nil, err
 	}
-	// A root commit's binary files stay in its patch, so their lines are told apart here.
+	// A root commit's binary files stay in its patch, so their lines are told apart here, for the patterns' reading.
 	var binary []string
 	var bins []exemption
 	if c.root {

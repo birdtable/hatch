@@ -106,7 +106,8 @@ func (r *runner) readBinaries(classes []class, names bool, bins []exemption, pat
 
 // rawBinaries returns the binary files c adds or changes that ex, the exemptions already leaving files out, does
 // not name: the ones read raw. A root commit has no path to leave out of its patch, so it returns none, and its
-// binary files stay in the patch, under the cap, which refuses them and never passes them unread.
+// binary files stay in the patch, under the cap, which refuses them and never passes them unread. The names step
+// reads them raw as well (scanChange).
 func (r *runner) rawBinaries(c change, ex []exemption) ([]exemption, error) {
 	if c.root {
 		return nil, nil
