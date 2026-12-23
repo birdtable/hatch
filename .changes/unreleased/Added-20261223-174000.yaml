@@ -1,0 +1,3 @@
+kind: Added
+body: '`hatch leak` says which steps did not run when a step ends the run, on a line `not read: names, secrets`, and its `names ok` line says how many entries of the list were used.'
+time: 2026-12-23T17:40:00.000000Z

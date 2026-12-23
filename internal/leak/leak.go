@@ -1,7 +1,7 @@
 // Package leak is the leak tier of a push: what a library's pre-push task runs in place of its tests. It
 // guards what leaves, and tests nothing. It reads the pushed range from HATCH_HOOK_REFS, which hatch hook
-// pre-push gives the task, and runs these steps in order, each printing one line, the first refusal ending
-// the run:
+// pre-push gives the task, and runs these steps in order, each printing one line, the first that does not pass
+// ending the run, which then names the steps after it on a line "not read:". The steps:
 //
 //	exempt       each .hatch-exempt entry the pushed head adds or changes over the base ref's: its blob read raw
 //	             by id with BlobTo, one at a time under 16 MiB, in overlapping pieces against patterns.json and the names list, and its
@@ -149,7 +149,8 @@ const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--se
   --timeout         how long each program run may take (30m by default)
 
 hatch leak runs at a push, from the pre-push task, and reads the pushed refs from HATCH_HOOK_REFS, or, with it unset, checks HEAD against its merge base with --base-ref. It runs the
-exempt, hooks, public-text, names and secrets steps and prints one line for each. A change under hooks/ is
+exempt, hooks, public-text, names and secrets steps and prints one line for each. A step that does not pass ends
+the run, and the steps after it are named on a line "not read:". The names line counts the list's entries. A change under hooks/ is
 refused unless HATCH_ALLOW_HOOKS=1 is set on the push, and then the files it allowed are printed. A hooks
 file whose mode and content equal the base ref's, as last fetched, is left out and named; with a base ref
 that is no commit, a push that lists a hooks file is exit 2. A change also passes without the variable when
@@ -332,15 +333,20 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	for _, s := range spans {
 		r.heads = append(r.heads, s.head)
 	}
-	for _, step := range []struct {
-		name string
-		run  func(*runner, []span, string, string) (int, string)
-	}{{"exempt", (*runner).exemptRead}, {"hooks", (*runner).hooks}, {"public-text", (*runner).publicText}, {"names", (*runner).names}, {"secrets", (*runner).secrets}} {
+	steps := checkSteps()
+	for i, step := range steps {
 		code, line := step.run(r, spans, head, list)
 		if code != exitOK {
 			fmt.Fprintf(stderr, "hatch leak: %s: %s\n", step.name, line)
 			if code == exitRefused {
 				fmt.Fprintf(stdout, "hatch leak: %s refused\n", step.name)
+			}
+			var unread []string
+			for _, later := range steps[i+1:] {
+				unread = append(unread, later.name)
+			}
+			if len(unread) > 0 {
+				return say(stdout, code, "hatch leak: not read: %s\n", strings.Join(unread, ", "))
 			}
 			return code
 		}
@@ -703,7 +709,11 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 		}
 		return exitRefused, line
 	}
-	return exitOK, fmt.Sprintf(", %d files and %d commits%s", nfiles, ncommits, note)
+	entries := ""
+	if r.onNames {
+		entries = fmt.Sprintf(", %d entries", len(classes))
+	}
+	return exitOK, fmt.Sprintf(", %d files and %d commits%s%s", nfiles, ncommits, entries, note)
 }
 
 // tagHits reads each line of an annotated tag object's text, and names a hit by place and line.
@@ -964,6 +974,17 @@ func (r *runner) held(commits []string, line string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// checkStep is one step of the push check.
+type checkStep struct {
+	name string
+	run  func(*runner, []span, string, string) (int, string)
+}
+
+// checkSteps are the steps of the push check, in the order Run runs them.
+func checkSteps() []checkStep {
+	return []checkStep{{"exempt", (*runner).exemptRead}, {"hooks", (*runner).hooks}, {"public-text", (*runner).publicText}, {"names", (*runner).names}, {"secrets", (*runner).secrets}}
 }
 
 // names reads what each range adds against the private-names list the caller's variable names, in the list's
