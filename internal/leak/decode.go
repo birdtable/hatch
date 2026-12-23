@@ -20,18 +20,38 @@ import (
 //
 // In what that pass writes, every backslash directly before a slash is taken away, however many there are, and a line
 // that holds such a pair is read decoded too.
+//
+// A line that holds a repeated mark is read a third time, by the same pass with each such mark read as one: a run of
+// backslashes before a code is one, and so is % with 25 written once or more before two hex digits, and & with amp;
+// once or more before a numbered entity or sol;.
 
 // slashes is a slash with the backslashes directly before it.
 var slashes = regexp.MustCompile(`\\+/`)
 
-// decoded is line as the second reading has it, and whether that reading decodes a code or takes a backslash away.
-func decoded(line string) (string, bool) {
-	if !strings.ContainsAny(line, `%\`) && !strings.Contains(line, "&#") && !strings.Contains(line, "&sol;") {
-		return line, false
+// readings is what the names list reads of line beyond line as it stands: the second reading when line holds a code or
+// a backslash to take away, and the third when line holds a repeated mark.
+func readings(line string) []string {
+	var out []string
+	if text, coded, _ := decode(line, false); coded {
+		out = append(out, text)
+	}
+	// Every repeated mark holds one of these.
+	if strings.Contains(line, `\\`) || strings.Contains(line, "%25") || strings.Contains(line, "&amp;") {
+		if text, _, repeated := decode(line, true); repeated {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+// decode is line in one pass, with a repeated mark read as one when through; whether it decodes a code or takes a
+// backslash away; and whether it read a repeated mark.
+func decode(line string, through bool) (text string, coded, repeated bool) {
+	if !through && !strings.ContainsAny(line, `%\`) && !strings.Contains(line, "&#") && !strings.Contains(line, "&sol;") {
+		return line, false, false
 	}
 	var out strings.Builder
 	var run []byte // the adjacent byte codes not yet written
-	found := false
 	write := func(r rune) {
 		switch r {
 		case '\n', '\r', '\u2028', '\u2029':
@@ -51,25 +71,116 @@ func decoded(line string) (string, bool) {
 		run = run[:0]
 	}
 	for i := 0; i < len(line); {
-		if b, n := byteCode(line[i:]); n > 0 {
-			run, found, i = append(run, b), true, i+n
-			continue
+		p := nextPiece(line[i:], through)
+		switch p.kind {
+		case aByte:
+			run = append(run, p.b)
+		case aRune:
+			flush()
+			write(p.r)
+		case asItStands:
+			flush()
+			out.WriteString(line[i : i+p.n])
 		}
-		flush()
-		if r, n := runeCode(line[i:]); n > 0 {
-			write(r)
-			found, i = true, i+n
-			continue
-		}
-		out.WriteByte(line[i])
-		i++
+		coded = coded || p.kind != asItStands
+		repeated = repeated || p.repeated
+		i += p.n
 	}
 	flush()
-	text := out.String()
+	text = out.String()
 	if strings.Contains(text, `\/`) {
-		text, found = slashes.ReplaceAllLiteralString(text, "/"), true
+		text, coded = slashes.ReplaceAllLiteralString(text, "/"), true
 	}
-	return text, found
+	return text, coded, repeated
+}
+
+// piece is what the pass reads next: n bytes of the line, which are a byte's code, a character's, or text that stays.
+type piece struct {
+	kind     int
+	n        int
+	b        byte
+	r        rune
+	repeated bool // whether it was read through a repeated mark
+}
+
+const (
+	asItStands = iota
+	aByte
+	aRune
+)
+
+// nextPiece is the piece that starts s, with a repeated mark read as one when through.
+func nextPiece(s string, through bool) piece {
+	skip := 0 // the backslashes before the one that starts a code
+	if through {
+		if b, n := percent25(s); n > 0 {
+			return piece{kind: aByte, n: n, b: b, repeated: true}
+		}
+		if r, n := ampersand(s); n > 0 {
+			return piece{kind: aRune, n: n, r: r, repeated: true}
+		}
+		// Only the last backslash of a run can start a code. When it starts none, the whole run stays, and is not
+		// read again from its second backslash.
+		skip = max(backslashes(s)-1, 0)
+	}
+	code := s[skip:]
+	if b, n := byteCode(code); n > 0 {
+		return piece{kind: aByte, n: skip + n, b: b, repeated: skip > 0}
+	}
+	if r, n := runeCode(code, through); n > 0 {
+		// A surrogate pair longer than its two codes has a run before its second.
+		longPair := strings.HasPrefix(code, `\u`) && !strings.HasPrefix(code, `\u{`) && n > len(`\uHHHH\uHHHH`)
+		return piece{kind: aRune, n: skip + n, r: r, repeated: skip > 0 || longPair}
+	}
+	return piece{kind: asItStands, n: skip + 1}
+}
+
+// backslashes is the length of the run of backslashes that starts s.
+func backslashes(s string) int {
+	return len(s) - len(strings.TrimLeft(s, `\`))
+}
+
+// percent25 is the byte of the %, 25 once or more and two hex digits that start s, and their length, 0 when s does not
+// start so.
+func percent25(s string) (byte, int) {
+	if !strings.HasPrefix(s, "%25") {
+		return 0, 0
+	}
+	// Each 25 is passed over while the two bytes after it are another 25 with two hex digits after that.
+	for i := 1; ; i += 2 {
+		if len(s) < i+4 || s[i:i+2] != "25" {
+			return 0, 0
+		}
+		b, err := hex.DecodeString(s[i+2 : i+4])
+		if err != nil {
+			return 0, 0
+		}
+		if len(s) >= i+6 && s[i+2:i+4] == "25" {
+			if _, ok := hexOf(s[i+4 : i+6]); ok {
+				continue
+			}
+		}
+		return b[0], i + 4
+	}
+}
+
+// ampersand is the character of the &, amp; once or more and numbered entity or sol; that start s, and their length, 0
+// when s does not start so.
+func ampersand(s string) (rune, int) {
+	if !strings.HasPrefix(s, "&") {
+		return 0, 0
+	}
+	n := 1
+	for strings.HasPrefix(s[n:], "amp;") {
+		n += len("amp;")
+	}
+	if n == 1 {
+		return 0, 0
+	}
+	if r, m := entity(s[n:]); m > 0 {
+		return r, n + m
+	}
+	return 0, 0
 }
 
 // byteCode is the byte the code that starts s stands for, and the code's length, 0 when s starts none.
@@ -101,28 +212,40 @@ func byteCode(s string) (byte, int) {
 }
 
 // runeCode is the character the code that starts s stands for, and the code's length, 0 when s starts none.
-func runeCode(s string) (rune, int) {
+func runeCode(s string, through bool) (rune, int) {
 	switch {
-	case strings.HasPrefix(s, "&sol;"):
-		return '/', len("&sol;")
+	case strings.HasPrefix(s, "&"):
+		if r, n := entity(s[1:]); n > 0 {
+			return r, n + 1
+		}
 	case strings.HasPrefix(s, `\u{`):
 		return closed(s, 3, 16, '}')
 	case strings.HasPrefix(s, `\u`):
-		return unit(s)
+		return unit(s, through)
 	case strings.HasPrefix(s, `\U`) && len(s) >= 10:
 		if v, ok := hexOf(s[2:10]); ok && utf8.ValidRune(v) {
 			return v, 10
 		}
-	case strings.HasPrefix(s, "&#x"), strings.HasPrefix(s, "&#X"):
-		return closed(s, 3, 16, ';')
-	case strings.HasPrefix(s, "&#"):
-		return closed(s, 2, 10, ';')
 	}
 	return 0, 0
 }
 
-// unit reads the \uHHHH that starts s, or the two of a high and a low surrogate.
-func unit(s string) (rune, int) {
+// entity is the character of the numbered entity or sol; that s, the text after an &, starts, and its length there.
+func entity(s string) (rune, int) {
+	switch {
+	case strings.HasPrefix(s, "sol;"):
+		return '/', len("sol;")
+	case strings.HasPrefix(s, "#x"), strings.HasPrefix(s, "#X"):
+		return closed(s, 2, 16, ';')
+	case strings.HasPrefix(s, "#"):
+		return closed(s, 1, 10, ';')
+	}
+	return 0, 0
+}
+
+// unit reads the \uHHHH that starts s, or the two of a high and a low surrogate; when through, the second may follow
+// a run of backslashes.
+func unit(s string, through bool) (rune, int) {
 	if len(s) < 6 {
 		return 0, 0
 	}
@@ -133,10 +256,16 @@ func unit(s string) (rune, int) {
 	if !utf16.IsSurrogate(v) {
 		return v, 6
 	}
-	if len(s) >= 12 && s[6:8] == `\u` {
-		if low, ok := hexOf(s[8:12]); ok {
+	next := 6 // where the second half's \u starts
+	if through {
+		if n := backslashes(s[next:]); n > 1 {
+			next += n - 1
+		}
+	}
+	if len(s) >= next+6 && s[next:next+2] == `\u` {
+		if low, ok := hexOf(s[next+2 : next+6]); ok {
 			if r := utf16.DecodeRune(v, low); r != utf8.RuneError {
-				return r, 12
+				return r, next + 6
 			}
 		}
 	}
