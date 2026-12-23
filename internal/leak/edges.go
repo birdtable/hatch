@@ -55,7 +55,8 @@ func jsEdges(src string) string {
 // capital I and the Kelvin sign, which are no word characters.
 //
 // unread is why a line is not read at all, with a ^ or without, in words that hold nothing of the line: an escaped
-// letter that is not one of readEscape, a flag, a [ inside a set, or a ] first in one. ok is false for a line that
+// letter that is not one of readEscape, a flag, a [ inside a set, a ] first in one, or a set that the engines that
+// read the list do not read alike. ok is false for a line that
 // has a ^ or a $ and also: one of them in a negative lookaround, an atomic group or a conditional; or a part that
 // reads a group elsewhere (a back reference, a conditional, a balancing group).
 func listEdges(src string) (expr, unread string, ok bool) {
@@ -72,6 +73,7 @@ const (
 	unreadFlag   = "sets a flag, which this check does not read"
 	unreadOpen   = `has a [ in a set that is not written \[`
 	unreadClose  = `has a ] first in a set that is not written \]`
+	unreadSet    = `has a set with \w or \W beside what is not read with them, or with \- at an end of a range`
 )
 
 var (
@@ -126,7 +128,11 @@ func (l *listLine) openSet(rest string) int {
 	if strings.HasPrefix(rest, "[]") || strings.HasPrefix(rest, "[^]") {
 		l.refuse(unreadClose)
 	}
-	if readSet(rest[1:]).withCase() {
+	set := readSet(rest[1:])
+	if set.mixed() || set.dashEnd {
+		l.refuse(unreadSet)
+	}
+	if set.withCase() {
 		l.out.WriteString("(?-i:")
 		l.cased = true
 	}
@@ -213,18 +219,25 @@ type setHolds struct {
 	word, notWord bool // \w, \W
 	letter        bool // a letter, alone or in a range
 	wide          bool // a character outside ASCII
+	dashEnd       bool // an escaped - at an end of a range
+}
+
+// mixed is whether \w or \W stands beside what reads differently with it: \w beside a character outside ASCII, and
+// \W beside a letter or beside \w.
+func (s setHolds) mixed() bool {
+	return s.word && (s.wide || s.notWord) || s.notWord && s.letter
 }
 
 // withCase is whether the set is read with case: it holds \w or \W, and nothing that reading would change.
 func (s setHolds) withCase() bool {
-	mixed := s.word && (s.wide || s.notWord) || s.notWord && s.letter
-	return (s.word || s.notWord) && !mixed
+	return (s.word || s.notWord) && !s.mixed()
 }
 
 // readSet reads a set from after its [ to its ].
 func readSet(body string) (s setHolds) {
 	body = strings.TrimPrefix(body, "^")
 	for body != "" && body[0] != ']' {
+		dash := strings.HasPrefix(body, `\-`)
 		lo, class, n := setMember(body)
 		body = body[n:]
 		if class != 0 {
@@ -235,6 +248,7 @@ func readSet(body string) (s setHolds) {
 		hi := lo
 		if len(body) > 1 && body[0] == '-' && body[1] != ']' {
 			if r, c, k := setMember(body[1:]); c == 0 {
+				s.dashEnd = s.dashEnd || dash || strings.HasPrefix(body[1:], `\-`)
 				hi, body = r, body[1+k:]
 			}
 		}

@@ -94,5 +94,15 @@
   {"entry":"[]quill","refused":true},
   {"entry":"[^]quill","refused":true},
   {"entry":"[\\]x]quill","found":["]quill"],"not":[]},
-  {"entry":"[^\\]x]quill","found":["aquill"],"not":[]}
+  {"entry":"[^\\]x]quill","found":["aquill"],"not":[]},
+  {"entry":"[\\wé]quill","refused":true},
+  {"entry":"[^\\w\\u00e9]quill","refused":true},
+  {"entry":"[\\Wq]uill","refused":true},
+  {"entry":"[^\\Wq]uill","refused":true},
+  {"entry":"[\\w\\W]quill","refused":true},
+  {"entry":"[\\--z]quill","refused":true},
+  {"entry":"[+-\\-]quill","refused":true},
+  {"entry":"[\\w\\-]quill","found":["-quill"],"not":[]},
+  {"entry":"[\\w.-]quill","found":[".quill"],"not":[]},
+  {"entry":"[\\W_]quill","found":["_quill"],"not":[]}
 ]

@@ -86,6 +86,7 @@ func TestARefusedLineSaysItsKind(t *testing.T) {
 		`(?i)quill`:   unreadFlag,
 		`[[]quill`:    unreadOpen,
 		`[]x]quill`:   unreadClose,
+		`[\w\W]quill`: unreadSet,
 		`quill(?!$)`:  "has an anchor this check cannot read",
 		`(?-i:\p)$`:   unreadFlag,
 		`^quill(zork`: "is not a regular expression this check can read",
