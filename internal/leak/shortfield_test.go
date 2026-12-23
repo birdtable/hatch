@@ -63,7 +63,7 @@ func TestAShortNameOfABinaryIsCountedByItsFieldAndItsMarker(t *testing.T) {
 	code, out, errb := stepped(t, dir, []string{"names"}, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, short))
 	all := out + errb
 	if code != 1 {
-		t.Fatalf("exit %d\nout %s\nerr %s", code, out, errb)
+		t.Errorf("exit %d, want 1", code)
 	}
 	for row := range counted {
 		if !strings.Contains(errb, "commit "+head+", art/"+row+".bin, piece 1 of ") {
