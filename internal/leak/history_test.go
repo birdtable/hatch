@@ -108,8 +108,8 @@ func TestACleanHistoryIsNamesOk(t *testing.T) {
 	apply(t, dir, "more", map[string]*string{"b.txt": new("b\n")})
 	git(t, dir, "tag", "-a", "-m", "a release", "v1")
 
-	code, out, errb := overHistory(t, dir, madeUp+"\n", history("v1"))
-	want := "hatch leak: names ok, 2 commits, 2 files and 1 tags; " + notPush + "\n"
+	code, out, errb := overHistory(t, dir, "# two entries\n"+madeUp+"\n\nqzv\n", history("v1"))
+	want := "hatch leak: names ok, 2 commits, 2 files and 1 tags, 2 entries; " + notPush + "\n"
 	if code != exitOK || !strings.HasSuffix(out, want) || errb != "" {
 		t.Errorf("exit %d, want %d and a last line %q\nout %s\nerr %s", code, exitOK, want, out, errb)
 	}

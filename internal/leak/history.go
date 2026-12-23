@@ -120,7 +120,7 @@ func (r *runner) namesHistory(dir, listVar, rev string) (code int) {
 	if problem != "" {
 		return fail(problem)
 	}
-	return r.sayHistory(got)
+	return r.sayHistory(got, len(classes))
 }
 
 // cutHistory is why this clone's history is not all there as the commits hold it, or "".
@@ -312,7 +312,7 @@ func tagged(text map[string]string, id string) (kind, target string, err error) 
 }
 
 // sayHistory prints what a run found and returns its exit code.
-func (r *runner) sayHistory(got historyRead) int {
+func (r *runner) sayHistory(got historyRead, entries int) int {
 	note := r.shortNote()
 	if got.noCommit > 0 {
 		note += fmt.Sprintf("; annotated tags that name no commit, not read: %d", got.noCommit)
@@ -328,8 +328,8 @@ func (r *runner) sayHistory(got historyRead) int {
 		}
 		return say(r.stdout, exitRefused, "hatch leak: names refused; %s\n", notPush)
 	}
-	return say(r.stdout, exitOK, "hatch leak: names ok, %d commits, %d files and %d tags%s; %s\n",
-		got.commits, got.files, got.tags, note, notPush)
+	return say(r.stdout, exitOK, "hatch leak: names ok, %d commits, %d files and %d tags, %d entries%s; %s\n",
+		got.commits, got.files, got.tags, entries, note, notPush)
 }
 
 // say writes one line of a --names-history run and returns code, or exitError when it cannot be written: a result
