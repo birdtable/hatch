@@ -67,6 +67,16 @@ func readFailed(err error) string {
 	return notWhole
 }
 
+// inWords is err for a message of the push check: it says readFailed's fixed words, as git's own text can quote a path
+// or a line, and errors.Is finds err through it.
+func inWords(err error) error { return worded{err} }
+
+type worded struct{ err error }
+
+func (w worded) Error() string { return readFailed(w.err) }
+
+func (w worded) Unwrap() error { return w.err }
+
 // namesHistory runs --names-history in dir and returns its exit code.
 func (r *runner) namesHistory(dir, listVar, rev string) (code int) {
 	fail := func(line string) int {

@@ -293,7 +293,7 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	r.capMB = capMB
 	r.dir, r.gitleaksPath = dir, gitleaksPath
 	if r.top, err = r.git.Top(ctx, dir); err != nil {
-		return fail("the work tree's top cannot be read: %v", gitrun.Bare(err))
+		return fail("the work tree's top cannot be read: %v", inWords(err))
 	}
 	if warm {
 		_, err := r.git.Commit(ctx, r.top, baseRef)
@@ -318,7 +318,7 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 		// --base-ref, the same as a new ref's. A range that cannot be resolved is exit 2 in spans.
 		head, err := r.git.Commit(ctx, r.top, "HEAD")
 		if err != nil {
-			return fail("%s is not set and HEAD is no commit: %v", RefsVar, gitrun.Bare(err))
+			return fail("%s is not set and HEAD is no commit: %v", RefsVar, inWords(err))
 		}
 		refs = head + ":" + strings.Repeat("0", 40)
 		unnamed = true
@@ -386,7 +386,7 @@ func allNew(refs string) bool {
 func (r *runner) spans(refs, baseRef string, unnamed bool) ([]span, string, error) {
 	head, err := r.git.Commit(r.ctx, r.top, "HEAD")
 	if err != nil {
-		return nil, "", fmt.Errorf("HEAD is no commit: %v", gitrun.Bare(err))
+		return nil, "", fmt.Errorf("HEAD is no commit: %w", inWords(err))
 	}
 	empty := ""
 	if allNew(refs) {
@@ -439,7 +439,7 @@ func (r *runner) spans(refs, baseRef string, unnamed bool) ([]span, string, erro
 		} else if strings.Trim(remote, "0") == "" {
 			mb, err := r.git.MergeBase(r.ctx, r.top, l, baseRef)
 			if err != nil {
-				return nil, "", fmt.Errorf("a new ref has no merge base with %s, so its range is unknown: %v", baseRef, gitrun.Bare(err))
+				return nil, "", fmt.Errorf("a new ref has no merge base with %s, so its range is unknown: %w", baseRef, inWords(err))
 			}
 			base = mb
 		} else if _, err := r.git.Commit(r.ctx, r.top, remote); err != nil {
@@ -580,7 +580,7 @@ func (r *runner) shimmed(spans []span) (string, error) {
 		}
 		text, err := r.git.Blob(r.ctx, r.top, oid)
 		if err != nil {
-			return "", fmt.Errorf("the pushed %s cannot be read: %v", shim.Path, gitrun.Bare(err))
+			return "", fmt.Errorf("the pushed %s cannot be read: %w", shim.Path, inWords(err))
 		}
 		if text != shim.Text {
 			return "", nil
@@ -596,7 +596,7 @@ func (r *runner) shimmed(spans []span) (string, error) {
 		}
 		body, err := r.git.Blob(r.ctx, r.top, oid)
 		if err != nil {
-			return "", fmt.Errorf("the pushed %s cannot be read: %v", shim.PinPath, gitrun.Bare(err))
+			return "", fmt.Errorf("the pushed %s cannot be read: %w", shim.PinPath, inWords(err))
 		}
 		version, err := shim.CheckPin([]byte(body))
 		if err != nil {
@@ -691,7 +691,7 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 		}
 		entries, err := r.git.R.Log(r.ctx, r.top, base, s.head)
 		if err != nil {
-			return exitError, fmt.Sprintf("the range's commits cannot be read: %v", gitrun.Bare(err))
+			return exitError, fmt.Sprintf("the range's commits cannot be read: %v", inWords(err))
 		}
 		hits, err := r.commitHits(classes, entries)
 		if err != nil {
@@ -944,7 +944,7 @@ func (r *runner) fileAt(rev, path string) (string, error) {
 	}
 	text, err := r.git.Blob(r.ctx, r.top, id)
 	if err != nil {
-		return "", fmt.Errorf("its blob: %w", gitrun.Bare(err))
+		return "", fmt.Errorf("its blob: %w", inWords(err))
 	}
 	return text, nil
 }
@@ -963,7 +963,7 @@ func (r *runner) held(commits []string, line string) (bool, error) {
 		res, err := r.git.RunInput(r.ctx, r.top, strings.NewReader(pattern),
 			"grep", "-q", "-a", "-G", "--no-textconv", "--no-recurse-submodules", "-f", "-", commit)
 		if err != nil {
-			return false, fmt.Errorf("git grep: %w", gitrun.Bare(err))
+			return false, fmt.Errorf("git grep: %w", inWords(err))
 		}
 		switch res.Code {
 		case 0:
@@ -1218,14 +1218,14 @@ func (r *runner) tagTexts(obj string) ([]string, error) {
 	for range 16 {
 		kind, err := r.git.Kind(r.ctx, r.top, obj)
 		if err != nil {
-			return nil, fmt.Errorf("a pushed object cannot be read: %v", gitrun.Bare(err))
+			return nil, fmt.Errorf("a pushed object cannot be read: %w", inWords(err))
 		}
 		if kind != "tag" {
 			return texts, nil
 		}
 		text, err := r.git.Tag(r.ctx, r.top, obj)
 		if err != nil {
-			return nil, fmt.Errorf("a pushed tag cannot be read: %v", gitrun.Bare(err))
+			return nil, fmt.Errorf("a pushed tag cannot be read: %w", inWords(err))
 		}
 		texts = append(texts, text)
 		first, _, _ := strings.Cut(text, "\n")

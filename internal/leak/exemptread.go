@@ -11,8 +11,6 @@ import (
 	"hash"
 	"io"
 	"slices"
-
-	"github.com/birdtable/hatch/internal/gitrun"
 )
 
 // The bound on the read of a pushed entry's blob.
@@ -63,7 +61,7 @@ func (r *runner) exemptRead(_ []span, head, _ string) (int, string) {
 	}
 	text, err := r.git.Blob(r.ctx, r.top, id)
 	if err != nil {
-		return exitError, fmt.Sprintf("the pushed %s cannot be read: %v", exemptFile, gitrun.Bare(err))
+		return exitError, fmt.Sprintf("the pushed %s cannot be read: %v", exemptFile, inWords(err))
 	}
 	if _, err := parseExemptions(text, idLen); err != nil {
 		return exitRefused, fmt.Sprintf("the pushed %s is refused, as it would be as the base ref's, and every push after it: %v", exemptFile, err)
@@ -98,7 +96,7 @@ type blobRead struct {
 func (r *runner) readBlob(ctx context.Context, e exemption, idLen int, ms []*matcher, place, sized string) (blobRead, error) {
 	size, err := r.git.Size(ctx, r.top, e.blob)
 	if err != nil {
-		return blobRead{}, fmt.Errorf("%s: the size of its blob cannot be read: %v", place, gitrun.Bare(err))
+		return blobRead{}, fmt.Errorf("%s: the size of its blob cannot be read: %w", place, inWords(err))
 	}
 	if size > binaryCap {
 		return blobRead{}, ownWords(fmt.Sprintf("%s: its blob is %d bytes, past the %d MiB a read of it may take, so it was not read", sized, size, binaryCap>>20))
@@ -114,7 +112,7 @@ func (r *runner) readBlob(ctx context.Context, e exemption, idLen int, ms []*mat
 	if err != nil {
 		_ = pr.CloseWithError(err)
 		if berr := <-done; berr != nil {
-			return blobRead{}, fmt.Errorf("%s: its blob cannot be read whole: %w", place, gitrun.Bare(berr))
+			return blobRead{}, fmt.Errorf("%s: its blob cannot be read whole: %w", place, inWords(berr))
 		}
 		return blobRead{}, fmt.Errorf("%s: %v", place, err)
 	}
@@ -125,7 +123,7 @@ func (r *runner) readBlob(ctx context.Context, e exemption, idLen int, ms []*mat
 		if berr == nil {
 			berr = cerr
 		}
-		return blobRead{}, fmt.Errorf("%s: its blob cannot be read whole: %v", place, gitrun.Bare(berr))
+		return blobRead{}, fmt.Errorf("%s: its blob cannot be read whole: %w", place, inWords(berr))
 	}
 	return rd, nil
 }
