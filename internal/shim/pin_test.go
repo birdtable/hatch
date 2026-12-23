@@ -120,6 +120,14 @@ func TestTheShimRunsAPinThatIsMainsOrAnUpgradeTheCheckSumDatabaseVouchesFor(t *t
 			"github.com/power-devops/perfstat v0.0.0-20260805114148-88456608a4f6/go.mod h1:OmDBASR4679mdNQnz2pUhc2G8CO2JrUAVFDRBDP/hJE=\n"
 	)
 	nextSums := sums(next) + askedSums
+	// other is perfstat at a pseudo-version hatch does not ask for, unasked a module hatch does not ask for at all.
+	const (
+		other   = "require github.com/power-devops/perfstat v0.0.0-20260101000000-abcdefabcdef // indirect\n"
+		unasked = "require example.com/unasked v0.0.0-20260101000000-abcdefabcdef\n"
+	)
+	// block is a one-line require written as a block, and crlf the same lines with a CR at each one's end.
+	block := func(line string) string { return "require (\n\t" + strings.TrimPrefix(line, "require ") + ")\n" }
+	crlf := func(text string) string { return strings.ReplaceAll(text, "\n", "\r\n") }
 	bad := strings.Replace(good, "h1:", "h1:A", 1)
 
 	// granted are the pins that HATCH_ALLOW_HOOKS=1 passes: a change that is no verified newer release. A replace, a
@@ -129,27 +137,51 @@ func TestTheShimRunsAPinThatIsMainsOrAnUpgradeTheCheckSumDatabaseVouchesFor(t *t
 		"the same, with GONOSUMDB set": true, "the same, with GOFLAGS=-insecure": true,
 		"an exclude above an older require": true, "a toolchain line": true, "hatch required twice": true,
 		"a first push, with no origin/main": true, "a main that holds no pin": true,
+		"main's pin but for a CR in a line": true, "main's sum but for a CR in a line": true, "hatch required twice, one with a CR": true,
 	}
-	for name, c := range map[string]struct {
+	type row = struct {
 		mainPin, mainSum, pin, sum string
 		withMain                   bool
 		extra                      string
 		want                       string
-	}{
-		"a pin older than main's":           {mod(upper), "a\n", mod(old), "a\n", true, "", "not newer than origin/main's"},
-		"a sum changed from main's":         {mod(upper), "a\n", mod(upper), "b\n", true, "", "not newer than origin/main's"},
-		"a pseudo-version":                  {mod(old), "a\n", mod("v0.19.4-0.20261201000000-abcdefabcdef"), "a\n", true, "", "release"},
-		"a prerelease":                      {mod(old), "a\n", mod("v0.19.4-rc1"), "a\n", true, "", "release"},
-		"a replace":                         {mod(old), "a\n", mod(upper) + "replace github.com/birdtable/hatch => ../h\n", "a\n", true, "", "replace"},
-		"a sum altered for a newer version": {mod(old), "a\n", mod(upper), bad, true, "", "checksum the public database gives"},
-		"the same, with GONOSUMDB set":      {mod(old), "a\n", mod(upper), bad, true, "GONOSUMDB=*", "checksum the public database gives"},
-		"the same, with GOFLAGS=-insecure":  {mod(old), "a\n", mod(upper), bad, true, "GOFLAGS=-insecure", "checksum the public database gives"},
-		"an exclude above an older require": {mod(upper), "a\n", "exclude github.com/birdtable/hatch v0.19.5\n" + mod(old), "a\n", true, "", "directive"},
-		"a toolchain line":                  {mod(old), "a\n", mod(upper) + "toolchain go1.99.0\n", "a\n", true, "", "directive"},
-		"hatch required twice":              {mod(old), "a\n", mod(upper) + "require github.com/birdtable/hatch " + old + "\n", "a\n", true, "", "more than once"},
-		"a first push, with no origin/main": {mod(upper), "a\n", mod(upper), "a\n", false, "", "origin/main"},
-		"a main that holds no pin":          {"", "", mod(upper), "a\n", true, "", "origin/main"},
+	}
+	refused := map[string]row{
+		"a pin older than main's":             {mod(upper), "a\n", mod(old), "a\n", true, "", "not newer than origin/main's"},
+		"a sum changed from main's":           {mod(upper), "a\n", mod(upper), "b\n", true, "", "not newer than origin/main's"},
+		"a pseudo-version":                    {mod(old), "a\n", mod("v0.19.4-0.20261201000000-abcdefabcdef"), "a\n", true, "", "release"},
+		"a prerelease":                        {mod(old), "a\n", mod("v0.19.4-rc1"), "a\n", true, "", "release"},
+		"a replace":                           {mod(old), "a\n", mod(upper) + "replace github.com/birdtable/hatch => ../h\n", "a\n", true, "", "replace"},
+		"a sum altered for a newer version":   {mod(old), "a\n", mod(upper), bad, true, "", "checksum the public database gives"},
+		"the same, with GONOSUMDB set":        {mod(old), "a\n", mod(upper), bad, true, "GONOSUMDB=*", "checksum the public database gives"},
+		"the same, with GOFLAGS=-insecure":    {mod(old), "a\n", mod(upper), bad, true, "GOFLAGS=-insecure", "checksum the public database gives"},
+		"an exclude above an older require":   {mod(upper), "a\n", "exclude github.com/birdtable/hatch v0.19.5\n" + mod(old), "a\n", true, "", "directive"},
+		"a toolchain line":                    {mod(old), "a\n", mod(upper) + "toolchain go1.99.0\n", "a\n", true, "", "directive"},
+		"hatch required twice":                {mod(old), "a\n", mod(upper) + "require github.com/birdtable/hatch " + old + "\n", "a\n", true, "", "more than once"},
+		"a first push, with no origin/main":   {mod(upper), "a\n", mod(upper), "a\n", false, "", "origin/main"},
+		"a main that holds no pin":            {"", "", mod(upper), "a\n", true, "", "origin/main"},
+		"main's pin but for a CR in a line":   {mod(upper), "a\n", strings.Replace(mod(upper), "require ", "require\r", 1), "a\n", true, "", "not newer than origin/main's"},
+		"main's sum but for a CR in a line":   {mod(upper), "ab\n", mod(upper), "a\rb\n", true, "", "not newer than origin/main's"},
+		"hatch required twice, one with a CR": {mod(old), "a\n", mod(upper) + "require github.com/birdtable/hatch\r" + old + "\n", "a\n", true, "", "more than once"},
+	}
+	// Each of these is a newer release with the database's sums, beside one line whose version has a suffix and is not
+	// what that release asks for. They are no verified upgrade, so the person's grant passes them.
+	for name, line := range map[string]string{
+		"perfstat at another pseudo-version":       other,
+		"the same, with a CR at the line's end":    crlf(other),
+		"the same, in a block with CRs":            crlf(block(other)),
+		"a module hatch does not ask for":          unasked,
+		"that one, with a CR at the line's end":    crlf(unasked),
+		"that one, in a block with CRs":            crlf(block(unasked)),
+		"a CR between the path and the version":    strings.Replace(unasked, " v0", "\rv0", 1),
+		"the version asked for, of another module": strings.Replace(asked, "github.com/power-devops/", "example.com/", 1),
+		"a third party's pre-release":              "require example.com/unasked v1.0.0-rc.1\n",
+		"a third party's build suffix":             "require example.com/unasked v2.0.0+incompatible\n",
+		"one asked for beside one that is not":     asked + unasked,
 	} {
+		refused[name] = row{mod(prev) + asked, "a\n", mod(next) + line, nextSums, true, "", "does not require of that module"}
+		granted[name] = true
+	}
+	for name, c := range refused {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			code, out := shim(setup(c.mainPin, c.mainSum, c.pin, c.sum, c.withMain), c.extra)
@@ -177,6 +209,12 @@ func TestTheShimRunsAPinThatIsMainsOrAnUpgradeTheCheckSumDatabaseVouchesFor(t *t
 		"a newer release whose sums are the database": func() string { return setup(mod(old), "a\n", mod(upper), good, true) },
 		"a move to the next release with the line hatch asks for": func() string {
 			return setup(mod(prev)+asked, "a\n", mod(next)+asked, nextSums, true)
+		},
+		"the same, where that line differs from main's": func() string {
+			return setup(mod(prev)+other, "a\n", mod(next)+asked, nextSums, true)
+		},
+		"the same in a block, with CRs": func() string {
+			return setup(mod(prev)+asked, "a\n", crlf(mod(next)+block(asked)), crlf(nextSums), true)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

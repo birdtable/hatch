@@ -8,8 +8,11 @@
 // hatch leak.
 // It then refuses a tools/hatch.mod or tools/hatch.sum that is not origin/main's, so a branch never picks its own
 // check (so does a push with no origin/main, or a main with no pin). A pin or sum that differs passes only as an
-// upgrade: no replace, every version a plain release, no directive but module, go, require and tool, hatch named once, hatch newer than main's, and its two sum lines the ones the public
-// checksum database gives, asked with the person's own GONOSUMDB and the like cleared. HATCH_ALLOW_HOOKS=1, the person's own grant, passes a pin that is no verified upgrade (not a replace, a vendor folder or a version that is no release).
+// upgrade: no replace, no directive but module, go, require and tool, hatch named once, hatch newer than main's, its two
+// sum lines the ones the public checksum database gives (asked with the person's own GONOSUMDB and the like cleared), and
+// every version a plain release or, for one with a suffix such as a pseudo-version, the version the new hatch's own go.mod
+// requires of that same module. HATCH_ALLOW_HOOKS=1, the person's own grant, passes a pin that is no verified upgrade
+// (not a replace, a vendor folder or a github.com/birdtable module at a version that is no release).
 //
 // Built on: the standard library, and golang.org/x/mod's modfile, module and semver.
 // Adds: the shim's text and its SHA-256, and what a pin of hatch must be for the shim to be trusted.
@@ -35,7 +38,7 @@ var Text string
 
 const (
 	// SHA256 is the SHA-256 of Text, in hex, as a release's notes give it.
-	SHA256 = "9258cc124e4bb5abf5dd28d10925f25bb0302cc7cb8420966b664fdc786abebf"
+	SHA256 = "f1663c4c0b7bbb8d00ace7fe6a45a9b8fbbdcf0aaefe8bddc07e1079e81f40cd"
 	// Path is where a library commits the shim, from the top of its tree, and Mode the mode it is committed with.
 	Path = "hooks/pre-push"
 	Mode = "100755"
