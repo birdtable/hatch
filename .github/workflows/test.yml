@@ -31,6 +31,9 @@ jobs:
       draft: full
       proof-from-label: true
       task: ci
+      # internal/leak under race on Linux took 460 s in its slowest run before its tests were cut. With 15,
+      # go-lib gives the job 15 + 5 minutes and stops go test itself at 18, with the package's name.
+      test-timeout: 15m
       # Fetches the modules the API gate's tools need before a test part starts: the gate's test runs offline.
       prepare: .github/ci/prepare.sh
       race: 'off'
