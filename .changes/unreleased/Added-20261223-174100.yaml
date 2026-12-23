@@ -1,0 +1,3 @@
+kind: Added
+body: '`hatch leak` reads a line of text at the names step a second time with its codes decoded (percent, backslash and HTML number forms, and `&sol;`), one level, with every backslash directly before a slash taken away, and finds a listed name in either reading. A binary file is read as it stands.'
+time: 2026-12-23T17:41:00.000000Z
