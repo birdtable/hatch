@@ -25,6 +25,10 @@ const hitsListed = 1000
 // notPush is what every --names-history run says of itself.
 const notPush = "this is no push check: hooks, public-text and secrets did not run"
 
+// notWhole is why a read failed, where no narrower words say it.
+const notWhole = "it could not be read whole (an object the clone does not hold, a commit git cannot give as " +
+	"stored, or a read or a pattern past its cap or time)"
+
 // tooBig is a binary file past binaryCap: its text is this package's own, a place and a size, and git's none.
 type tooBig string
 
@@ -60,8 +64,7 @@ func readFailed(err error) string {
 	case errors.Is(err, gg.ErrDeadline), errors.Is(err, context.DeadlineExceeded):
 		return "it did not end in time"
 	}
-	return "it could not be read whole (an object the clone does not hold, a commit git cannot give as stored, " +
-		"or a read or a pattern past its cap or time)"
+	return notWhole
 }
 
 // namesHistory runs --names-history in dir and returns its exit code.

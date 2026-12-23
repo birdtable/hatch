@@ -226,6 +226,12 @@ func TestAHistoryThatIsNotAllThereIsExit2(t *testing.T) {
 			if code != exitError || strings.Contains(out, "names ok") {
 				t.Errorf("exit %d, want %d\nout %s\nerr %s", code, exitError, out, errb)
 			}
+			// One line, ending in words of this check's own.
+			fixed := strings.HasSuffix(errb, notWhole+"\n") || strings.HasSuffix(errb, "not all here\n") ||
+				strings.HasSuffix(errb, "not the commits' own\n")
+			if !fixed || strings.Count(errb, "\n") != 1 {
+				t.Errorf("err %q, want one line of fixed words", errb)
+			}
 			for _, never := range []string{madeUp, "fatal:", "error:"} {
 				if strings.Contains(out+errb, never) {
 					t.Errorf("the output holds %q\nout %s\nerr %s", never, out, errb)
