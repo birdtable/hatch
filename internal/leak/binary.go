@@ -85,6 +85,7 @@ func (r *runner) readBinaries(classes []class, names bool, bins []exemption, pat
 		place = where + place
 		// A failed read names the file by its number alone. The size refusal names it as a finding does.
 		numbered := fmt.Sprintf("%sfile %d of the range's paths", where, slices.Index(paths, e.path)+1)
+		m.short = 0
 		rd, err := r.readBlob(ctx, e, idLen, []*matcher{m}, numbered, place)
 		if err != nil {
 			return 0, nil, err
@@ -95,6 +96,9 @@ func (r *runner) readBinaries(classes []class, names bool, bins []exemption, pat
 		}
 		for _, h := range rd.hits {
 			found = append(found, fmt.Sprintf("%s, piece %d of %d: %d hits of %s", place, h.piece, rd.pieces, h.count, h.what))
+		}
+		if m.short > 0 {
+			r.short = append(r.short, fmt.Sprintf("%s: %d", place, m.short))
 		}
 	}
 	return len(bins), found, nil

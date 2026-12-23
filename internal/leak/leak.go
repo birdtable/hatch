@@ -180,6 +180,7 @@ type runner struct {
 	environ []string
 	// onNames is set while the names step reads, so a binary file is read against the names list as well.
 	onNames       bool
+	short         []string // the binary files with matches not counted, since the step began
 	stdout        io.Writer
 	stderr        io.Writer
 	timeout       time.Duration
@@ -706,8 +707,8 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 			found = append(found, more...)
 		}
 	}
-	note := leftOutNote(left) + r.lineNote()
-	r.lines.used = nil
+	note := leftOutNote(left) + r.lineNote() + r.shortNote()
+	r.lines.used, r.short = nil, nil
 	if len(found) > 0 {
 		line := fmt.Sprintf("%d hits, none of them printed%s:\n  %s", len(found), note, strings.Join(found, "\n  "))
 		if slices.ContainsFunc(found, func(f string) bool { return strings.HasPrefix(f, "commit ") }) {
@@ -753,9 +754,9 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 	}
 	// A root commit's binary files stay in its patch, so their lines are told apart here.
 	var binary []string
+	var bins []exemption
 	if c.root {
-		bins, err := r.binaries(c)
-		if err != nil {
+		if bins, err = r.binaries(c); err != nil {
 			return 0, nil, nil, err
 		}
 		for _, b := range bins {
@@ -767,6 +768,12 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 		return 0, nil, nil, err
 	}
 	allow.count()
+	// The names list reads a root commit's binary files raw, as it reads every other binary: whether a short match
+	// stands in a run of text is read from the file's bytes, not from a line of the patch.
+	if c.root && r.onNames {
+		hits = slices.DeleteFunc(hits, func(h placed) bool { return h.line > 0 && slices.Contains(binary, files[h.file]) })
+		raw = bins
+	}
 	if c.merge {
 		if hits, err = r.ownHits(c, got.paths, files, hits); err != nil {
 			return 0, nil, nil, err
