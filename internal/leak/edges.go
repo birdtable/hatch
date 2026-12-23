@@ -52,60 +52,90 @@ func jsEdges(src string) string {
 // conditional; a part that reads a group elsewhere (a back reference, a conditional, a balancing group); or syntax
 // this reading does not follow (a control escape, a [ inside a set).
 func listEdges(src string) (expr string, ok bool) {
-	var out strings.Builder
-	var closed []bool // per open group, whether an anchor in it is refused
-	var inSet, anchored, refused bool
-	for i := 0; i < len(src); i++ {
-		ch, rest := src[i], src[i:]
-		shut := len(closed) > 0 && closed[len(closed)-1]
-		switch {
-		case ch == '\\' && i+1 < len(src):
-			i++
-			switch next := src[i]; {
-			case !inSet && next == 'b':
-				out.WriteString(listEdge)
-			case !inSet && next == 'B':
-				out.WriteString(listNotEdge)
-			default:
-				backRef := !inSet && (next >= '1' && next <= '9' || strings.HasPrefix(rest, `\k<`) || strings.HasPrefix(rest, `\k'`))
-				refused = refused || next == 'c' || backRef
-				out.WriteString(rest[:2])
-			}
-			continue
-		case inSet:
-			refused = refused || ch == '['
-			inSet = ch != ']'
-		case ch == '[':
-			inSet = true
-		case strings.HasPrefix(rest, "(?#"):
-			// A comment is copied as it is, to its first ).
-			n := strings.IndexByte(rest, ')') + 1
-			if n == 0 {
-				n = len(rest)
-			}
-			out.WriteString(rest[:n])
-			i += n - 1
-			continue
-		case ch == '(':
-			conditional := strings.HasPrefix(rest, "(?(")
-			refused = refused || conditional || balancing.MatchString(rest)
-			closed = append(closed, shut || conditional || strings.HasPrefix(rest, "(?!") ||
-				strings.HasPrefix(rest, "(?<!") || strings.HasPrefix(rest, "(?>"))
-		case ch == ')' && len(closed) > 0:
-			closed = closed[:len(closed)-1]
-		case ch == '^' || ch == '$':
-			anchored = true
-			refused = refused || shut
-			if ch == '^' {
-				out.WriteString(noWordBefore)
-			} else {
-				out.WriteString(noWordAfter)
-			}
-			continue
-		}
-		out.WriteByte(ch)
+	var l listLine
+	for i := 0; i < len(src); {
+		i += l.read(src[i:])
 	}
-	return out.String(), !anchored || !refused
+	return l.out.String(), !l.anchored || !l.refused
+}
+
+// listLine is what listEdges holds as it reads a line.
+type listLine struct {
+	out                      strings.Builder
+	closed                   []bool // per open group, whether an anchor in it is refused
+	inSet, anchored, refused bool
+}
+
+// read reads the part that starts rest and returns its length.
+func (l *listLine) read(rest string) int {
+	switch ch := rest[0]; {
+	case ch == '\\' && len(rest) > 1:
+		return l.escape(rest)
+	case l.inSet:
+		l.refused = l.refused || ch == '['
+		l.inSet = ch != ']'
+	case ch == '[':
+		l.inSet = true
+	case ch == '(':
+		return l.open(rest)
+	case ch == ')' && len(l.closed) > 0:
+		l.closed = l.closed[:len(l.closed)-1]
+	case ch == '^' || ch == '$':
+		l.anchor(ch)
+		return 1
+	}
+	l.out.WriteByte(rest[0])
+	return 1
+}
+
+// escape reads the escape that starts rest.
+func (l *listLine) escape(rest string) int {
+	switch next := rest[1]; {
+	case !l.inSet && next == 'b':
+		l.out.WriteString(listEdge)
+	case !l.inSet && next == 'B':
+		l.out.WriteString(listNotEdge)
+	default:
+		backRef := !l.inSet && (next >= '1' && next <= '9' || strings.HasPrefix(rest, `\k<`) || strings.HasPrefix(rest, `\k'`))
+		l.refused = l.refused || next == 'c' || backRef
+		l.out.WriteString(rest[:2])
+	}
+	return 2
+}
+
+// open reads the start of the group, or the comment, that starts rest.
+func (l *listLine) open(rest string) int {
+	if strings.HasPrefix(rest, "(?#") {
+		// A comment is copied as it is, to its first ).
+		n := strings.IndexByte(rest, ')') + 1
+		if n == 0 {
+			n = len(rest)
+		}
+		l.out.WriteString(rest[:n])
+		return n
+	}
+	conditional := strings.HasPrefix(rest, "(?(")
+	l.refused = l.refused || conditional || balancing.MatchString(rest)
+	l.closed = append(l.closed, l.shut() || conditional || strings.HasPrefix(rest, "(?!") ||
+		strings.HasPrefix(rest, "(?<!") || strings.HasPrefix(rest, "(?>"))
+	l.out.WriteByte('(')
+	return 1
+}
+
+// shut is whether an anchor here is refused.
+func (l *listLine) shut() bool {
+	return len(l.closed) > 0 && l.closed[len(l.closed)-1]
+}
+
+// anchor writes a ^ or a $.
+func (l *listLine) anchor(ch byte) {
+	l.anchored = true
+	l.refused = l.refused || l.shut()
+	if ch == '^' {
+		l.out.WriteString(noWordBefore)
+	} else {
+		l.out.WriteString(noWordAfter)
+	}
 }
 
 // balancing is the start of a balancing group.
