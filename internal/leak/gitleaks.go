@@ -180,7 +180,7 @@ func (r *runner) tracked(bin string) (bool, error) {
 	for _, head := range r.heads {
 		out, err := r.git.Tree(r.ctx, r.top, head, "", true)
 		if err != nil {
-			return false, fmt.Errorf("the pushed commit's files cannot be listed: %w", err)
+			return false, fmt.Errorf("the pushed commit's files cannot be listed: %w", inWords(err))
 		}
 		if holdsStep(out, r.top, rels, files) {
 			return true, nil

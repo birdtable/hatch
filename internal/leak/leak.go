@@ -389,7 +389,7 @@ func (r *runner) spans(refs, baseRef string, unnamed bool) ([]span, string, erro
 	empty := ""
 	if allNew(refs) {
 		if r.first, err = r.emptyOrigin(); err != nil {
-			return nil, "", err
+			return nil, "", fmt.Errorf("whether origin is empty cannot be read: %w", inWords(err))
 		}
 		if r.first {
 			if empty, err = r.emptyBase(); err != nil {
@@ -745,7 +745,7 @@ func (r *runner) commitHits(classes []class, entries []gg.LogEntry) ([]string, e
 	}
 	objs, err := r.git.Objects(r.ctx, r.top, "commit", ids)
 	if err != nil {
-		return nil, fmt.Errorf("%w", err)
+		return nil, fmt.Errorf("%w", inWords(err))
 	}
 	// Log answers each commit after its parents; the hits are listed newest first, as git log did.
 	for i, e := range slices.Backward(entries) {
