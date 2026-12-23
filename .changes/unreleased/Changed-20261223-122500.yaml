@@ -1,0 +1,3 @@
+kind: Changed
+body: 'In a binary file, a match of the private names list counts when it is 5 characters or more, or stands in a run of text of at least 12 printable characters (tabs and line ends among them; one NUL between two joins them). A shorter match in no such run passes, and the line names the file and how many were not counted. Packed data is not unpacked. Text files, paths, messages and identities are read at any length.'
+time: 2026-12-23T12:25:00.000000Z
