@@ -109,7 +109,7 @@ func listEdges(src string) (expr string, ok bool) {
 }
 
 // balancing is the start of a balancing group.
-var balancing = regexp.MustCompile(`^\(\?[<'][0-9A-Z_a-z]*-`)
+var balancing = regexp.MustCompile(`^\(\?[<'][^>'=!()]*-`)
 
 // textAnchor is whether the expression holds an anchor of the text it is matched against, as \A and \z are.
 func textAnchor(expr string, opts regexp2.RegexOptions) (bool, error) {

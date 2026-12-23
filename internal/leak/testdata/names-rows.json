@@ -35,6 +35,7 @@
   {"entry":"(quill)?(?(1)x|y)$","refused":true},
   {"entry":"(?<n>quill)?(?(n)x|y)$","refused":true},
   {"entry":"^(?<n>quill)(?<-n>x)","refused":true},
+  {"entry":"^(?<a>quill)(?<é-a>x)","refused":true},
   {"entry":"\\Aquill","refused":true},
   {"entry":"quill\\z","refused":true},
   {"entry":"quill\\Z","refused":true},
