@@ -42,6 +42,8 @@ func TestAShortNameOfABinaryIsCountedByItsFieldAndItsMarker(t *testing.T) {
 		"field":       "\x01\x00\x00" + short + "\x00\x00\x01",
 		"file-start":  short + "\x00\x00\x01",
 		"file-end":    "\x01\x00\x00" + short,
+		"first-nul":   "\x00" + short + "\x00\x00\x01",
+		"last-nul":    "\x01\x00\x00" + short + "\x00",
 		"cut":         cut,
 	}
 	passed := map[string]string{

@@ -30,8 +30,8 @@ type pieceAt struct {
 }
 
 // inText says whether the match at piece[from:to], of n characters, counts by what stands around it: a run of
-// leastRun characters, a run that holds a marker before the match, or two NULs on each side, an end of the file
-// standing for them. One NUL between two characters of a run joins them and is not counted. Each side is read only
+// leastRun characters, a run that holds a marker before the match, or two NULs on each side, where an end of the
+// file, or one NUL that is its first or last byte, stands for them. One NUL between two characters of a run joins them and is not counted. Each side is read only
 // as far as the length needs, so a long line full of matches is not walked once for each. A run that reaches an end
 // of the piece where the file goes on cannot be read whole, and the match counts: that is also so for a field that
 // such an end cuts.
@@ -66,14 +66,15 @@ func runBeside(piece string, i, step int) (n, stop int) {
 	return n, i
 }
 
-// walled says whether two NULs stand at piece[i] and the byte after it, step -1 reading back and 1 forward, or the
-// piece ends at i. An end of the piece where the file goes on has already made the match count.
+// walled says whether the piece ends at piece[i], or a NUL stands there with a second NUL or the end of the piece
+// after it, step -1 reading back and 1 forward. An end of the piece where the file goes on has already made the
+// match count.
 func walled(piece string, i, step int) bool {
 	if i < 0 || i >= len(piece) {
 		return true
 	}
 	next := i + step
-	return piece[i] == 0 && next >= 0 && next < len(piece) && piece[next] == 0
+	return piece[i] == 0 && (next < 0 || next >= len(piece) || piece[next] == 0)
 }
 
 // counted is how many matches of c in the line of a binary file count. The others are added to m.short, one the
