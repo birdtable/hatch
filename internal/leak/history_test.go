@@ -153,16 +153,17 @@ func TestNamesHistoryIsNoPushCheck(t *testing.T) {
 		args []string
 		env  []string
 	}{
-		"the hook's refs":   {args: history("HEAD"), env: []string{RefsVar + "=a:b"}},
-		"empty hook's refs": {args: history("HEAD"), env: []string{RefsVar + "="}},
-		"a graft variable":  {args: history("HEAD"), env: []string{"GIT_GRAFT_FILE=" + os.DevNull}},
-		"a base ref":        {args: append(history("HEAD"), "--base-ref", "HEAD")},
-		"warm":              {args: append(history("HEAD"), "--warm")},
-		"a secrets config":  {args: append(history("HEAD"), "--secrets-config", "a.toml")},
-		"a size cap":        {args: append(history("HEAD"), "--max-target-megabytes", "1")},
-		"a scanner":         {args: append(history("HEAD"), "--gitleaks", "g")},
-		"no commit named":   {args: history("")},
-		"a name of nothing": {args: history("no-such-ref")},
+		"the hook's refs":    {args: history("HEAD"), env: []string{RefsVar + "=a:b"}},
+		"empty hook's refs":  {args: history("HEAD"), env: []string{RefsVar + "="}},
+		"a graft variable":   {args: history("HEAD"), env: []string{"GIT_GRAFT_FILE=" + os.DevNull}},
+		"a shallow variable": {args: history("HEAD"), env: []string{"GIT_SHALLOW_FILE=" + os.DevNull}},
+		"a base ref":         {args: append(history("HEAD"), "--base-ref", "HEAD")},
+		"warm":               {args: append(history("HEAD"), "--warm")},
+		"a secrets config":   {args: append(history("HEAD"), "--secrets-config", "a.toml")},
+		"a size cap":         {args: append(history("HEAD"), "--max-target-megabytes", "1")},
+		"a scanner":          {args: append(history("HEAD"), "--gitleaks", "g")},
+		"no commit named":    {args: history("")},
+		"a name of nothing":  {args: history("no-such-ref")},
 	} {
 		code, out, errb := overHistory(t, dir, madeUp+"\n", c.args, c.env...)
 		if code != exitError || strings.Contains(out, "names ok") {
@@ -178,6 +179,11 @@ func TestNamesHistoryIsNoPushCheck(t *testing.T) {
 // A history that is not all there is exit 2, in words of this check's own: git's can quote a path.
 func TestAHistoryThatIsNotAllThereIsExit2(t *testing.T) {
 	t.Parallel()
+	// The words a row's line ends in, where they are narrower than one of the three below.
+	words := map[string]string{
+		"a tag inside a tag gone":   "a tag's chain of tags does not resolve: a tag in it names no object this check can read",
+		"an object that is damaged": "an object of the clone cannot be read",
+	}
 	for row, cut := range map[string]func(t *testing.T, dir string) string{
 		"a shallow clone": func(t *testing.T, dir string) string {
 			t.Helper()
@@ -202,10 +208,21 @@ func TestAHistoryThatIsNotAllThereIsExit2(t *testing.T) {
 			drop(t, dir, "HEAD~1:"+madeUp+".txt")
 			return dir
 		},
-		"a file's object and its work tree copy gone": func(t *testing.T, dir string) string {
+		"an object that is not there": func(t *testing.T, dir string) string {
 			t.Helper()
 			drop(t, dir, "HEAD~1:"+madeUp+".txt")
 			if err := os.Remove(filepath.Join(dir, madeUp+".txt")); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		},
+		"an object that is damaged": func(t *testing.T, dir string) string {
+			t.Helper()
+			folder := filepath.Join(dir, ".git", "objects", "aa")
+			if err := os.MkdirAll(folder, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(folder, strings.Repeat("a", 38)), []byte("junk"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			return dir
@@ -245,7 +262,10 @@ func TestAHistoryThatIsNotAllThereIsExit2(t *testing.T) {
 			}
 			// One line, ending in words of this check's own.
 			fixed := strings.HasSuffix(errb, notWhole+"\n") || strings.HasSuffix(errb, "not all here\n") ||
-				strings.HasSuffix(errb, "not the commits' own\n") || strings.HasSuffix(errb, "this check can read\n")
+				strings.HasSuffix(errb, "not the commits' own\n")
+			if want := words[row]; want != "" {
+				fixed = strings.HasSuffix(errb, want+"\n")
+			}
 			if !fixed || strings.Count(errb, "\n") != 1 {
 				t.Errorf("err %q, want one line of fixed words", errb)
 			}

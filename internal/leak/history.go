@@ -147,9 +147,8 @@ func (r *runner) cutHistory() string {
 	return "the clone has a graft file, so its history is not the commits' own"
 }
 
-// objectsOnly points r at a new repository that borrows the clone's objects and holds no file and no index. In the
-// clone itself git's diff takes a file of the work tree for the object the index says it is, so an object the clone
-// does not hold would be read from a file and the history would pass for whole. tmp is the folder to remove, or "".
+// objectsOnly points r at a new repository that borrows the clone's objects and holds no file and no index, so what
+// is read is an object, and one that is not there is an error. tmp is the folder to remove, or "".
 func (r *runner) objectsOnly() (tmp, problem string) {
 	const not = "a folder to read the objects through cannot be made"
 	ask := func(args ...string) (string, bool) {
@@ -255,7 +254,12 @@ func (r *runner) readTags(classes []class, clone string, reached map[string]bool
 	}
 	var ids []string
 	for line := range strings.Lines(string(res.Stdout)) {
-		if id, ok := strings.CutPrefix(strings.TrimRight(line, "\r\n"), "tag "); ok && full(id) {
+		// An object git cannot read is listed with another word, and could be a tag.
+		kind, id, ok := strings.Cut(strings.TrimRight(line, "\r\n"), " ")
+		switch {
+		case !ok || !full(id) || !slices.Contains([]string{"blob", "commit", "tag", "tree"}, kind):
+			return ownWords("an object of the clone cannot be read")
+		case kind == "tag":
 			ids = append(ids, id)
 		}
 	}
