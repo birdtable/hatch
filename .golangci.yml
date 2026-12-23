@@ -65,6 +65,7 @@ linters:
     - usestdlibvars # code.idioms.2
     - wrapcheck # go.errors.2
     # generated:linters:end
+    - gomodguard_v2 # supply.intake.6
   # per-project: sqlclosecheck and rowserrcheck where database/sql is imported (go.style.4).
 
   settings:
