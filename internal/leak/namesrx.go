@@ -13,8 +13,8 @@ import (
 // loadNames reads the private-names list at path into classes: one regular expression a line, # comments and
 // blank lines ignored, matched without case, as the fleet's names.mjs reads it. The path is absolute and
 // clean, and the file lies outside the work tree at top, in any spelling. An unreadable list, a line that does
-// not compile, a line listEdges refuses, a line with another anchor of the text, a line that matches the empty
-// text and a list of no entry are errors, and then nothing was checked. Nothing of an entry is in an error: a
+// not compile, a line listEdges does not read or refuses, a line with another anchor of the text, a line that
+// matches the empty text and a list of no entry are errors, and then nothing was checked. Nothing of an entry is in an error: a
 // line is named by its number alone.
 func loadNames(path, top string) ([]class, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
@@ -66,7 +66,10 @@ func parseNames(text string) ([]class, error) {
 // compileName compiles one line of the names list. No error of it holds anything of the line.
 func compileName(line string, opts regexp2.RegexOptions) (*regexp2.Regexp, error) {
 	unreadable := errors.New("is not a regular expression this check can read")
-	expr, ok := listEdges(line)
+	expr, unread, ok := listEdges(line)
+	if unread != "" {
+		return nil, errors.New(unread)
+	}
 	re, err := regexp2.Compile(expr, opts)
 	if err != nil {
 		return nil, unreadable

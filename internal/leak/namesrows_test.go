@@ -73,3 +73,27 @@ func TestALineOfTheNamesListIsReadAsItsRowSays(t *testing.T) {
 		}
 	}
 }
+
+// A refusal says which kind of thing the line holds, in fixed words, so that whoever keeps the list knows what to
+// change.
+//
+// What it costs when this fails: a list is refused and its keeper is sent after the wrong thing.
+func TestARefusedLineSaysItsKind(t *testing.T) {
+	t.Parallel()
+	for entry, want := range map[string]string{
+		`\p{L}quill`:  unreadEscape,
+		`\uD83Dquill`: unreadEscape,
+		`(?i)quill`:   unreadFlag,
+		`[[]quill`:    unreadOpen,
+		`[]x]quill`:   unreadClose,
+		`[\w\W]quill`: unreadSet,
+		`quill(?!$)`:  "has an anchor this check cannot read",
+		`(?-i:\p)$`:   unreadFlag,
+		`^quill(zork`: "is not a regular expression this check can read",
+	} {
+		_, err := parseNames(entry)
+		if want := "line 1 of the names list " + want; err == nil || err.Error() != want {
+			t.Errorf("%q: %v, want %s", entry, err, want)
+		}
+	}
+}
