@@ -88,7 +88,7 @@ func EmptyOrigin(ctx context.Context, g Git, top, base string) (bool, error) {
 	}
 	refs, err := g.R.RemoteRefs(ctx, top, "origin", gg.AllRefs())
 	if err != nil {
-		return false, fmt.Errorf("%s is no commit, and origin could not be asked whether it is empty: %v", base, Bare(err))
+		return false, &Told{Words: base + " is no commit, and origin could not be asked whether it is empty", Cause: Bare(err)}
 	}
 	return len(refs) == 0, nil
 }

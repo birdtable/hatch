@@ -53,16 +53,29 @@ func historyUsage(environ []string, rev string, beside bool) error {
 	return nil
 }
 
-// readFailed is why a read failed, in fixed words.
+const inTime = "it did not end in time"
+
+// timedOut is whether err is a read that ran out of time.
+func timedOut(err error) bool {
+	return errors.Is(err, gg.ErrDeadline) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// readFailed is why a read failed, in words of this check's or hatch's own.
 func readFailed(err error) string {
 	if own, ok := errors.AsType[ownWords](err); ok {
 		return own.Error()
 	}
+	if told, ok := errors.AsType[*gitrun.Told](err); ok {
+		if timedOut(told.Cause) {
+			return told.Words + ": " + inTime
+		}
+		return told.Words
+	}
 	switch {
 	case errors.Is(err, gg.ErrPastCap):
 		return "past the cap of a read"
-	case errors.Is(err, gg.ErrDeadline), errors.Is(err, context.DeadlineExceeded):
-		return "it did not end in time"
+	case timedOut(err):
+		return inTime
 	}
 	return notWhole
 }
