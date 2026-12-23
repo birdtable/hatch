@@ -7,9 +7,10 @@ import (
 	"github.com/dlclark/regexp2"
 )
 
-// In a binary file a match of the names list counts when chance does not make it: countedLength characters or
-// more wherever it stands, and a shorter one only in a run of text of leastRun characters. A run that long around
-// a name of 3 characters comes by chance less than once in 1,000 MB of random bytes.
+// In a binary file a match of the names list counts when it is countedLength characters or more, wherever it
+// stands. A shorter one counts in a run of text of leastRun characters, after a marker in its run, or where it
+// fills a field. A run that long around a name of 3 characters comes by chance less than once in 1,000 MB of
+// random bytes.
 const (
 	countedLength = 5
 	leastRun      = 12
@@ -28,31 +29,51 @@ type pieceAt struct {
 	seen          int
 }
 
-// inText says whether the match at piece[from:to], of n characters, stands in a run of leastRun characters. One NUL
-// between two characters of a run joins them and is not counted. Each side is read only as far as the length needs,
-// so a long line full of matches is not walked once for each. A run that reaches an end of the piece where the
-// file goes on cannot be read whole, and the match counts.
+// inText says whether the match at piece[from:to], of n characters, counts by what stands around it: a run of
+// leastRun characters, a run that holds a marker before the match, or two NULs on each side, an end of the file
+// standing for them. One NUL between two characters of a run joins them and is not counted. Each side is read only
+// as far as the length needs, so a long line full of matches is not walked once for each. A run that reaches an end
+// of the piece where the file goes on cannot be read whole, and the match counts: that is also so for a field that
+// such an end cuts.
 func inText(piece string, from, to, n int, at pieceAt) bool {
-	left, atStart := runBeside(piece, from-1, -1)
-	right, atEnd := runBeside(piece, to, 1)
-	return atStart && at.before || atEnd && at.after || n+left+right >= leastRun
+	left, first := runBeside(piece, from-1, -1)
+	right, last := runBeside(piece, to, 1)
+	if first < 0 && at.before || last >= len(piece) && at.after || n+left+right >= leastRun {
+		return true
+	}
+	// The run before the match is shorter than leastRun here, so runBeside read all of it.
+	run := piece[first+1 : from]
+	// The type of a PNG text chunk and the magic of a tar header, each a little before a keyword or a user name.
+	return strings.Contains(run, "tEXt") || strings.Contains(run, "ustar") ||
+		walled(piece, from-1, -1) && walled(piece, to, 1)
 }
 
-// runBeside counts the characters of a run from piece[i] on, step -1 reading back and 1 forward, and says whether
-// the run reached the end of the piece. It stops at leastRun.
-func runBeside(piece string, i, step int) (n int, end bool) {
+// runBeside counts the characters of a run from piece[i] on, step -1 reading back and 1 forward, and returns where
+// it stopped: at the first byte past the run, or outside the piece when the run reached its end. It stops at
+// leastRun.
+func runBeside(piece string, i, step int) (n, stop int) {
 	for ; i >= 0 && i < len(piece); i += step {
 		if n >= leastRun {
-			return n, false
+			return n, i
 		}
 		switch next := i + step; {
 		case inRun(piece[i]):
 			n++
 		case piece[i] != 0 || next >= 0 && next < len(piece) && !inRun(piece[next]):
-			return n, false
+			return n, i
 		}
 	}
-	return n, true
+	return n, i
+}
+
+// walled says whether two NULs stand at piece[i] and the byte after it, step -1 reading back and 1 forward, or the
+// piece ends at i. An end of the piece where the file goes on has already made the match count.
+func walled(piece string, i, step int) bool {
+	if i < 0 || i >= len(piece) {
+		return true
+	}
+	next := i + step
+	return piece[i] == 0 && next >= 0 && next < len(piece) && piece[next] == 0
 }
 
 // counted is how many matches of c in the line of a binary file count. The others are added to m.short, one the
