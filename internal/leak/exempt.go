@@ -13,8 +13,7 @@ import (
 )
 
 // exemptFile is the list of files whose content public-text and names leave unread. The base ref's entries count as
-// they are. An entry the push adds or changes counts in that push only once exemptRead has read its blob clean at
-// the blob id it names; one not read, or not read clean, exempts nothing.
+// they are. An entry the push adds or changes exempts nothing in that push.
 const exemptFile = ".hatch-exempt"
 
 // exemption is one line of exemptFile: a path, and the blob id the pushed file at that path must have for its
@@ -59,7 +58,7 @@ func (r *runner) readExemptions() ([]exemption, error) {
 	}
 	text, err := r.git.Blob(r.ctx, r.top, id)
 	if err != nil {
-		return nil, fmt.Errorf("%s at %s cannot be read: %v", exemptFile, r.baseRef, gitrun.Bare(err))
+		return nil, fmt.Errorf("%s at %s cannot be read: %w", exemptFile, r.baseRef, inWords(err))
 	}
 	list, err := parseExemptions(text, idLen)
 	if err != nil {
@@ -75,7 +74,7 @@ func (r *runner) idLength() (int, error) {
 	}
 	f, err := r.git.Read(r.ctx, r.top, []string{"rev-parse", "--show-object-format"}, gitrun.Expr)
 	if err != nil {
-		return 0, fmt.Errorf("git's object format cannot be read: %v", gitrun.Bare(err))
+		return 0, fmt.Errorf("git's object format cannot be read: %w", inWords(err))
 	}
 	switch strings.TrimSpace(f) {
 	case "sha1":
