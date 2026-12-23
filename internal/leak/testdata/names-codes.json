@@ -116,5 +116,8 @@
   {"entry":"quill/zork","text":"quill\\zork","found":false},
   {"entry":"quill/zork","text":"quill\\ /zork","found":false},
   {"entry":"quill/zork","text":"quill/\\zork","found":false},
-  {"entry":"quill/zork","text":"quill%252Fzork","found":false}
+  {"entry":"quill/zork","text":"quill%252Fzork","found":false},
+
+  {"entry":"quill/zork","text":"quill&SOL;zork","found":false},
+  {"entry":"quill/zork","text":"quill&solzork","found":false}
 ]
