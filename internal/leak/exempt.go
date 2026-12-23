@@ -13,8 +13,7 @@ import (
 )
 
 // exemptFile is the list of files whose content public-text and names leave unread. The base ref's entries count as
-// they are. An entry the push adds or changes counts in that push only once exemptRead has read its blob clean at
-// the blob id it names; one not read, or not read clean, exempts nothing.
+// they are. An entry the push adds or changes exempts nothing in that push.
 const exemptFile = ".hatch-exempt"
 
 // exemption is one line of exemptFile: a path, and the blob id the pushed file at that path must have for its

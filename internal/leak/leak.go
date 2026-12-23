@@ -3,17 +3,15 @@
 // pre-push gives the task, and runs these steps in order, each printing one line, the first that does not pass
 // ending the run, which then names the steps after it on a line "not read:". The steps:
 //
-//	exempt       each .hatch-exempt entry the pushed head adds or changes over the base ref's: its blob read raw
-//	             by id with BlobTo, one at a time under 16 MiB, in overlapping pieces against patterns.json and the names list, and its
-//	             bytes hashed to the blob id it names. A clean read exempts the file in this push; anything else
-//	             refuses it
+//	exempt       the pushed head's .hatch-exempt, when it has one: a list that is no regular file or does not parse
+//	             is refused. An entry counts from the base ref alone
 //	hooks        a change under hooks/ is refused, unless HATCH_ALLOW_HOOKS=1 allows it and names the files; a
 //	             file equal to the base ref's, as last fetched, is left out and named. A change that leaves hooks/
 //	             at every pushed head as hatch's shim alone (internal/shim), byte for byte and executable, beside a
 //	             tools/hatch.mod that pins a release, passes without the variable
 //	public-text  the lines, paths and commit messages and identities the range adds, against the shared
 //	             patterns.json (home path, email, decision id, session link, agent name, private tracker); a
-//	             file .hatch-exempt names at its exact blob id (the base ref's entry, or one exempt read clean)
+//	             file .hatch-exempt names at its exact blob id (the base ref's entry)
 //	             has its content left out and named
 //	             It reads the range's net diff, and each commit of the range as its own change, so a line one commit
 //	             adds and a later one removes is read, and refused by that commit's id. The commits read are the ones
