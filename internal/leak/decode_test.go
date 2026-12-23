@@ -56,6 +56,7 @@ func TestTheSecondReadingIsTheNamesListsAlone(t *testing.T) {
 		"zorkmid zork%6Did":      2,
 		"zork%6Did zork%6Did":    2,
 		"zorkmid\nzork%6Did\nno": 2,
+		"zork%6Did zork%256Did":  2,
 	} {
 		hits, err := scan(names, text)
 		if err != nil {

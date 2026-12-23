@@ -239,28 +239,30 @@ func (c *class) allows(part string) (bool, error) {
 	return false, nil
 }
 
-// lineHits counts c's hits on line: for a class that reads codes, in line or in what plain makes of it, whichever
-// has more.
-func (c *class) lineHits(line string, plain func() (string, bool)) (int, error) {
+// lineHits counts c's hits on line: for a class that reads codes, in line or in one of the further readings more gives,
+// whichever has the most.
+func (c *class) lineHits(line string, more func() []string) (int, error) {
 	n, err := c.hits(line)
 	if err != nil || !c.codes {
 		return n, err
 	}
-	text, coded := plain()
-	if !coded {
-		return n, nil
+	for _, text := range more() {
+		m, err := c.hits(text)
+		if err != nil {
+			return 0, err
+		}
+		n = max(n, m)
 	}
-	more, err := c.hits(text)
-	return max(n, more), err
+	return n, nil
 }
 
 // scanAs is scan, with each class's binaryLine read too when text is lines of a binary file. A class that reads
-// codes has on a line the hits of the reading with more of them: the line as it stands, or decoded.
+// codes has on a line the hits of the reading with the most of them: the line as it stands, or one of readings.
 func scanAs(classes []class, text string, binary bool) ([]hit, error) {
 	var out []hit
 	for i, raw := range strings.Split(text, "\n") {
 		line := strings.TrimSuffix(raw, "\r")
-		plain := sync.OnceValues(func() (string, bool) { return decoded(line) })
+		more := sync.OnceValue(func() []string { return readings(line) })
 		for ci := range classes {
 			c := &classes[ci]
 			if whole, err := c.wholeLine(line, binary); err != nil {
@@ -268,7 +270,7 @@ func scanAs(classes []class, text string, binary bool) ([]hit, error) {
 			} else if whole {
 				continue
 			}
-			n, err := c.lineHits(line, plain)
+			n, err := c.lineHits(line, more)
 			if err != nil {
 				return nil, err
 			}
