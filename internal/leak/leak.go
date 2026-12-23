@@ -29,7 +29,8 @@
 //	             they are read there, by line
 //	names        the same reading against the private-names list the --names-list-env variable names, one
 //	             regular expression a line, read without case; a name never prints. A root commit's binary files are
-//	             read raw here, and in a binary file a short match counts only in a run of text (shortmatch.go)
+//	             read raw here, and in a binary file a short match counts in a run of text, after a marker in its
+//	             run, or where it fills a field (shortmatch.go)
 //	secrets      hatch secrets over the range, with the gitleaks that tools/gitleaks.mod pins and, when the
 //	             base ref holds a root .gitleaks.toml, that file from the base ref as its --config
 //
@@ -813,8 +814,8 @@ func (r *runner) scanChange(classes []class, c change) (int, []string, []leftOut
 		return 0, nil, nil, err
 	}
 	allow.count()
-	// The names list reads a root commit's binary files raw, as it reads every other binary: whether a short match
-	// stands in a run of text is read from the file's bytes, not from a line of the patch.
+	// The names list reads a root commit's binary files raw, as it reads every other binary: what stands around a short
+	// match is read from the file's bytes, not from a line of the patch.
 	if c.root && r.onNames {
 		hits = slices.DeleteFunc(hits, func(h placed) bool { return h.line > 0 && slices.Contains(binary, files[h.file]) })
 		raw = bins

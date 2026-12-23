@@ -115,7 +115,8 @@ func TestACleanHistoryIsNamesOk(t *testing.T) {
 	}
 }
 
-// A binary's short match outside a run of text is not counted, and the file is named, a root commit's too.
+// A binary's short match in no run of text, beside no marker and in no field of its own, is not counted, and the
+// file is named, a root commit's too.
 func TestAShortMatchInABinaryOfAHistoryIsSaid(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
