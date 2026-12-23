@@ -115,6 +115,8 @@ func TestTheShimRunsThePinnedToolAndRefusesWhatWouldStandInForIt(t *testing.T) {
 		"a release with a capital V":                "require github.com/birdtable/go-proc V0.24.0\n",
 		"a quoted path":                             "require \"github.com/birdtable/go-pro\\x63\" v0.24.1-0.20261130163556-3abcedc467a5\n",
 		"a back-quoted path":                        "require `github.com/birdtable/go-proc` v0.24.0\n",
+		"a third party's quoted version":            "require example.com/unasked \"v0.0.0-20260101000000-abcdefabcdef\"\n",
+		"the same quoted version in a block":        "require (\n\texample.com/unasked \"v0.0.0-20260101000000-abcdefabcdef\"\n)\n",
 		"a release in the comment":                  "require github.com/birdtable/go-proc v0.24.1-0.20261130163556-3abcedc467a5 // birdtable/x v1.0.0\n",
 		"the same in a block":                       "require (\n\tgithub.com/birdtable/go-proc v0.24.1-0.20261130163556-3abcedc467a5 // birdtable/x v1.0.0\n)\n",
 		"the same after a byte that is no UTF-8":    "require github.com/birdtable/go-proc v0.24.1-0.20261130163556-3abcedc467a5 // \xff birdtable/x v1.0.0\n",
