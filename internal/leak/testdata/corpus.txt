@@ -23,3 +23,29 @@ a letter before éP!D-34 éD!L-12 éCM!D-1 éG!12 éD!34 ég!1.2 éci!-lead ése
 a letter after PD!-34é DL!-12é CM!D-1é G!12é D!34é g!1.2é ci!-leadé ses!sion_0123456789abcdefXYé
 another script 中W!-14 W!-14中 中PD!-34中 中G!12中 中D!34中
 short beside long PD!-3 PD!-34é and W!-3 W!-14é
+/ho!me/runner2/x
+/Us!ers/runner-x/x
+C:\Us!ers\runneradmin.old\x
+C:\Us!ers\RUNNER~2\x
+C:\Us!ers\RUNNER~10\x
+/ho!me/runner/x
+/Us!ers/runner/x
+C:\Us!ers\runner\x
+/ho!me/runner/work/fixture/fixture/x
+C:\Us!ers\runneradmin\go\pkg\mod\github.com\fixture\sample@v1.2.3\x.go
+C:\Us!ers\RUNNER~1\go\pkg\mod\github.com\fixture\sample@v1.2.3\x.go
+C:\Us!ers\runneradmin\AppData\Local\fixture\x
+C:\Us!ers\runneradmin\AppData\Roaming\x
+C:\Us!ers\runneradmin\AppData\Local\Temp2\x
+C:\Us!ers\RUNNER~1\AppData\Local\Temp-x\x
+C:\\Us!ers\\runneradmin\\x
+C:\Us!ers\runneradmin\AppData\Local\Temp\x C:\Us!ers\runneradmin\go\pkg\mod\github.com\fixture\sample@v1.2.3\x.go
+C:\Us!ers\runneradmin\AppData\Local\Temp\x
+C:\\Us!ers\\RUNNER~1\\AppData\\Local\\Temp\\x
+C:\Us!ers\runneradmin\AppData\Local\Temp
+C:\Us!ers\RUNNER~1\AppData\Local\Temp
+C:\Us!ers\runneradmin\AppData\Local\Temp x
+C:\Us!ers\RUNNER~1\AppData\Local\Temp"
+C:\Us!ers\runneradmin\AppData\Local\Temp'
+C:\Us!ers\RUNNER~1\AppData\Local\Temp`
+C:\Us!ers\runneradmin\AppData\Local\Temp:

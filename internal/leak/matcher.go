@@ -14,8 +14,9 @@ import (
 	"github.com/dlclark/regexp2"
 )
 
-// matcher is one list compiled once for the exempt read, with the same results as scan over its classes: the
-// same hits, per line, of the same classes, in the same order. It reaches them by reading a line as little as it can:
+// matcher is one list compiled once for the read of a blob in pieces, with the results of scan over its classes on
+// lines as they stand, no code decoded: the same hits, per line, of the same classes, in the same order. It reaches
+// them by reading a line as little as it can:
 //
 //   - A class that is a plain ASCII literal (a names line with no expression syntax) is found by one Aho-Corasick pass
 //     over the line folded as regexp2 folds it, which also counts it.
