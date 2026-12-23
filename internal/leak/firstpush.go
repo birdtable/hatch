@@ -65,7 +65,7 @@ func (r *runner) emptyBase() (string, error) {
 	}
 	tree, err := secrets.EmptyTree(r.ctx, r.git, r.top)
 	if err != nil {
-		return "", fmt.Errorf("the empty tree: %w", err)
+		return "", fmt.Errorf("the empty tree: %w", inWords(err))
 	}
 	r.empty = tree
 	return tree, nil

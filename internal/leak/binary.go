@@ -23,13 +23,13 @@ func (r *runner) binaries(c change) ([]exemption, error) {
 	}
 	tree, err := r.emptyBase()
 	if err != nil {
-		return nil, fmt.Errorf("%sthe empty tree cannot be read: %w", c.where, err)
+		return nil, fmt.Errorf("%sthe empty tree cannot be read: %w", c.where, inWords(err))
 	}
 	g := r.git
 	g.MaxOutput = 16 << 20
 	res, err := g.Run(r.ctx, r.top, "--attr-source="+tree, "diff-tree", "-r", "-z", "--numstat", "--no-renames", "--no-ext-diff", "--no-textconv", c.base, c.head)
 	if err != nil {
-		return nil, fmt.Errorf("%sthe range's binary files cannot be listed: %w", c.where, err)
+		return nil, fmt.Errorf("%sthe range's binary files cannot be listed: %w", c.where, inWords(err))
 	}
 	if res.Code != 0 {
 		return nil, fmt.Errorf("%sgit could not list the range's binary files", c.where)

@@ -155,7 +155,8 @@ func TestATimeoutIsTriedAgainAndABadCertificateIsNot(t *testing.T) {
 	s := flaky(t, func(w http.ResponseWriter, r *http.Request) {
 		if slow.Load() {
 			<-r.Context().Done()
-			return
+			// A return would answer 200 with no body, which a client that is still closing can read.
+			panic(http.ErrAbortHandler)
 		}
 		_, _ = w.Write([]byte("ok"))
 	})

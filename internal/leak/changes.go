@@ -55,7 +55,7 @@ func (r *runner) changes(s span) ([]change, error) {
 func (r *runner) history(s span) ([]change, error) {
 	entries, err := r.git.R.Log(r.ctx, r.top, "", s.head)
 	if err != nil {
-		return nil, fmt.Errorf("the history cannot be read: %w", gitrun.Bare(err))
+		return nil, fmt.Errorf("the history cannot be read: %w", inWords(err))
 	}
 	var all []change
 	// Log answers each commit after its parents; the check reads newest first, as git log did.
@@ -102,7 +102,7 @@ func (r *runner) commitChange(e gg.LogEntry, head string) (change, error) {
 func (r *runner) unpublished(s span) ([]gg.LogEntry, error) {
 	entries, err := r.git.R.Log(r.ctx, r.top, s.base, s.head)
 	if err != nil {
-		return nil, fmt.Errorf("the range's commits cannot be read: %w", gitrun.Bare(err))
+		return nil, fmt.Errorf("the range's commits cannot be read: %w", inWords(err))
 	}
 	published, err := r.git.Commit(r.ctx, r.top, r.baseRef)
 	if err != nil {
@@ -110,7 +110,7 @@ func (r *runner) unpublished(s span) ([]gg.LogEntry, error) {
 	}
 	others, err := r.git.R.Log(r.ctx, r.top, published, s.head)
 	if err != nil {
-		return nil, fmt.Errorf("the range's commits past %s cannot be read: %w", r.baseRef, gitrun.Bare(err))
+		return nil, fmt.Errorf("the range's commits past %s cannot be read: %w", r.baseRef, inWords(err))
 	}
 	past := make(map[string]bool, len(others))
 	for _, e := range others {
