@@ -1150,7 +1150,7 @@ func attrTree(ctx context.Context, g gitrun.Git, top string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("git's version cannot be read: %w", gitrun.Bare(err))
 	}
-	if err := checkGitVersion(v); err != nil {
+	if err := CheckGitVersion(v); err != nil {
 		return "", err
 	}
 	f, err := g.Read(ctx, top, []string{"rev-parse", "--show-object-format"}, gitrun.Expr)
@@ -1168,17 +1168,17 @@ func attrTree(ctx context.Context, g gitrun.Git, top string) (string, error) {
 
 var versionLine = regexp.MustCompile(`^git version ([0-9]+)\.([0-9]+)`)
 
-// checkGitVersion is an error unless the line git --version printed names 2.42
+// CheckGitVersion is an error unless the line git --version printed names 2.42
 // or later, the first git whose GIT_ATTR_SOURCE this scan needs.
-func checkGitVersion(line string) error {
+func CheckGitVersion(line string) error {
 	m := versionLine.FindStringSubmatch(strings.TrimSpace(line))
 	if m == nil {
-		return errors.New("git's version cannot be read, so GIT_ATTR_SOURCE cannot be relied on")
+		return &gitrun.Told{Words: "git's version cannot be read, so GIT_ATTR_SOURCE cannot be relied on"}
 	}
 	major, _ := strconv.Atoi(m[1])
 	minor, _ := strconv.Atoi(m[2])
 	if major < 2 || (major == 2 && minor < 42) {
-		return fmt.Errorf("git %d.%d is older than 2.42 and has no GIT_ATTR_SOURCE, so a .gitattributes of the branch could hide a file from gitleaks: use git 2.42 or later", major, minor)
+		return &gitrun.Told{Words: fmt.Sprintf("git %d.%d is older than 2.42 and has no GIT_ATTR_SOURCE, so a .gitattributes of the branch could hide a file from gitleaks: use git 2.42 or later", major, minor)}
 	}
 	return nil
 }

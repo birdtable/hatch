@@ -790,7 +790,7 @@ func TestAnOlderGitIsRefusedByName(t *testing.T) {
 		"something else":                     false,
 		"":                                   false,
 	} {
-		if err := checkGitVersion(line + "\n"); (err == nil) != ok {
+		if err := CheckGitVersion(line + "\n"); (err == nil) != ok {
 			t.Errorf("%q: error %v, want ok %v", line, err, ok)
 		}
 	}
