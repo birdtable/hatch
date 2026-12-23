@@ -41,7 +41,6 @@ func stepRunner(t *testing.T, dir string, env []string) (*runner, *bytes.Buffer,
 // stepped reads the pushed range as Run does and runs the named steps of the check alone, in Run's order, printing
 // what Run prints of each. It is for a test of those steps: the steps before them, and the gitleaks build of the
 // secrets step, are not paid for. That Run calls each step is held by the tests that call leak.
-// The step table here is a copy of Run's: a step added to Run is added here too.
 func stepped(t *testing.T, dir string, steps []string, env ...string) (int, string, string) {
 	t.Helper()
 	r, out, errb := stepRunner(t, dir, env)
@@ -53,10 +52,7 @@ func stepped(t *testing.T, dir string, steps []string, env ...string) (int, stri
 		fmt.Fprintln(out, firstNote)
 	}
 	ran := 0
-	for _, step := range []struct {
-		name string
-		run  func(*runner, []span, string, string) (int, string)
-	}{{"exempt", (*runner).exemptRead}, {"hooks", (*runner).hooks}, {"public-text", (*runner).publicText}, {"names", (*runner).names}, {"secrets", (*runner).secrets}} {
+	for _, step := range checkSteps() {
 		if !slices.Contains(steps, step.name) {
 			continue
 		}

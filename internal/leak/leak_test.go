@@ -119,9 +119,12 @@ func TestAChangeUnderHooksIsRefusedUnlessAllowed(t *testing.T) {
 	// A list that cannot be read is exit 2: at the first step that would print a path, and on a push that names none
 	// at the names step.
 	missing := "NAMES_FILE=" + filepath.Join(t.TempDir(), "none")
-	code, _, errb = leak(t, dir, RefsVar+"="+refs, missing)
+	code, out, errb = leak(t, dir, RefsVar+"="+refs, missing)
 	if code != 2 || !strings.Contains(errb, "hooks: ") || strings.Contains(errb, "hooks/pre-push") {
 		t.Errorf("an unread list, a path to print: got %d\n%s", code, errb)
+	}
+	if !strings.Contains(out, "hatch leak: not read: public-text, names, secrets\n") {
+		t.Errorf("a step that could not read names the steps after it:\n%s", out)
 	}
 	dir, refs = push(t, map[string]string{"a.txt": "fine\n"}, "add a file")
 	_, base, _ = strings.Cut(refs, ":")
@@ -147,6 +150,9 @@ func TestPublicTextIsRefusedByPlaceAndNeverPrinted(t *testing.T) {
 	}
 	if strings.Contains(out+errb, word) {
 		t.Errorf("the refusal printed the text it found:\n%s%s", out, errb)
+	}
+	if !strings.Contains(out, "hatch leak: not read: names, secrets\n") {
+		t.Errorf("a refusal names the steps after it:\n%s", out)
 	}
 	for _, want := range []string{"notes.txt, line 2: a decision id", "the path of file", "message line 1: a decision id"} {
 		if !strings.Contains(errb, want) {
@@ -188,20 +194,23 @@ func TestANameOnTheListIsRefusedAndNeverPrinted(t *testing.T) {
 	word := "zork" + "mid"
 	dir, refs := push(t, map[string]string{"a.txt": "fine\nsay " + strings.ToUpper(word) + " here\n"}, "add a")
 	list := filepath.Join(t.TempDir(), "names.txt")
-	if err := os.WriteFile(list, []byte("# the list\nzork(mid|end)\n"), 0o600); err != nil {
+	if err := os.WriteFile(list, []byte("# the list\nzork(mid|end)\n\nqzv\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+list)
 	if code != 1 || !strings.Contains(out, "names refused") || !strings.Contains(errb, "a.txt, line 2: a name on the private list") {
 		t.Fatalf("exit %d\nout %s\nerr %s", code, out, errb)
 	}
+	if !strings.Contains(out, "hatch leak: not read: secrets\n") {
+		t.Errorf("a refusal names the steps after it:\n%s", out)
+	}
 	if all := strings.ToLower(out + errb); strings.Contains(all, word) || strings.Contains(all, "zork(") {
 		t.Errorf("the refusal printed the name or its entry:\n%s%s", out, errb)
 	}
 	clean, refs2 := push(t, map[string]string{"b.txt": "fine\n"}, "add b")
 	_, out, _ = leak(t, clean, RefsVar+"="+refs2, "NAMES_FILE="+list)
-	if !strings.Contains(out, "names ok") {
-		t.Errorf("a clean range passes the names step:\n%s", out)
+	if !strings.Contains(out, "names ok, 1 files and 1 commits, 2 entries\n") || strings.Contains(out, "not read:") {
+		t.Errorf("a clean range passes the names step, which counts the entries, and every step is read:\n%s", out)
 	}
 }
 

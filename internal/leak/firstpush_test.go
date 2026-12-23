@@ -89,7 +89,7 @@ func TestAKeyInAFirstPushIsRefused(t *testing.T) {
 	for _, name := range []string{"conf.txt", "tools/task.sum"} {
 		dir, refs := unpushed(t, map[string]*string{name: holds(line)})
 		code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+namesFile(t))
-		if code != 1 || !strings.Contains(out, "names ok") || !strings.Contains(out, "secrets refused") {
+		if code != 1 || !strings.Contains(out, "names ok") || !strings.Contains(out, "secrets refused") || strings.Contains(out, "not read:") {
 			t.Errorf("%s: exit %d\nout %s\nerr %s", name, code, out, errb)
 		}
 	}
