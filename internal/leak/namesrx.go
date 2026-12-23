@@ -13,8 +13,9 @@ import (
 // loadNames reads the private-names list at path into classes: one regular expression a line, # comments and
 // blank lines ignored, matched without case, as the fleet's names.mjs reads it. The path is absolute and
 // clean, and the file lies outside the work tree at top, in any spelling. An unreadable list, a line that does
-// not compile and a list of no entry are errors, and then nothing was checked. Nothing of an entry is in an
-// error: a line is named by its number alone.
+// not compile, a line listEdges refuses, a line with another anchor of the text, a line that matches the empty
+// text and a list of no entry are errors, and then nothing was checked. Nothing of an entry is in an error: a
+// line is named by its number alone.
 func loadNames(path, top string) ([]class, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, errors.New("the names list is named by an absolute, clean path")
@@ -50,15 +51,36 @@ func parseNames(text string) ([]class, error) {
 			continue
 		}
 		opts := regexp2.RegexOptions(regexp2.ECMAScript | regexp2.IgnoreCase)
-		re, err := regexp2.Compile(listEdges(l), opts)
+		re, err := compileName(l, opts)
 		if err != nil {
-			return nil, fmt.Errorf("line %d of the names list is not a regular expression this check can read", i+1)
+			return nil, fmt.Errorf("line %d of the names list %w", i+1, err)
 		}
-		re.MatchTimeout = matchTimeout
 		out = append(out, class{name: "name", what: "a name on the private list", src: l, re: re, opts: opts})
 	}
 	if len(out) == 0 {
 		return nil, errors.New("the names list holds no entry, so nothing was checked")
 	}
 	return out, nil
+}
+
+// compileName compiles one line of the names list. No error of it holds anything of the line.
+func compileName(line string, opts regexp2.RegexOptions) (*regexp2.Regexp, error) {
+	unreadable := errors.New("is not a regular expression this check can read")
+	expr, ok := listEdges(line)
+	re, err := regexp2.Compile(expr, opts)
+	if err != nil {
+		return nil, unreadable
+	}
+	anchor, err := textAnchor(expr, opts)
+	if err != nil {
+		return nil, unreadable
+	}
+	if !ok || anchor {
+		return nil, errors.New("has an anchor this check cannot read")
+	}
+	re.MatchTimeout = matchTimeout
+	if empty, err := re.MatchString(""); err != nil || empty {
+		return nil, errors.New("matches the empty text")
+	}
+	return re, nil
 }
