@@ -29,10 +29,10 @@ const notPush = "this is no push check: hooks, public-text and secrets did not r
 const notWhole = "it could not be read whole (an object the clone does not hold, a commit git cannot give as " +
 	"stored, or a read or a pattern past its cap or time)"
 
-// tooBig is a binary file past binaryCap: its text is this package's own, a place and a size, and git's none.
-type tooBig string
+// ownWords is a failed read whose text is this package's own, such as a place and a size, and git's none.
+type ownWords string
 
-func (e tooBig) Error() string { return string(e) }
+func (e ownWords) Error() string { return string(e) }
 
 // historyUsage is what is wrong with a --names-history run's arguments and environment, or nil.
 func historyUsage(environ []string, rev string, beside bool) error {
@@ -55,8 +55,8 @@ func historyUsage(environ []string, rev string, beside bool) error {
 
 // readFailed is why a read failed, in fixed words.
 func readFailed(err error) string {
-	if big, ok := errors.AsType[tooBig](err); ok {
-		return big.Error()
+	if own, ok := errors.AsType[ownWords](err); ok {
+		return own.Error()
 	}
 	switch {
 	case errors.Is(err, gg.ErrPastCap):
@@ -68,7 +68,7 @@ func readFailed(err error) string {
 }
 
 // namesHistory runs --names-history in dir and returns its exit code.
-func (r *runner) namesHistory(dir, listVar, rev string) int {
+func (r *runner) namesHistory(dir, listVar, rev string) (code int) {
 	fail := func(line string) int {
 		return say(r.stderr, exitError, "hatch leak: names: %s\n", line)
 	}
@@ -96,6 +96,19 @@ func (r *runner) namesHistory(dir, listVar, rev string) int {
 	if err != nil {
 		return fail("--names-history names no commit of this clone")
 	}
+	// Every read from here is of the objects alone, but the clone's refs.
+	clone := r.top
+	tmp, problem := r.objectsOnly()
+	if tmp != "" {
+		defer func() {
+			if err := os.RemoveAll(tmp); err != nil {
+				code = fail("the folder it read through cannot be removed")
+			}
+		}()
+	}
+	if problem != "" {
+		return fail(problem)
+	}
 	if say(r.stdout, exitOK, "hatch leak: names over the history of %s; %s. Not read: ref names, the content of "+
 		"submodules, and all that is not in git (issues, pull requests, releases)\n", head, notPush) != exitOK {
 		return exitError
@@ -103,7 +116,7 @@ func (r *runner) namesHistory(dir, listVar, rev string) int {
 	if err := r.exemptUnused(head); err != nil {
 		return fail("whether the commit holds " + exemptFile + " cannot be read")
 	}
-	got, problem := r.readHistory(classes, head)
+	got, problem := r.readHistory(classes, clone, head)
 	if problem != "" {
 		return fail(problem)
 	}
@@ -134,6 +147,41 @@ func (r *runner) cutHistory() string {
 	return "the clone has a graft file, so its history is not the commits' own"
 }
 
+// objectsOnly points r at a new repository that borrows the clone's objects and holds no file and no index. In the
+// clone itself git's diff takes a file of the work tree for the object the index says it is, so an object the clone
+// does not hold would be read from a file and the history would pass for whole. tmp is the folder to remove, or "".
+func (r *runner) objectsOnly() (tmp, problem string) {
+	const not = "a folder to read the objects through cannot be made"
+	ask := func(args ...string) (string, bool) {
+		res, err := r.git.Run(r.ctx, r.top, append([]string{"rev-parse"}, args...)...)
+		return strings.TrimRight(string(res.Stdout), "\r\n"), err == nil && res.Code == 0
+	}
+	objects, ok := ask("--path-format=absolute", "--git-path", "objects")
+	format, ok2 := ask("--show-object-format")
+	if !ok || !ok2 || objects == "" || strings.ContainsAny(objects, "\r\n") {
+		return "", "where the clone's objects are cannot be read"
+	}
+	tmp, err := os.MkdirTemp("", "hatch-leak-history-")
+	if err != nil {
+		return "", not
+	}
+	res, err := r.git.Run(r.ctx, tmp, "init", "--quiet", "--template=", "--object-format="+format)
+	if err != nil || res.Code != 0 {
+		return tmp, not
+	}
+	info := filepath.Join(tmp, ".git", "objects", "info")
+	if err := os.MkdirAll(info, 0o700); err != nil {
+		return tmp, not
+	}
+	if err := os.WriteFile(filepath.Join(info, "alternates"), []byte(filepath.ToSlash(objects)+"\n"), 0o600); err != nil {
+		return tmp, not
+	}
+	if r.top, err = r.git.Top(r.ctx, tmp); err != nil {
+		return tmp, not
+	}
+	return tmp, ""
+}
+
 // exemptUnused says that the named commit's .hatch-exempt was not used, when it holds one.
 func (r *runner) exemptUnused(head string) error {
 	meta, err := r.entry(head, exemptFile)
@@ -154,7 +202,7 @@ type historyRead struct {
 
 // readHistory reads every commit head reaches and the tags of those commits, or says in fixed words what it could
 // not read.
-func (r *runner) readHistory(classes []class, head string) (historyRead, string) {
+func (r *runner) readHistory(classes []class, clone, head string) (historyRead, string) {
 	var got historyRead
 	base, err := r.emptyBase()
 	if err != nil {
@@ -186,7 +234,7 @@ func (r *runner) readHistory(classes []class, head string) (historyRead, string)
 	for _, e := range entries {
 		reached[e.ID] = true
 	}
-	if err := r.readTags(classes, reached, &got); err != nil {
+	if err := r.readTags(classes, clone, reached, &got); err != nil {
 		return got, "the annotated tags cannot be read: " + readFailed(err)
 	}
 	return got, ""
@@ -194,11 +242,11 @@ func (r *runner) readHistory(classes []class, head string) (historyRead, string)
 
 // readTags reads the text of every annotated tag object the clone holds, whether a ref names it or not, whose
 // commit is reached, a tag of a tag included.
-func (r *runner) readTags(classes []class, reached map[string]bool, got *historyRead) error {
+func (r *runner) readTags(classes []class, clone string, reached map[string]bool, got *historyRead) error {
 	g := r.git
 	g.MaxOutput = 64 << 20
 	// A ref that names an object the clone does not hold fails here: its tag would be passed over in the list below.
-	if res, err := g.Run(r.ctx, r.top, "for-each-ref", "--format=%(objecttype)"); err != nil || res.Code != 0 {
+	if res, err := g.Run(r.ctx, clone, "for-each-ref", "--format=%(objecttype)"); err != nil || res.Code != 0 {
 		return errors.New("the clone's refs cannot be read")
 	}
 	res, err := g.Run(r.ctx, r.top, "cat-file", "--batch-all-objects", "--unordered", "--batch-check=%(objecttype) %(objectname)")
@@ -249,14 +297,14 @@ func tagged(text map[string]string, id string) (kind, target string, err error) 
 		target, ok := strings.CutPrefix(object, "object ")
 		kind, ok2 := strings.CutPrefix(typed, "type ")
 		if !ok || !ok2 || !full(target) {
-			return "", "", errors.New("a tag names no object this check can read")
+			return "", "", ownWords("a tag's chain of tags does not resolve: a tag in it names no object this check can read")
 		}
 		if kind != "tag" {
 			return kind, target, nil
 		}
 		id = target
 	}
-	return "", "", errors.New("a tag names tags more than 16 deep")
+	return "", "", ownWords("a tag's chain of tags does not resolve: it is more than 16 tags deep")
 }
 
 // sayHistory prints what a run found and returns its exit code.

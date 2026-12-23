@@ -202,6 +202,14 @@ func TestAHistoryThatIsNotAllThereIsExit2(t *testing.T) {
 			drop(t, dir, "HEAD~1:"+madeUp+".txt")
 			return dir
 		},
+		"a file's object and its work tree copy gone": func(t *testing.T, dir string) string {
+			t.Helper()
+			drop(t, dir, "HEAD~1:"+madeUp+".txt")
+			if err := os.Remove(filepath.Join(dir, madeUp+".txt")); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		},
 		"a commit gone": func(t *testing.T, dir string) string {
 			t.Helper()
 			drop(t, dir, "HEAD~1")
@@ -211,6 +219,15 @@ func TestAHistoryThatIsNotAllThereIsExit2(t *testing.T) {
 			t.Helper()
 			git(t, dir, "tag", "-a", "-m", "a release", "v1")
 			drop(t, dir, "refs/tags/v1")
+			return dir
+		},
+		"a tag inside a tag gone": func(t *testing.T, dir string) string {
+			t.Helper()
+			git(t, dir, "tag", "-a", "-m", "a release", "inner")
+			git(t, dir, "tag", "-a", "-m", "over it", "outer", "inner")
+			id := git(t, dir, "rev-parse", "refs/tags/inner")
+			git(t, dir, "tag", "-d", "inner")
+			drop(t, dir, id)
 			return dir
 		},
 	} {
@@ -228,7 +245,7 @@ func TestAHistoryThatIsNotAllThereIsExit2(t *testing.T) {
 			}
 			// One line, ending in words of this check's own.
 			fixed := strings.HasSuffix(errb, notWhole+"\n") || strings.HasSuffix(errb, "not all here\n") ||
-				strings.HasSuffix(errb, "not the commits' own\n")
+				strings.HasSuffix(errb, "not the commits' own\n") || strings.HasSuffix(errb, "this check can read\n")
 			if !fixed || strings.Count(errb, "\n") != 1 {
 				t.Errorf("err %q, want one line of fixed words", errb)
 			}
