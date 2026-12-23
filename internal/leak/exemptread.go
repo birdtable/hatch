@@ -101,7 +101,7 @@ func (r *runner) readBlob(ctx context.Context, e exemption, idLen int, ms []*mat
 		return blobRead{}, fmt.Errorf("%s: the size of its blob cannot be read: %v", place, gitrun.Bare(err))
 	}
 	if size > binaryCap {
-		return blobRead{}, fmt.Errorf("%s: its blob is %d bytes, past the %d MiB a read of it may take, so it was not read", sized, size, binaryCap>>20)
+		return blobRead{}, tooBig(fmt.Sprintf("%s: its blob is %d bytes, past the %d MiB a read of it may take, so it was not read", sized, size, binaryCap>>20))
 	}
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)

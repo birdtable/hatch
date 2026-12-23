@@ -113,7 +113,16 @@ func capFor(flagged bool, flagValue int, environ []string) (int, error) {
 }
 
 const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--secrets-config <path>] [--max-target-megabytes <n>] [--gitleaks <path>] [--timeout <duration>]
+       hatch leak --names-list-env <VAR> --names-history <commit> [--timeout <duration>]
        hatch leak --warm [--base-ref <ref>] [--gitleaks <path>] [--timeout <duration>]
+  --names-history   run the names step alone over every commit the named one reaches, the root included: diffs, paths,
+                    messages, identities and headers, and the text of each annotated tag object in the clone whose
+                    commit is reached. It is no push check: hooks, public-text and secrets do not run, and
+                    .hatch-exempt does not hold. It reads this clone whatever origin holds, fetches nothing and changes
+                    nothing. Not read: ref names, the content of submodules, and all that is not in git (issues, pull
+                    requests, releases). A shallow clone, a graft file or an object the clone does not hold is exit 2;
+                    replace refs are not followed. Every hit is listed, and past 1000 they are counted. Only
+                    --names-list-env and --timeout may stand beside it, and HATCH_HOOK_REFS set to anything is exit 2.
   --warm            check nothing: build the pinned gitleaks the secrets step would run, when go's cache lacks it
   --gitleaks        run this gitleaks and build none. It is a path, never looked up on PATH, and no pushed commit may
                     track it. It runs only when its build info, read without running it, says it is the tool of
@@ -225,6 +234,8 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	fl.StringVar(&secretsConfig, "secrets-config", "", "")
 	var warm bool
 	fl.BoolVar(&warm, "warm", false, "")
+	var lookAt string
+	fl.StringVar(&lookAt, "names-history", "", "")
 	var gitleaksPath string
 	fl.StringVar(&gitleaksPath, "gitleaks", "", "")
 	fl.StringVar(&baseRef, "base-ref", "refs/remotes/origin/main", "")
@@ -233,7 +244,10 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	fl.IntVar(&capMB, "max-target-megabytes", capMB, "")
 	err := fl.Parse(args)
 	flagged, unnamedScanner := false, false
+	whole, beside := false, false // --names-history, and a flag that may not stand beside it
 	fl.Visit(func(f *flag.Flag) {
+		whole = whole || f.Name == "names-history"
+		beside = beside || !slices.Contains([]string{"names-history", "names-list-env", "timeout"}, f.Name)
 		flagged = flagged || f.Name == "max-target-megabytes"
 		unnamedScanner = unnamedScanner || f.Name == "gitleaks" && gitleaksPath == ""
 	})
@@ -249,6 +263,9 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	if reason := secretsConfigProblem(secretsConfig); err == nil && reason != "" {
 		err = errors.New(reason)
 	}
+	if err == nil && whole {
+		err = historyUsage(environ, lookAt, beside)
+	}
 	if err != nil || fl.NArg() != 0 || (listVar == "" && !warm) || timeout <= 0 {
 		if err == nil {
 			err = errors.New("--names-list-env is required, and --timeout more than zero, and no argument follows")
@@ -260,6 +277,10 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	fail := func(format string, a ...any) int {
 		fmt.Fprintf(stderr, "hatch leak: "+format+"\n", a...)
 		return exitError
+	}
+	if whole {
+		r := &runner{ctx: ctx, environ: environ, stdout: stdout, stderr: stderr, timeout: timeout}
+		return r.namesHistory(dir, listVar, lookAt) //nolint:contextcheck // r holds ctx, as for every step
 	}
 	g, err := gitrun.OpenLogin(timeout, gitrun.MaxListing)
 	if err != nil {
@@ -651,19 +672,11 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 			found = append(found, fmt.Sprintf("the pushed ref name %d: %s", si+1, h.cls.what))
 		}
 		for i, text := range s.tags {
-			signed := tagSignature(text)
-			for n, line := range strings.Split(text, "\n") {
-				hs, err := scan(classes, line)
-				if err != nil {
-					return exitError, err.Error()
-				}
-				for _, h := range hs {
-					if chance(h.cls, signed[n+1]) {
-						continue
-					}
-					found = append(found, fmt.Sprintf("the pushed tag object %d, line %d: %s", i+1, n+1, h.cls.what))
-				}
+			hits, err := tagHits(classes, fmt.Sprintf("the pushed tag object %d", i+1), text)
+			if err != nil {
+				return exitError, err.Error()
 			}
+			found = append(found, hits...)
 		}
 		base := s.base
 		if r.first {
@@ -673,41 +686,12 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 		if err != nil {
 			return exitError, fmt.Sprintf("the range's commits cannot be read: %v", gitrun.Bare(err))
 		}
-		ids := make([]string, len(entries))
-		for i, e := range entries {
-			if !full(e.ID) {
-				return exitError, "git log wrote a record the check cannot read"
-			}
-			ids[i] = e.ID
-		}
-		objs, err := r.git.Objects(r.ctx, r.top, "commit", ids)
+		hits, err := r.commitHits(classes, entries)
 		if err != nil {
 			return exitError, err.Error()
 		}
-		// Log answers each commit after its parents; the hits are listed newest first, as git log did.
-		for i, e := range slices.Backward(entries) {
-			ncommits++
-			read := map[string]map[string]bool{"author": {}, "committer": {}}
-			author := e.Author.Name + " <" + e.Author.Email + ">"
-			committer := e.Committer.Name + " <" + e.Committer.Email + ">"
-			for _, t := range []struct{ place, text string }{{"author", author}, {"committer", committer}, {"message", e.Message}} {
-				hs, err := scan(classes, t.text)
-				if err != nil {
-					return exitError, err.Error()
-				}
-				for _, h := range hs {
-					found = append(found, fmt.Sprintf("commit %s, %s line %d: %s", e.ID, t.place, h.line, h.cls.what))
-					if read[t.place] != nil {
-						read[t.place][h.cls.what] = true
-					}
-				}
-			}
-			more, err := r.headerHits(classes, e.ID, objs[i], read)
-			if err != nil {
-				return exitError, err.Error()
-			}
-			found = append(found, more...)
-		}
+		found = append(found, hits...)
+		ncommits += len(entries)
 	}
 	note := leftOutNote(left) + r.lineNote() + r.shortNote()
 	r.lines.used, r.short = nil, nil
@@ -719,6 +703,65 @@ func (r *runner) scanRange(classes []class, spans []span) (int, string) {
 		return exitRefused, line
 	}
 	return exitOK, fmt.Sprintf(", %d files and %d commits%s", nfiles, ncommits, note)
+}
+
+// tagHits reads each line of an annotated tag object's text, and names a hit by place and line.
+func tagHits(classes []class, place, text string) ([]string, error) {
+	var found []string
+	signed := tagSignature(text)
+	for n, line := range strings.Split(text, "\n") {
+		hits, err := scan(classes, line)
+		if err != nil {
+			return nil, err
+		}
+		for _, h := range hits {
+			if !chance(h.cls, signed[n+1]) {
+				found = append(found, fmt.Sprintf("%s, line %d: %s", place, n+1, h.cls.what))
+			}
+		}
+	}
+	return found, nil
+}
+
+// commitHits reads each commit's message, identities and headers. entries are Log's, and the hits are listed
+// newest first.
+func (r *runner) commitHits(classes []class, entries []gg.LogEntry) ([]string, error) {
+	var found []string
+	ids := make([]string, len(entries))
+	for i, e := range entries {
+		if !full(e.ID) {
+			return nil, errors.New("git log wrote a record the check cannot read")
+		}
+		ids[i] = e.ID
+	}
+	objs, err := r.git.Objects(r.ctx, r.top, "commit", ids)
+	if err != nil {
+		return nil, fmt.Errorf("%w", err)
+	}
+	// Log answers each commit after its parents; the hits are listed newest first, as git log did.
+	for i, e := range slices.Backward(entries) {
+		read := map[string]map[string]bool{"author": {}, "committer": {}}
+		author := e.Author.Name + " <" + e.Author.Email + ">"
+		committer := e.Committer.Name + " <" + e.Committer.Email + ">"
+		for _, t := range []struct{ place, text string }{{"author", author}, {"committer", committer}, {"message", e.Message}} {
+			hs, err := scan(classes, t.text)
+			if err != nil {
+				return nil, err
+			}
+			for _, h := range hs {
+				found = append(found, fmt.Sprintf("commit %s, %s line %d: %s", e.ID, t.place, h.line, h.cls.what))
+				if read[t.place] != nil {
+					read[t.place][h.cls.what] = true
+				}
+			}
+		}
+		more, err := r.headerHits(classes, e.ID, objs[i], read)
+		if err != nil {
+			return nil, err
+		}
+		found = append(found, more...)
+	}
+	return found, nil
 }
 
 // leftOut is a file whose content an exemption left unread: the exemption, and the place the note gives it,
