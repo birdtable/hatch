@@ -2,6 +2,8 @@ package shim
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -181,6 +183,11 @@ func TestTheShimRunsAPinThatIsMainsOrAnUpgradeTheCheckSumDatabaseVouchesFor(t *t
 		refused[name] = row{mod(prev) + asked, "a\n", mod(next) + line, nextSums, true, "", "does not require of that module"}
 		granted[name] = true
 	}
+	if cache := backslashCache(t); cache != "" {
+		const name = "a go.mod that cannot be read"
+		refused[name] = row{mod(prev) + asked, "a\n", mod(next) + asked, nextSums, true, "GOMODCACHE=" + cache, "cannot be read where go says it is"}
+		granted[name] = true
+	}
 	for name, c := range refused {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -224,4 +231,28 @@ func TestTheShimRunsAPinThatIsMainsOrAnUpgradeTheCheckSumDatabaseVouchesFor(t *t
 			}
 		})
 	}
+}
+
+// backslashCache is a module cache in a folder with a backslash in its name, for the row of a go.mod that cannot be
+// read: go writes the path of the release's go.mod with that backslash doubled, the shim reads a doubled one as a
+// Windows separator, and no file is where it then looks. Where a backslash parts folders, as on Windows, that reading
+// is right: the one Mkdir finds no parent, and the answer is "" for no row.
+func backslashCache(t *testing.T) string {
+	t.Helper()
+	cache := filepath.Join(t.TempDir(), `mod\cache`)
+	if err := os.Mkdir(cache, 0o700); errors.Is(err, fs.ErrNotExist) {
+		return ""
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	// go leaves a module cache read-only; this runs before TempDir's removal, which would fail on it.
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(cache, func(path string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				_ = os.Chmod(path, 0o700)
+			}
+			return nil
+		})
+	})
+	return cache
 }

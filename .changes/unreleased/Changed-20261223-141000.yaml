@@ -1,3 +1,0 @@
-kind: Changed
-body: 'The pre-push shim (SHA-256 f1663c4c0b7bbb8d00ace7fe6a45a9b8fbbdcf0aaefe8bddc07e1079e81f40cd) accepts a tools/hatch.mod that differs from origin/main''s where each version with a suffix (a pseudo-version, a pre-release or a build suffix) is the one the pinned release of hatch requires of that same module in its own go.mod, and refuses any other. Every github.com/birdtable module stays at a plain release.'
-time: 2026-12-23T14:10:00Z
