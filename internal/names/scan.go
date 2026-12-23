@@ -45,7 +45,9 @@ type commit struct {
 	headers []commithead.Header
 	// message is its whole message.
 	message string
-	// patch is what it changes, as go-gitrun's CommitPatch answers it: a
+	// parents is its parents, the first one first.
+	parents []string
+	// patch is what it changes, as scanner.patch answers it: a
 	// name it adds and a later commit removes is published all the same, and
 	// is read here.
 	patch string
