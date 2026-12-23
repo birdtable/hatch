@@ -27,7 +27,9 @@ import (
 //     whose group numbers it would move) is run on every line, alone.
 type matcher struct {
 	classes []class
+	names   bool      // the classes are the names list
 	binary  bool      // the lines read are a binary file's
+	short   int       // the matches of a binary file not counted, since the caller set it to 0
 	lit     *literals // the plain literal classes, counted; nil when none
 	exact   *literals // the required literals of the classes in gated that are case-sensitive, found in the line
 	fold    *literals // the same of the classes that fold case, found in the line folded
@@ -46,7 +48,7 @@ var numbered = regexp.MustCompile(`\\[1-9]|\\k<|\(\?\(`)
 // newMatcher compiles classes once. names is true for the names list, whose lines are folded and whose plain lines
 // are literals; patterns.json's classes are the other list, whose literals are derived.
 func newMatcher(classes []class, names bool) (*matcher, error) {
-	m := &matcher{classes: classes}
+	m := &matcher{classes: classes, names: names}
 	var alts []string
 	var lits []string
 	var litCls []int
@@ -224,6 +226,9 @@ func better(a, b []literal) bool {
 // lineState is one line, read as the matchers of a piece ask: its bytes, those folded as regexp2 folds, its runes.
 type lineState struct {
 	line                         string
+	piece                        string // the piece the line is in
+	start                        int    // where the line starts in it
+	at                           pieceAt
 	raw, folded                  []byte
 	runes                        []rune
 	haveRaw, haveFold, haveRunes bool
@@ -266,6 +271,11 @@ func (l *lineState) runesOf() []rune {
 // scanPiece scans each line of piece against each matcher once, and returns the hits, per line, in scan's order.
 // ctx's deadline is read between lines: a piece read past it is an error, never a pass.
 func scanPiece(ctx context.Context, ms []*matcher, piece string) ([][]hit, error) {
+	return scanPieceAt(ctx, ms, piece, pieceAt{})
+}
+
+// scanPieceAt is scanPiece for a piece of a file, at being where it stands there.
+func scanPieceAt(ctx context.Context, ms []*matcher, piece string, at pieceAt) ([][]hit, error) {
 	out := make([][]hit, len(ms))
 	counts := make([][]int, len(ms))
 	gate := make([][]int, len(ms))
@@ -273,10 +283,11 @@ func scanPiece(ctx context.Context, ms []*matcher, piece string) ([][]hit, error
 		counts[i] = make([]int, len(m.classes))
 		gate[i] = make([]int, len(m.classes))
 	}
-	var ls lineState
-	n := 0
+	ls := lineState{piece: piece, at: at}
+	n, next := 0, 0
 	for raw := range strings.SplitSeq(piece, "\n") {
 		n++
+		ls.start, next = next, next+len(raw)+1
 		if n%1024 == 0 {
 			if ctx.Err() != nil {
 				return nil, fmt.Errorf("the read passed the hook's deadline: %w", context.Cause(ctx))
@@ -364,6 +375,15 @@ func (m *matcher) line(ls *lineState, counts, gate []int, n int) ([]hit, error) 
 	for ci, k := range counts {
 		if k == 0 {
 			continue
+		}
+		if m.names && m.binary {
+			// The count alone says nothing of where a match stands, so the matches are found again.
+			var err error
+			if k, err = m.counted(&m.classes[ci], ls); errors.Is(err, errPastTime) {
+				return nil, fmt.Errorf("a pattern of class %s ran past its time", m.classes[ci].name)
+			} else if err != nil {
+				return nil, err
+			}
 		}
 		if whole, err := m.classes[ci].wholeLine(ls.line, m.binary); err != nil {
 			return nil, err

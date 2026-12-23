@@ -170,7 +170,8 @@ func readPieces(ctx context.Context, src io.Reader, size int64, idLen int, ms []
 			}
 		}
 		rd.pieces++
-		scanned, serr := scanPiece(ctx, ms, string(piece))
+		at := pieceAt{before: rd.pieces > 1, after: total < size || carryUnread > 0, seen: len(buf) - unread}
+		scanned, serr := scanPieceAt(ctx, ms, string(piece), at)
 		if serr != nil {
 			return blobRead{}, serr
 		}
