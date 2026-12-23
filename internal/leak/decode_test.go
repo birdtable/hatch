@@ -120,3 +120,18 @@ func TestTheNamesStepDecodesTextAndNoBinaryFile(t *testing.T) {
 		t.Fatalf("exit %d, want %d:\n%s%s", code, exitOK, out, errb)
 	}
 }
+
+// The names step finds a name with a slash where an added line and a commit's message write the slash another way.
+//
+// What it costs when this fails: a push publishes a listed name whose slash is written with a backslash or a code.
+func TestTheNamesStepReadsASlashWrittenAnotherWay(t *testing.T) {
+	t.Parallel()
+	list := filepath.Join(t.TempDir(), "names")
+	if err := os.WriteFile(list, []byte("quill/zork\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := based(t, nil)
+	apply(t, dir, "add quill&sol;zork", map[string]*string{"a.txt": new("say quill\\/zork here\n")})
+	code, out, errb := stepped(t, dir, []string{"names"}, RefsVar+"="+git(t, dir, "rev-parse", "HEAD")+":"+strings.Repeat("0", 40), "NAMES_FILE="+list)
+	unprinted(t, 1, code, out+errb, "names refused", "a.txt, line 1: a name on the private list", "message line 1: a name on the private list")
+}

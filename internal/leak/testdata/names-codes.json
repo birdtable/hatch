@@ -96,5 +96,25 @@
   {"entry":"qzxvkw","text":"100% of qz x vkw","found":false},
   {"entry":"qzxvkw","text":"C:\\qz\\xvkw","found":false},
   {"entry":"qzxvkw","text":"printf(\"%d\\n\", n)","found":false},
-  {"entry":"qzxvkw","text":"\\x71zxvkv","found":false}
+  {"entry":"qzxvkw","text":"\\x71zxvkv","found":false},
+
+  {"entry":"quill/zork","text":"quill\\/zork","found":true},
+  {"entry":"quill/zork","text":"quill\\\\/zork","found":true},
+  {"entry":"quill/zork","text":"quill\\\\\\/zork","found":true},
+  {"entry":"quill/zork","text":"quill\\u002fzork","found":true},
+  {"entry":"quill/zork","text":"quill\\\\u002fzork","found":true},
+  {"entry":"quill/zork","text":"quill\\x2fzork","found":true},
+  {"entry":"quill/zork","text":"quill\\57zork","found":true},
+  {"entry":"quill/zork","text":"quill%2Fzork","found":true},
+  {"entry":"quill/zork","text":"quill&#47;zork","found":true},
+  {"entry":"quill/zork","text":"quill&#x2f;zork","found":true},
+  {"entry":"quill/zork","text":"quill&sol;zork","found":true},
+  {"entry":"quill/zork","text":"quill\\u005c/zork","found":true},
+  {"entry":"quill/zork","text":"quill%5C%2Fzork","found":true},
+  {"entry":"quill\\\\/zork","text":"quill\\/zork","found":true},
+  {"entry":"quill\\\\zork","text":"quill\\zor%6B","found":true},
+  {"entry":"quill/zork","text":"quill\\zork","found":false},
+  {"entry":"quill/zork","text":"quill\\ /zork","found":false},
+  {"entry":"quill/zork","text":"quill/\\zork","found":false},
+  {"entry":"quill/zork","text":"quill%252Fzork","found":false}
 ]

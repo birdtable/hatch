@@ -2,6 +2,7 @@ package leak
 
 import (
 	"encoding/hex"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf16"
@@ -13,13 +14,19 @@ import (
 //
 // Decoding is one pass from left to right, and what it writes is not read again. A code is a byte, written %HH,
 // \xHH or \ and one to three octal digits up to 377, or a character, written \uHHHH, \u{H...}, \UHHHHHHHH,
-// &#D...; or &#xH...;. Adjacent bytes are one run of UTF-8, in which a byte that is part of no character is the
+// &#D...;, &#xH...; or &sol;, a slash. Adjacent bytes are one run of UTF-8, in which a byte that is part of no character is the
 // character of its number. Anything else stays as it stands, a surrogate with no partner and a number past the last
 // character among it. A decoded line end is one space.
+//
+// In what that pass writes, every backslash directly before a slash is taken away, however many there are, and a line
+// that holds such a pair is read decoded too.
 
-// decoded is line with its codes decoded, and whether it holds any.
+// slashes is a slash with the backslashes directly before it.
+var slashes = regexp.MustCompile(`\\+/`)
+
+// decoded is line as the second reading has it, and whether that reading decodes a code or takes a backslash away.
 func decoded(line string) (string, bool) {
-	if !strings.ContainsAny(line, `%\`) && !strings.Contains(line, "&#") {
+	if !strings.ContainsAny(line, `%\`) && !strings.Contains(line, "&#") && !strings.Contains(line, "&sol;") {
 		return line, false
 	}
 	var out strings.Builder
@@ -58,7 +65,11 @@ func decoded(line string) (string, bool) {
 		i++
 	}
 	flush()
-	return out.String(), found
+	text := out.String()
+	if strings.Contains(text, `\/`) {
+		text, found = slashes.ReplaceAllLiteralString(text, "/"), true
+	}
+	return text, found
 }
 
 // byteCode is the byte the code that starts s stands for, and the code's length, 0 when s starts none.
@@ -92,6 +103,8 @@ func byteCode(s string) (byte, int) {
 // runeCode is the character the code that starts s stands for, and the code's length, 0 when s starts none.
 func runeCode(s string) (rune, int) {
 	switch {
+	case strings.HasPrefix(s, "&sol;"):
+		return '/', len("&sol;")
 	case strings.HasPrefix(s, `\u{`):
 		return closed(s, 3, 16, '}')
 	case strings.HasPrefix(s, `\u`):
