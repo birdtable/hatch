@@ -72,7 +72,7 @@ func TestAPatternInABinaryIsFound(t *testing.T) {
 	}
 }
 
-// Seven clean binaries of about 6.8 MB each pass with no exemption, and a text diff past the 4 MiB cap is still
+// Seven clean binaries, past the 4 MiB cap of a patch together, pass with no exemption, and a text diff past the 4 MiB cap is still
 // refused.
 //
 // What it costs when this fails: a push of a few large binaries is refused whole, or a text diff past the cap passes
@@ -81,7 +81,7 @@ func TestCleanBinariesPastTheCapPassAndAHugeTextStillRefuses(t *testing.T) {
 	t.Parallel()
 	files := map[string]string{}
 	for i := range 7 {
-		files[fmt.Sprintf("plugins/p%d/plugin.wasm", i)] = binaryOf(i+1, 6_800_000, 0, "")
+		files[fmt.Sprintf("plugins/p%d/plugin.wasm", i)] = binaryOf(i+1, patchCap/6, 0, "")
 	}
 	dir, refs := exemptRepo(t, nil, files)
 	code, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+privateList(t, private))
