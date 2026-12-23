@@ -23,7 +23,7 @@ import (
 //
 // A line that holds a repeated mark is read a third time, by the same pass with each such mark read as one: a run of
 // backslashes before a code is one, and so is % with 25 written once or more before two hex digits, and & with amp;
-// once or more before a numbered entity or sol;. A code written in a code of another mark stays as the pass leaves it.
+// once or more before a numbered entity or sol;.
 
 // slashes is a slash with the backslashes directly before it.
 var slashes = regexp.MustCompile(`\\+/`)
