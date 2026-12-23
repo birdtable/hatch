@@ -1,3 +1,0 @@
-kind: Changed
-body: 'public-text (`home`): the temp folder of the account `runneradmin`, or of its short form `RUNNER~1`, is no hit: `AppData\Local\Temp` right under the account, and any path in it. Any other path under either name is a hit.'
-time: 2026-12-23T17:42:00Z

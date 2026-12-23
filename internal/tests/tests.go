@@ -305,6 +305,10 @@ usage: hatch tests packages [exclude...]
 // ended and is red: its verdict would rest on a stream cut short.
 var maxOutput = 1 << 29
 
+// tap is given the writer the run's stream goes to, nil without --stream, and answers the one the run
+// takes. A test puts its own there, to end a run once an event has arrived.
+var tap = func(w io.Writer) io.Writer { return w } //nolint:gochecknoglobals // a test's seam, as maxOutput is
+
 // drain is how long a run that is ended reads the output a process still holds, as go-proc v0.5.0 takes it
 // (as given, and refused at zero on Windows). It is the 10 s go-proc v0.4.0 defaulted to.
 const drain = 10 * time.Second
@@ -439,6 +443,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if o.stream {
 		cmd.Stdout, end = live(stdout)
 	}
+	cmd.Stdout = tap(cmd.Stdout)
 	res, err := proc.Run(ctx, cmd)
 	end()
 	var ended proc.Ended
