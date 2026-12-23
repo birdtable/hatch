@@ -15,6 +15,8 @@ task pre-push    # hatch leak: what a push would publish, no test; a push runs i
 
 `task --list` shows the rest.
 
+Before a push, lint the packages a change touches, named in place of the two here: `go tool -modfile=tools/golangci-lint.mod golangci-lint run ./internal/leak ./internal/hook`.
+
 A clone that points `core.hooksPath` at `hooks/` runs the hooks folder as the checked-out tree has it, so a branch can change what runs on your machine. Check out an outside pull request only in a clone where the hooks aren't installed, or read it on GitHub. A test on CI keeps `hooks/` to `pre-commit` and `pre-push` alone. That keeps another hook off main, not off your machine: git runs a branch's hooks when you check it out, before any test of it runs.
 
 ## Pull requests

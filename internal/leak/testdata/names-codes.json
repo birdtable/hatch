@@ -16,7 +16,7 @@
   {"entry":"qz%78vkw","text":"qz%78vkw","found":true},
 
   {"entry":"qz%78vkw","text":"qz%2578vkw","found":true},
-  {"entry":"qzxvkw","text":"qz%2578vkw","found":false},
+  {"entry":"qzxvkw","text":"qz%2578vkw","found":true},
   {"entry":"qzxvkw","text":"qz\\x5cx78vkw","found":false},
   {"entry":"qzxvkw","text":"qz&#37;78vkw","found":false},
 
@@ -116,10 +116,35 @@
   {"entry":"quill/zork","text":"quill\\zork","found":false},
   {"entry":"quill/zork","text":"quill\\ /zork","found":false},
   {"entry":"quill/zork","text":"quill/\\zork","found":false},
-  {"entry":"quill/zork","text":"quill%252Fzork","found":false},
+  {"entry":"quill/zork","text":"quill%252Fzork","found":true},
 
   {"entry":"quill/zork","text":"quill&SOL;zork","found":false},
   {"entry":"quill/zork","text":"quill&solzork","found":false},
 
-  {"entry":"quill/zork","text":"qu\\u0069ll\\/zork","found":true}
+  {"entry":"quill/zork","text":"qu\\u0069ll\\/zork","found":true},
+
+  {"entry":"quuxmarrow","text":"quu\\\\u0078marrow","found":true},
+  {"entry":"quuxmarrow","text":"quu\\\\x78marrow","found":true},
+  {"entry":"quuxmarrow","text":"quu\\\\170marrow","found":true},
+  {"entry":"quuxmarrow","text":"quu\\\\\\\\u0078marrow","found":true},
+  {"entry":"quuxmarrow","text":"quu%2578marrow","found":true},
+  {"entry":"quuxmarrow","text":"quu%252578marrow","found":true},
+  {"entry":"quuxmarrow","text":"quu&amp;#120;marrow","found":true},
+  {"entry":"quuxmarrow","text":"quu&amp;#x78;marrow","found":true},
+  {"entry":"quuxmarrow","text":"quu&amp;amp;#120;marrow","found":true},
+  {"entry":"quuxmarrow","text":"quu%5Cu0078marrow","found":false},
+  {"entry":"quuxmarrow","text":"quu\\x5cx78marrow","found":false},
+  {"entry":"quuxmarrow","text":"quu&#37;78marrow","found":false},
+  {"entry":"quuxmarrow","text":"quu&#92;u0078marrow","found":false},
+  {"entry":"quuxmarrow","text":"quu%26%23120%3Bmarrow","found":false},
+  {"entry":"quuxmarrow","text":"quu\\u005cu0078marrow","found":false},
+  {"entry":"quuxmarrow","text":"quu\\\\marrow","found":false},
+  {"entry":"quuxmarrow","text":"quu\\\\nmarrow","found":false},
+  {"entry":"quuxmarrow","text":"quu%2579marrow","found":false},
+  {"entry":"quuxmarrow","text":"quu%25marrow","found":false},
+  {"entry":"quuxmarrow","text":"quu&amp;x;marrow","found":false},
+  {"entry":"quill/zork","text":"quill&amp;sol;zork","found":true},
+  {"entry":"quill/zorx","text":"quill\\\\\\/zor%2578","found":true},
+  {"entry":"quu😀zork","text":"quu\\\\ud83d\\\\ude00zork","found":true},
+  {"entry":"quu😀zork","text":"quu\\ud83d\\\\ude00zork","found":true}
 ]
