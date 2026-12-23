@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dlclark/regexp2"
@@ -37,6 +38,7 @@ type class struct {
 	allowLine  []*regexp2.Regexp // whole lines that hold no hit of the class
 	binaryLine []*regexp2.Regexp // the same, for the lines of a binary file alone
 	group      int
+	codes      bool  // a line of text is read with its codes decoded as well: the names list's classes
 	lead       *lead // where its matches can start, when the pattern says so; nil when it does not
 }
 
@@ -237,11 +239,28 @@ func (c *class) allows(part string) (bool, error) {
 	return false, nil
 }
 
-// scanAs is scan, with each class's binaryLine read too when text is lines of a binary file.
+// lineHits counts c's hits on line: for a class that reads codes, in line or in what plain makes of it, whichever
+// has more.
+func (c *class) lineHits(line string, plain func() (string, bool)) (int, error) {
+	n, err := c.hits(line)
+	if err != nil || !c.codes {
+		return n, err
+	}
+	text, coded := plain()
+	if !coded {
+		return n, nil
+	}
+	more, err := c.hits(text)
+	return max(n, more), err
+}
+
+// scanAs is scan, with each class's binaryLine read too when text is lines of a binary file. A class that reads
+// codes has on a line the hits of the reading with more of them: the line as it stands, or decoded.
 func scanAs(classes []class, text string, binary bool) ([]hit, error) {
 	var out []hit
 	for i, raw := range strings.Split(text, "\n") {
 		line := strings.TrimSuffix(raw, "\r")
+		plain := sync.OnceValues(func() (string, bool) { return decoded(line) })
 		for ci := range classes {
 			c := &classes[ci]
 			if whole, err := c.wholeLine(line, binary); err != nil {
@@ -249,7 +268,7 @@ func scanAs(classes []class, text string, binary bool) ([]hit, error) {
 			} else if whole {
 				continue
 			}
-			n, err := c.hits(line)
+			n, err := c.lineHits(line, plain)
 			if err != nil {
 				return nil, err
 			}
