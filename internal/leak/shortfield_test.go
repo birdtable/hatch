@@ -24,8 +24,7 @@ func tarred(t *testing.T, format tar.Format, user, group string) string {
 // In a binary file a short name counts where it fills a field and after a marker in its run of text, however short
 // that run is, and counts nowhere else without a long run. One push holds every row.
 //
-// What it costs when this fails: a name in an archive's header or a picture's text goes out, or a new binary file is
-// refused for bytes that came by chance.
+// What it costs when this fails: a short name beside a marker, or in a field of its own, is not reported.
 func TestAShortNameOfABinaryIsCountedByItsFieldAndItsMarker(t *testing.T) {
 	t.Parallel()
 	// A file with no newline is cut at pieceSize, here after one NUL of the field's two: the piece that follows

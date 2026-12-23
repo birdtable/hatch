@@ -31,10 +31,10 @@ type pieceAt struct {
 
 // inText says whether the match at piece[from:to], of n characters, counts by what stands around it: a run of
 // leastRun characters, a run that holds a marker before the match, or two NULs on each side, where an end of the
-// file, or one NUL that is its first or last byte, stands for them. One NUL between two characters of a run joins them and is not counted. Each side is read only
-// as far as the length needs, so a long line full of matches is not walked once for each. A run that reaches an end
-// of the piece where the file goes on cannot be read whole, and the match counts: that is also so for a field that
-// such an end cuts.
+// file, or one NUL that is its first or last byte, stands for them. One NUL between two characters of a run joins
+// them and is not counted. Each side is read only as far as the length needs, so a long line full of matches is not
+// walked once for each. A run that reaches an end of the piece where the file goes on cannot be read whole, and the
+// match counts: that is also so for a field that such an end cuts.
 func inText(piece string, from, to, n int, at pieceAt) bool {
 	left, first := runBeside(piece, from-1, -1)
 	right, last := runBeside(piece, to, 1)
@@ -125,5 +125,5 @@ func (r *runner) shortNote() string {
 	if len(r.short) == 0 {
 		return ""
 	}
-	return "; short matches in no run of text, not counted: " + strings.Join(r.short, ", ")
+	return "; short matches in no run of text, beside no marker and in no field of their own, not counted: " + strings.Join(r.short, ", ")
 }
