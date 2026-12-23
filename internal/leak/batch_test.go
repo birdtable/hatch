@@ -55,7 +55,11 @@ func holdsPatchCap(t *testing.T) {
 	}{{patchCap - 8<<10, false}, {patchCap, true}} {
 		dir, base := based(t, nil)
 		head := apply(t, dir, "add", map[string]*string{"a.txt": new(longFiller(c.size))})
-		_, err := g.R.Patch(context.Background(), git(t, dir, "rev-parse", "--show-toplevel"), base, head)
+		top, err := g.Top(context.Background(), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = g.R.Patch(context.Background(), top, base, head)
 		if past := errors.Is(err, gg.ErrPastCap); past != c.past || (!past && err != nil) {
 			t.Errorf("a file of %d bytes: past the cap %t, want %t: %v", c.size, past, c.past, err)
 		}
