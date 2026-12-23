@@ -206,11 +206,12 @@ func (r *runner) readChange(c change) (reading, error) {
 	return got, nil
 }
 
-// mergeBatch is the bytes of pathspec past which one read of a merge's patch names no more, well under Windows's
-// command line.
-const mergeBatch = 8000
-
 // patch is the change's patch without the files of left.
+//
+// The whole patch is read first. One past the diff read's cap is read again in batches of the paths the change adds,
+// changes or renames to, less left: a deleted file is its header lines alone and adds no text, so leaving it out loses
+// nothing, and a moved file read without the path it left is read whole, which is more and never less. A root commit
+// has no second commit to ask paths of, so past the cap it stays refused.
 func (r *runner) patch(c change, paths []string, left []exemption) ([]byte, error) {
 	var skip []string
 	for _, e := range left {
@@ -222,36 +223,47 @@ func (r *runner) patch(c change, paths []string, left []exemption) ([]byte, erro
 		return wrapped(r.git.R.CommitPatch(r.ctx, r.top, c.head))
 	case c.merge:
 		return r.mergePatch(c, paths, skip)
-	case len(skip) > 0:
-		return wrapped(r.patchWithout(c.base, c.head, skip))
 	}
-	return wrapped(r.git.R.Patch(r.ctx, r.top, c.base, c.head))
+	var whole []byte
+	var err error
+	if len(skip) > 0 {
+		whole, err = r.patchWithout(c.base, c.head, skip)
+	} else {
+		whole, err = r.git.R.Patch(r.ctx, r.top, c.base, c.head)
+	}
+	if !errors.Is(err, gg.ErrPastCap) {
+		return wrapped(whole, err)
+	}
+	diff, _, batched := r.batches(c, paths, skip)
+	switch {
+	// One file past the cap, or no path to ask for: the whole read's refusal stands.
+	case errors.Is(batched, gg.ErrPastCap), batched == nil && len(diff) == 0:
+		return wrapped(nil, err)
+	case batched != nil:
+		return nil, fmt.Errorf("git's patch: %s", why(batched))
+	}
+	return diff, nil
+}
+
+// batches is the patch of paths less skip, read in batches.
+func (r *runner) batches(c change, paths, skip []string) (diff []byte, failed []string, err error) {
+	asked := slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return slices.Contains(skip, p) })
+	return gitrun.Batches(asked, func(batch []string) ([]byte, error) { //nolint:wrapcheck // why turns it into fixed words; go-gitrun's can quote a path
+		return r.git.R.PatchPaths(r.ctx, r.top, c.base, c.head, gg.Paths{Include: batch})
+	})
 }
 
 // mergePatch is a merge's patch of its own paths less skip, read in batches.
 func (r *runner) mergePatch(c change, paths, skip []string) ([]byte, error) {
-	var diff []byte
-	var batch []string
-	size := 0
-	for i, p := range paths {
-		if !slices.Contains(skip, p) {
-			batch = append(batch, p)
-			size += len(":(literal)") + len(p) + 1
-		}
-		if len(batch) > 0 && (size >= mergeBatch || i == len(paths)-1) {
-			part, err := r.git.R.PatchPaths(r.ctx, r.top, c.base, c.head, gg.Paths{Include: batch})
-			if err != nil {
-				// go-gitrun's text can quote a path, and a path that is a hit is never printed.
-				if len(batch) == 1 {
-					return nil, fmt.Errorf("%s: %s", fileOf(paths, batch[0]), why(err))
-				}
-				return nil, fmt.Errorf("the merge's paths: %s", why(err))
-			}
-			diff = append(diff, part...)
-			batch, size = nil, 0
-		}
+	diff, failed, err := r.batches(c, paths, skip)
+	switch {
+	case err == nil:
+		return diff, nil
+	// go-gitrun's text can quote a path, and a path that is a hit is never printed.
+	case len(failed) == 1:
+		return nil, fmt.Errorf("%s: %s", fileOf(paths, failed[0]), why(err))
 	}
-	return diff, nil
+	return nil, fmt.Errorf("the merge's paths: %s", why(err))
 }
 
 // fileOf names a merge's path by its place among its paths, for an error, which never holds the path.
@@ -267,6 +279,8 @@ func why(err error) string {
 		return "past the cap"
 	case errors.Is(err, gg.ErrDeadline):
 		return "git did not end in time"
+	case errors.Is(err, gitrun.ErrNoHeader):
+		return "no header for a path it was asked for"
 	case errors.Is(err, gg.ErrBadPath), errors.Is(err, gg.ErrValue),
 		ok && strings.HasSuffix(failed.What, "printed what it does not print"):
 		return "a path that cannot be asked for"
@@ -276,7 +290,7 @@ func why(err error) string {
 
 // wrapped is a patch read's answer, its error with what was read.
 func wrapped(patch []byte, err error) ([]byte, error) {
-	// A read past the cap names no path here (none is asked alone), so it keeps go-gitrun's words; any other
+	// A read past the cap here is a whole read, which names no path, so it keeps go-gitrun's words; any other
 	// error can quote one the push holds.
 	if errors.Is(err, gg.ErrPastCap) {
 		return nil, fmt.Errorf("git's patch: %w", err)

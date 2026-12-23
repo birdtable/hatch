@@ -1,6 +1,7 @@
 package names
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -154,7 +155,7 @@ func (s scanner) past(ctx context.Context, dir, base string) ([]commit, []string
 		if !commitID(e.ID) {
 			return nil, nil, errors.New("git log printed a commit in a shape the scan cannot read")
 		}
-		commits = append(commits, commit{id: e.ID, author: e.Author.Email, committer: e.Committer.Email, message: e.Message})
+		commits = append(commits, commit{id: e.ID, parents: e.Parents, author: e.Author.Email, committer: e.Committer.Email, message: e.Message})
 		ids = append(ids, e.ID)
 	}
 	objs, err := s.git.Objects(ctx, dir, "commit", ids)
@@ -172,14 +173,37 @@ func (s scanner) past(ctx context.Context, dir, base string) ([]commit, []string
 		return nil, nil, errors.New("git printed the changes of another number of commits than it was asked for")
 	}
 	for i := range commits {
-		patch, err := s.git.R.CommitPatch(ctx, dir, commits[i].id)
-		if err != nil {
+		commits[i].written = writtenPaths(changes[i])
+		if commits[i].patch, err = s.patch(ctx, dir, commits[i]); err != nil {
 			return nil, nil, err
 		}
-		commits[i].patch = string(patch)
-		commits[i].written = writtenPaths(changes[i])
 	}
 	return commits, nil, nil
+}
+
+// patch is what the commit c changes, against its first parent.
+//
+// The whole patch is read first. One past the diff read's cap is read again in batches of the paths c writes: a moved
+// file, asked without the path it left, is read whole. A folder that became a file of its name is the exception, as
+// git takes its path to name what was under the folder too, and can answer the file as a move with its changed lines
+// alone: a batched read that holds a move is not used, and the commit stays refused. So does a root commit, which has
+// no second commit to ask paths of, a commit with one file past the cap, and one that writes no path.
+func (s scanner) patch(ctx context.Context, dir string, c commit) (string, error) {
+	whole, err := s.git.R.CommitPatch(ctx, dir, c.id)
+	if !errors.Is(err, gg.ErrPastCap) || len(c.parents) == 0 {
+		return string(whole), err
+	}
+	diff, _, batched := gitrun.Batches(c.written, func(batch []string) ([]byte, error) {
+		return s.git.R.PatchPaths(ctx, dir, c.parents[0], c.id, gg.Paths{Include: batch})
+	})
+	switch {
+	case errors.Is(batched, gg.ErrPastCap), batched == nil && (len(diff) == 0 || bytes.Contains(diff, []byte("\nrename from "))):
+		return "", err //nolint:wrapcheck // as above
+	case batched != nil:
+		// go-gitrun's text can quote a path, and a path that is a hit is never printed.
+		return "", errors.New("git's patch of a commit past the cap cannot be read in batches")
+	}
+	return string(diff), nil
 }
 
 // commitID is whether id is a commit's full id as git prints it: 40 or 64
