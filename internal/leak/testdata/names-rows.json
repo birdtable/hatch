@@ -104,5 +104,7 @@
   {"entry":"[+-\\-]quill","refused":true},
   {"entry":"[\\w\\-]quill","found":["-quill"],"not":[]},
   {"entry":"[\\w.-]quill","found":[".quill"],"not":[]},
-  {"entry":"[\\W_]quill","found":["_quill"],"not":[]}
+  {"entry":"[\\W_]quill","found":["_quill"],"not":[]},
+  {"entry":"[\\w\\s]quill","found":["a quill"],"not":[]},
+  {"entry":"[\\w\\s-]quill","found":["-quill"],"not":[]}
 ]
