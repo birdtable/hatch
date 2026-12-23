@@ -101,7 +101,7 @@ func TestAPathThatHoldsANameInCodesIsNumberedAndNeverPrinted(t *testing.T) {
 }
 
 // The names step reads an added line and a commit's message with their codes decoded. A file git calls binary, here
-// for one NUL, is read as it stands.
+// for one NUL, has no code decoded.
 //
 // What it costs when this fails: a push publishes a listed name written in codes, or a binary file is decoded and
 // this check and the shared one differ.

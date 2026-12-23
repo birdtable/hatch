@@ -310,31 +310,100 @@ func scanPieceAt(ctx context.Context, ms []*matcher, piece string, at pieceAt) (
 }
 
 // line is the hits of one line, as scan finds them: each class in order, each of its matches a hit unless allowed.
+// A line of a binary file that holds a backslash before a slash is read by the names list once more, with every
+// such backslash taken away, and a class has the hits of the reading with more of them.
 func (m *matcher) line(ls *lineState, counts, gate []int, n int) ([]hit, error) {
-	clear(counts)
-	found := false
-	if m.lit != nil && m.lit.count(ls.foldedBytes(), counts) {
-		found = true
+	found, err := m.find(ls, counts, gate)
+	if err != nil {
+		return nil, err
 	}
-	scanClass := func(ci int) error {
-		c := &m.classes[ci]
-		err := c.matches(ls.runesOf(), func(mt *regexp2.Match) error {
-			part := ""
-			if g := mt.GroupByNumber(c.group); g != nil {
-				part = g.String()
-			}
-			allowed, err := c.allows(part)
-			if !allowed {
-				counts[ci]++
-				found = true
-			}
-			return err
-		})
-		if errors.Is(err, errPastTime) {
-			return fmt.Errorf("a pattern of class %s ran past its time", c.name)
+	var bare *lineState
+	var again []int
+	if m.names && m.binary && strings.Contains(ls.line, `\/`) {
+		bare, again = ls.unslashed(), make([]int, len(m.classes))
+		more, err := m.find(bare, again, gate)
+		if err != nil {
+			return nil, err
 		}
-		return err
+		found = found || more
 	}
+	if !found {
+		return nil, nil
+	}
+	var hs []hit
+	for ci, k := range counts {
+		if k == 0 && (again == nil || again[ci] == 0) {
+			continue
+		}
+		c := &m.classes[ci]
+		if m.names && m.binary {
+			// The count alone says nothing of where a match stands, so the matches are found again.
+			if k, err = m.binaryHits(c, ls, bare); errors.Is(err, errPastTime) {
+				return nil, fmt.Errorf("a pattern of class %s ran past its time", c.name)
+			} else if err != nil {
+				return nil, err
+			}
+		}
+		if whole, err := c.wholeLine(ls.line, m.binary); err != nil {
+			return nil, err
+		} else if whole {
+			continue
+		}
+		for range k {
+			hs = append(hs, hit{n, c})
+		}
+	}
+	return hs, nil
+}
+
+// binaryHits is how many matches of c count in a line of a binary file, bare being its second reading or nil: the
+// greater of the two readings' counts. The matches seen and not counted are added to m.short.
+func (m *matcher) binaryHits(c *class, ls, bare *lineState) (int, error) {
+	n, short, err := counted(c, ls)
+	if err != nil || bare == nil {
+		m.short += short
+		return n, err
+	}
+	n2, short2, err := counted(c, bare)
+	m.short += max(n+short, n2+short2) - max(n, n2)
+	return max(n, n2), err
+}
+
+// unslashed is ls with every backslash directly before a slash taken away from its line, beside as much of the piece
+// as the rule of a short match reads.
+func (l *lineState) unslashed() *lineState {
+	// The rule reads leastRun characters, each with one NUL at most before the next, well inside this.
+	const beside = 64
+	end := l.start + len(l.line)
+	lo, hi := max(0, l.start-beside), min(len(l.piece), end+beside)
+	line := slashes.ReplaceAllLiteralString(l.line, "/")
+	return &lineState{
+		line: line, piece: l.piece[lo:l.start] + line + l.piece[end:hi], start: l.start - lo,
+		at: pieceAt{before: l.at.before || lo > 0, after: l.at.after || hi < len(l.piece), seen: l.at.seen - lo},
+	}
+}
+
+// find counts the matches of each class in the line of ls into counts, and reports whether any matched.
+func (m *matcher) find(ls *lineState, counts, gate []int) (bool, error) {
+	clear(counts)
+	found := m.lit != nil && m.lit.count(ls.foldedBytes(), counts)
+	due, err := m.due(ls, gate)
+	if err != nil {
+		return false, err
+	}
+	for _, ci := range due {
+		hit, err := m.scanClass(ls, counts, ci)
+		if err != nil {
+			return false, err
+		}
+		found = found || hit
+	}
+	return found, nil
+}
+
+// due are the classes, no plain literal, to run on the line of ls.
+func (m *matcher) due(ls *lineState, gate []int) ([]int, error) {
+	var due []int
 	if len(m.gated) > 0 {
 		clear(gate)
 		if m.exact != nil {
@@ -345,9 +414,7 @@ func (m *matcher) line(ls *lineState, counts, gate []int, n int) ([]hit, error) 
 		}
 		for _, ci := range m.gated {
 			if gate[ci] > 0 {
-				if err := scanClass(ci); err != nil {
-					return nil, err
-				}
+				due = append(due, ci)
 			}
 		}
 	}
@@ -357,45 +424,32 @@ func (m *matcher) line(ls *lineState, counts, gate []int, n int) ([]hit, error) 
 			return nil, errors.New("a pattern of the list ran past its time")
 		}
 		if ok {
-			for _, ci := range m.rx {
-				if err := scanClass(ci); err != nil {
-					return nil, err
-				}
-			}
+			due = append(due, m.rx...)
 		}
 	}
-	for _, ci := range m.alone {
-		if err := scanClass(ci); err != nil {
-			return nil, err
+	return append(due, m.alone...), nil
+}
+
+// scanClass counts the matches of the class numbered ci in the line of ls, and reports whether any is not allowed.
+func (m *matcher) scanClass(ls *lineState, counts []int, ci int) (bool, error) {
+	c := &m.classes[ci]
+	found := false
+	err := c.matches(ls.runesOf(), func(mt *regexp2.Match) error {
+		part := ""
+		if g := mt.GroupByNumber(c.group); g != nil {
+			part = g.String()
 		}
+		allowed, err := c.allows(part)
+		if !allowed {
+			counts[ci]++
+			found = true
+		}
+		return err
+	})
+	if errors.Is(err, errPastTime) {
+		return found, fmt.Errorf("a pattern of class %s ran past its time", c.name)
 	}
-	if !found {
-		return nil, nil
-	}
-	var hs []hit
-	for ci, k := range counts {
-		if k == 0 {
-			continue
-		}
-		if m.names && m.binary {
-			// The count alone says nothing of where a match stands, so the matches are found again.
-			var err error
-			if k, err = m.counted(&m.classes[ci], ls); errors.Is(err, errPastTime) {
-				return nil, fmt.Errorf("a pattern of class %s ran past its time", m.classes[ci].name)
-			} else if err != nil {
-				return nil, err
-			}
-		}
-		if whole, err := m.classes[ci].wholeLine(ls.line, m.binary); err != nil {
-			return nil, err
-		} else if whole {
-			continue
-		}
-		for range k {
-			hs = append(hs, hit{n, &m.classes[ci]})
-		}
-	}
-	return hs, nil
+	return found, err
 }
 
 // literals is an Aho-Corasick automaton over literals, each a class, as a table: one row for each state, one column
