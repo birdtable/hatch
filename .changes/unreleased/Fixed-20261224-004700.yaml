@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`hatch leak` reads the patches and line counts of what is pushed from the commits'' own objects, never from the work tree. An object the clone does not hold fails the check, and where git names it as one it is unable to read, that one line of git''s is printed with its id.'
+time: 2026-12-24T00:47:00.000000Z

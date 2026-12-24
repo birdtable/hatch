@@ -170,9 +170,46 @@ func (r *runner) cutHistory() string {
 	return "the clone has a graft file, so its history is not the commits' own"
 }
 
-// objectsOnly points r at a new repository that borrows the clone's objects and holds no file and no index, so what
-// is read is an object, and one that is not there is an error. tmp is the folder to remove, or "".
+// objectsOnly points r at a repository borrow makes, for a run that reads there everything but the refs. tmp is the
+// folder to remove, or "".
 func (r *runner) objectsOnly() (tmp, problem string) {
+	tmp, top, problem := r.borrow()
+	if problem == "" {
+		r.top, r.content = top, top
+	}
+	return tmp, problem
+}
+
+// contentTop is the folder the content of a commit or a range is read in, its patch and its line counts: one borrow
+// makes at the first such read and kept for the run, which dropBorrowed removes.
+func (r *runner) contentTop() (string, error) {
+	if r.content == "" {
+		tmp, top, problem := r.borrow()
+		r.borrowed = tmp
+		if problem != "" {
+			return "", errors.New(problem)
+		}
+		r.content = top
+	}
+	return r.content, nil
+}
+
+// dropBorrowed removes the folder contentTop made, if it made one.
+func (r *runner) dropBorrowed() {
+	if r.borrowed == "" {
+		return
+	}
+	if err := os.RemoveAll(r.borrowed); err != nil {
+		// The run's own exit code stands: the folder holds no file of the clone's.
+		say(r.stderr, exitOK, "hatch leak: the folder it read through cannot be removed\n")
+	}
+	r.borrowed, r.content = "", ""
+}
+
+// borrow makes a new repository that borrows the objects of the one at r.top and holds no file and no index, so what
+// is read there is an object, and one that is not there is an error. tmp is the folder to remove, or "", and top the
+// repository's work tree, which holds no file.
+func (r *runner) borrow() (tmp, top, problem string) {
 	const not = "a folder to read the objects through cannot be made"
 	ask := func(args ...string) (string, bool) {
 		res, err := r.git.Run(r.ctx, r.top, append([]string{"rev-parse"}, args...)...)
@@ -181,27 +218,27 @@ func (r *runner) objectsOnly() (tmp, problem string) {
 	objects, ok := ask("--path-format=absolute", "--git-path", "objects")
 	format, ok2 := ask("--show-object-format")
 	if !ok || !ok2 || objects == "" || strings.ContainsAny(objects, "\r\n") {
-		return "", "where the clone's objects are cannot be read"
+		return "", "", "where the clone's objects are cannot be read"
 	}
-	tmp, err := os.MkdirTemp("", "hatch-leak-history-")
+	tmp, err := os.MkdirTemp("", "hatch-leak-objects-")
 	if err != nil {
-		return "", not
+		return "", "", not
 	}
 	res, err := r.git.Run(r.ctx, tmp, "init", "--quiet", "--template=", "--object-format="+format)
 	if err != nil || res.Code != 0 {
-		return tmp, not
+		return tmp, "", not
 	}
 	info := filepath.Join(tmp, ".git", "objects", "info")
 	if err := os.MkdirAll(info, 0o700); err != nil {
-		return tmp, not
+		return tmp, "", not
 	}
 	if err := os.WriteFile(filepath.Join(info, "alternates"), []byte(filepath.ToSlash(objects)+"\n"), 0o600); err != nil {
-		return tmp, not
+		return tmp, "", not
 	}
-	if r.top, err = r.git.Top(r.ctx, tmp); err != nil {
-		return tmp, not
+	if top, err = r.git.Top(r.ctx, tmp); err != nil {
+		return tmp, "", not
 	}
-	return tmp, ""
+	return tmp, top, ""
 }
 
 // exemptUnused says that the named commit's .hatch-exempt was not used, when it holds one.

@@ -3,6 +3,7 @@ package leak
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -11,6 +12,10 @@ import (
 // limit (64 MiB less 97 bytes). A binary past it is refused by its place and size, never passed unread. BlobTo holds
 // up to about twice its limit when the reader is slower than git, and the files are read one at a time.
 const binaryCap = 60 << 20
+
+// unreadable is git's line for an object it does not hold. It names an object id and nothing else, so it can be
+// printed: no other line of git's is, as one may quote a path a list hits.
+var unreadable = regexp.MustCompile(`(?m)^fatal: unable to read [0-9a-f]{40,64}$`)
 
 // binaries is each regular file the change adds or changes that git judges binary, as an exemption names it: the
 // path, and the blob id the file has at the change's head. It is git's own rule, one NUL byte among the first 8000,
@@ -25,14 +30,22 @@ func (r *runner) binaries(c change) ([]exemption, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%sthe empty tree cannot be read: %w", c.where, inWords(err))
 	}
+	objects, err := r.contentTop()
+	if err != nil {
+		return nil, fmt.Errorf("%sthe range's binary files cannot be listed: %w", c.where, err)
+	}
 	g := r.git
 	g.MaxOutput = 16 << 20
-	res, err := g.Run(r.ctx, r.top, "--attr-source="+tree, "diff-tree", "-r", "-z", "--numstat", "--no-renames", "--no-ext-diff", "--no-textconv", c.base, c.head)
+	res, err := g.Run(r.ctx, objects, "--attr-source="+tree, "diff-tree", "-r", "-z", "--numstat", "--no-renames", "--no-ext-diff", "--no-textconv", c.base, c.head)
 	if err != nil {
 		return nil, fmt.Errorf("%sthe range's binary files cannot be listed: %w", c.where, inWords(err))
 	}
 	if res.Code != 0 {
-		return nil, fmt.Errorf("%sgit could not list the range's binary files", c.where)
+		said := ""
+		if line := unreadable.Find(res.Stderr); line != nil {
+			said = ": " + string(line)
+		}
+		return nil, fmt.Errorf("%sgit could not list the range's binary files%s", c.where, said)
 	}
 	var out []exemption
 	for rec := range strings.SplitSeq(string(res.Stdout), "\x00") {

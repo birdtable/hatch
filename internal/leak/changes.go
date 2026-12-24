@@ -218,19 +218,23 @@ func (r *runner) patch(c change, paths []string, left []exemption) ([]byte, erro
 	for _, e := range left {
 		skip = append(skip, e.path)
 	}
+	// Every patch is of the commits' own objects, never of the work tree.
+	objects, err := r.contentTop()
+	if err != nil {
+		return nil, err
+	}
 	switch {
 	case c.root:
 		// Patch takes two commits; a root commit's patch is against the empty tree, which CommitPatch reads.
-		return wrapped(r.git.R.CommitPatch(r.ctx, r.top, c.head))
+		return wrapped(r.git.R.CommitPatch(r.ctx, objects, c.head))
 	case c.merge:
 		return r.mergePatch(c, paths, skip)
 	}
 	var whole []byte
-	var err error
 	if len(skip) > 0 {
 		whole, err = r.patchWithout(c.base, c.head, skip)
 	} else {
-		whole, err = r.git.R.Patch(r.ctx, r.top, c.base, c.head)
+		whole, err = r.git.R.Patch(r.ctx, objects, c.base, c.head)
 	}
 	if !errors.Is(err, gg.ErrPastCap) {
 		return wrapped(whole, err)
@@ -248,9 +252,13 @@ func (r *runner) patch(c change, paths []string, left []exemption) ([]byte, erro
 
 // batches is the patch of paths less skip, read in batches.
 func (r *runner) batches(c change, paths, skip []string) (diff []byte, failed []string, err error) {
+	objects, err := r.contentTop()
+	if err != nil {
+		return nil, nil, err
+	}
 	asked := slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return slices.Contains(skip, p) })
 	return gitrun.Batches(asked, func(batch []string) ([]byte, error) { //nolint:wrapcheck // why turns it into fixed words; go-gitrun's can quote a path
-		return r.git.R.PatchPaths(r.ctx, r.top, c.base, c.head, gg.Paths{Include: batch})
+		return r.git.R.PatchPaths(r.ctx, objects, c.base, c.head, gg.Paths{Include: batch})
 	})
 }
 
