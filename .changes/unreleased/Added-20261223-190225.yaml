@@ -1,3 +1,0 @@
-kind: Added
-body: '`hatch leak` also finds a listed name at the names step in a line of text whose codes repeat a mark: a run of backslashes before a code, `%25` written before two hex digits, and `&amp;` before an HTML number form or `&sol;` are each read as one.'
-time: 2026-12-23T19:02:25.000000Z

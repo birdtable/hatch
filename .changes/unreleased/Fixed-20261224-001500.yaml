@@ -1,3 +1,0 @@
-kind: Fixed
-body: '`hatch leak` reuses its buffers when it reads a line of a binary file a second time. What it finds does not change.'
-time: 2026-12-24T00:15:00.000000Z
