@@ -77,13 +77,12 @@ func walled(piece string, i, step int) bool {
 	return piece[i] == 0 && (next < 0 || next >= len(piece) || piece[next] == 0)
 }
 
-// counted is how many matches of c in the line of a binary file count. The others are added to m.short, one the
-// piece before held whole left out.
-func (m *matcher) counted(c *class, ls *lineState) (int, error) {
-	n := 0
+// counted is how many matches of c in the line of a binary file count, and how many do not, one the piece before
+// held whole left out of those.
+func counted(c *class, ls *lineState) (n, short int, err error) {
 	// The matches come in order, so the byte offset goes on from the last one: the line is walked once.
 	runes, offset := 0, 0
-	err := c.matches(ls.runesOf(), func(mt *regexp2.Match) error {
+	err = c.matches(ls.runesOf(), func(mt *regexp2.Match) error {
 		part := ""
 		if g := mt.GroupByNumber(c.group); g != nil {
 			part = g.String()
@@ -102,11 +101,11 @@ func (m *matcher) counted(c *class, ls *lineState) (int, error) {
 		case inText(ls.piece, ls.start+offset, ls.start+to, mt.Length, ls.at):
 			n++
 		case ls.start+to > ls.at.seen:
-			m.short++
+			short++
 		}
 		return nil
 	})
-	return n, err
+	return n, short, err
 }
 
 // byteOffset is where the rune numbered n of s starts, a byte that is no valid UTF-8 being one rune.
