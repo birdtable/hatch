@@ -31,6 +31,7 @@ func stepRunner(t *testing.T, dir string, env []string) (*runner, *bytes.Buffer,
 	var out, errb bytes.Buffer
 	r := &runner{ctx: context.Background(), git: g, environ: environ, stdout: &out, stderr: &errb, timeout: time.Minute,
 		baseRef: "refs/remotes/origin/main", rules: value(environ, AllowRulesVar) == "1", capMB: secrets.DefaultMaxTargetMegabytes}
+	t.Cleanup(r.dropBorrowed)
 	if r.top, err = g.Top(r.ctx, dir); err != nil {
 		t.Fatal(err)
 	}

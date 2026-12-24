@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'Where `hatch leak` cannot ask origin whether it is empty, it names the base ref and says so, and an ask that did not end in time says that too. Where git is older than 2.42, it says to use 2.42 or later.'
-time: 2026-12-23T22:10:00.000000Z

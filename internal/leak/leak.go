@@ -189,6 +189,8 @@ type runner struct {
 	git     gitrun.Git
 	top     string
 	environ []string
+	// content is where the commits' own objects are read (contentTop), and borrowed the folder to remove.
+	content, borrowed string
 	// onNames is set while the names step reads, so a binary file is read against the names list as well.
 	onNames       bool
 	short         []string // the binary files with matches not counted, since the step began
@@ -290,6 +292,7 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	r.secretsConfig = secretsConfig
 	r.capMB = capMB
 	r.dir, r.gitleaksPath = dir, gitleaksPath
+	defer r.dropBorrowed()
 	if r.top, err = r.git.Top(ctx, dir); err != nil {
 		return fail("the work tree's top cannot be read: %v", inWords(err))
 	}

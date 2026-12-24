@@ -1,3 +1,0 @@
-kind: Added
-body: '`hatch leak` reads a line of a binary file that holds a backslash before a slash a second time at the names step, with every such backslash taken away, and finds a listed name in either reading.'
-time: 2026-12-23T19:00:00.000000Z

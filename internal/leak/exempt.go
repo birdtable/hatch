@@ -190,5 +190,9 @@ func (r *runner) exempted(c change, changed []string) ([]exemption, error) {
 // It is go-gitrun's PatchPaths with paths as Exclude alone: every other file the range changes, read as Patch reads
 // it, each path a literal file name, never a pattern.
 func (r *runner) patchWithout(base, head string, paths []string) ([]byte, error) {
-	return r.git.R.PatchPaths(r.ctx, r.top, base, head, gg.Paths{Exclude: paths})
+	objects, err := r.contentTop()
+	if err != nil {
+		return nil, err
+	}
+	return r.git.R.PatchPaths(r.ctx, objects, base, head, gg.Paths{Exclude: paths}) //nolint:wrapcheck // patch wraps it, as it does Patch's
 }
