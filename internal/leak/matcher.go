@@ -285,6 +285,7 @@ func scanPieceAt(ctx context.Context, ms []*matcher, piece string, at pieceAt) (
 		gate[i] = make([]int, len(m.classes))
 	}
 	ls := lineState{piece: piece, at: at}
+	var second secondReading
 	n, next := 0, 0
 	for raw := range strings.SplitSeq(piece, "\n") {
 		n++
@@ -296,7 +297,7 @@ func scanPieceAt(ctx context.Context, ms []*matcher, piece string, at pieceAt) (
 		}
 		ls.reset(strings.TrimSuffix(raw, "\r"))
 		for i, m := range ms {
-			hs, err := m.line(&ls, counts[i], gate[i], n)
+			hs, err := m.line(&ls, &second, counts[i], gate[i], n)
 			if err != nil {
 				return nil, err
 			}
@@ -312,23 +313,10 @@ func scanPieceAt(ctx context.Context, ms []*matcher, piece string, at pieceAt) (
 // line is the hits of one line, as scan finds them: each class in order, each of its matches a hit unless allowed.
 // A line of a binary file that holds a backslash before a slash is read by the names list once more, with every
 // such backslash taken away, and a class has the hits of the reading with more of them.
-func (m *matcher) line(ls *lineState, counts, gate []int, n int) ([]hit, error) {
-	found, err := m.find(ls, counts, gate)
-	if err != nil {
+func (m *matcher) line(ls *lineState, second *secondReading, counts, gate []int, n int) ([]hit, error) {
+	bare, again, found, err := m.findReadings(ls, second, counts, gate)
+	if err != nil || !found {
 		return nil, err
-	}
-	var bare *lineState
-	var again []int
-	if m.names && m.binary && strings.Contains(ls.line, `\/`) {
-		bare, again = ls.unslashed(), make([]int, len(m.classes))
-		more, err := m.find(bare, again, gate)
-		if err != nil {
-			return nil, err
-		}
-		found = found || more
-	}
-	if !found {
-		return nil, nil
 	}
 	var hs []hit
 	for ci, k := range counts {
@@ -356,6 +344,18 @@ func (m *matcher) line(ls *lineState, counts, gate []int, n int) ([]hit, error) 
 	return hs, nil
 }
 
+// findReadings is find for the line of ls and for its second reading, when it has one, and reports whether any class
+// matched in either. The second reading and its counts, both held in second, are nil for a line read once.
+func (m *matcher) findReadings(ls *lineState, second *secondReading, counts, gate []int) (*lineState, []int, bool, error) {
+	found, err := m.find(ls, counts, gate)
+	if err != nil || !m.names || !m.binary || !strings.Contains(ls.line, `\/`) {
+		return nil, nil, found, err
+	}
+	bare, again := ls.unslashed(&second.line), second.countsOf(len(m.classes))
+	more, err := m.find(bare, again, gate)
+	return bare, again, found || more, err
+}
+
 // binaryHits is how many matches of c count in a line of a binary file, bare being its second reading or nil: the
 // greater of the two readings' counts. The matches seen and not counted are added to m.short.
 func (m *matcher) binaryHits(c *class, ls, bare *lineState) (int, error) {
@@ -369,18 +369,54 @@ func (m *matcher) binaryHits(c *class, ls, bare *lineState) (int, error) {
 	return max(n, n2), err
 }
 
-// unslashed is ls with every backslash directly before a slash taken away from its line, beside as much of the piece
-// as the rule of a short match reads.
-func (l *lineState) unslashed() *lineState {
+// secondReading holds what the second reading of a line needs, kept from one line of a piece to the next.
+type secondReading struct {
+	line   lineState
+	counts []int
+}
+
+// countsOf is a count for each of n classes, find clearing them.
+func (s *secondReading) countsOf(n int) []int {
+	s.counts = slices.Grow(s.counts[:0], n)[:n]
+	return s.counts
+}
+
+// writeUnslashed writes line to text without the backslashes directly before a slash.
+func writeUnslashed(text *strings.Builder, line string) {
+	from := 0
+	for i := 0; i < len(line); i++ {
+		if line[i] != '/' {
+			continue
+		}
+		to := i
+		for to > from && line[to-1] == '\\' {
+			to--
+		}
+		text.WriteString(line[from:to])
+		from = i
+	}
+	text.WriteString(line[from:])
+}
+
+// unslashed makes into ls with every backslash directly before a slash taken away from its line, beside as much of
+// the piece as the rule of a short match reads, and returns into, whose buffers are kept.
+func (l *lineState) unslashed(into *lineState) *lineState {
 	// The rule reads leastRun characters, each with one NUL at most before the next, well inside this.
 	const beside = 64
 	end := l.start + len(l.line)
 	lo, hi := max(0, l.start-beside), min(len(l.piece), end+beside)
-	line := slashes.ReplaceAllLiteralString(l.line, "/")
-	return &lineState{
-		line: line, piece: l.piece[lo:l.start] + line + l.piece[end:hi], start: l.start - lo,
-		at: pieceAt{before: l.at.before || lo > 0, after: l.at.after || hi < len(l.piece), seen: l.at.seen - lo},
-	}
+	// One string holds what is read beside the line and, inside it, the line.
+	var text strings.Builder
+	text.Grow(hi - lo)
+	text.WriteString(l.piece[lo:l.start])
+	writeUnslashed(&text, l.line)
+	stop := text.Len()
+	text.WriteString(l.piece[end:hi])
+	piece := text.String()
+	into.reset(piece[l.start-lo : stop])
+	into.piece, into.start = piece, l.start-lo
+	into.at = pieceAt{before: l.at.before || lo > 0, after: l.at.after || hi < len(l.piece), seen: l.at.seen - lo}
+	return into
 }
 
 // find counts the matches of each class in the line of ls into counts, and reports whether any matched.
