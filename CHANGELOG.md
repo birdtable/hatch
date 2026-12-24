@@ -11,7 +11,7 @@ No command, flag or public name is added or removed. The public package `layers`
 * `hatch leak` reads a line of a binary file that holds a backslash before a slash a second time at the names step, with every such backslash taken away, and finds a listed name in either reading.
 * `hatch leak` also finds a listed name at the names step in a line of text whose codes repeat a mark: a run of backslashes before a code, `%25` written before two hex digits, and `&amp;` before an HTML number form or `&sol;` are each read as one.
 ### Fixed
-* `hatch leak` says why a git read of the push check failed in fixed words, and none of git's own text.
+* `hatch leak` says why a git read of the push check failed in fixed words. Of git's own text it prints one line at most, the one named below.
 * Where `hatch leak` cannot ask origin whether it is empty, it names the base ref and says so, and an ask that did not end in time says that too. Where git is older than 2.42, it says to use 2.42 or later.
 * `hatch leak` reuses its buffers when it reads a line of a binary file a second time. What it finds does not change.
 * `hatch leak` reads the patches and line counts of what is pushed from the commits' own objects, never from the work tree. An object the clone does not hold fails the check, and where git names it as one it is unable to read, that one line of git's is printed with its id.
