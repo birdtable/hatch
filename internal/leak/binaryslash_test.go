@@ -32,6 +32,9 @@ func TestAListedNameOfABinaryIsFoundWithBackslashesBeforeItsSlash(t *testing.T) 
 		"short, filling a field":         {"\x01\x00\x00" + `q\/z` + "\x00\x00\x01", 1, 0},
 		"short, between two other bytes": {"\x00\x01" + `q\/z` + "\x01", 0, 1},
 		"short, the run is backslashes":  {"\x00\x01" + `q\\\\\\\\\\/z` + "\x01", 0, 1},
+		// Two lines of one piece, each read a second time: nothing of the first is left for the second.
+		"two lines, the name in the first":  {"\x00" + `quill\/zork` + "\n" + `a\/b`, 1, 0},
+		"two lines, the name in the second": {"\x00" + `a\/b` + "\n" + `quill\/zork`, 1, 0},
 	} {
 		m, err := newMatcher(names, true)
 		if err != nil {
