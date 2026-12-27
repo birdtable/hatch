@@ -209,6 +209,7 @@ func TestALookaroundIsCutWhole(t *testing.T) {
 	}
 	for _, src := range []string{
 		`ab(?!cd`, `ab(?!(c)d`, `ab(?![c)d`, `ab(?!c\)d`, `ab(?![]c)]d)`, `ab(?![[]c)d`, `ab(?!(?#())c)d`,
+		`(SECRET(?!\c\)zz)?(?!\c\\))key`,
 	} {
 		if got, ok := cutLookarounds(src); ok {
 			t.Errorf("%q: cut to %q; want none", src, got)
@@ -216,6 +217,18 @@ func TestALookaroundIsCutWhole(t *testing.T) {
 		if lits, ok := requiredLiterals(src, false); ok {
 			t.Errorf("%q: gated by %v; want no gate", src, lits)
 		}
+	}
+}
+
+// Letters spelled in either case are joined into one literal only when nothing stands between them.
+//
+// What it costs when this fails: a gate asks for letters in a row that a match need not hold, and a home path is let
+// out.
+func TestSpelledLettersApartAreNotJoined(t *testing.T) {
+	t.Parallel()
+	got, ok := requiredLiterals(`[Aa][Bb]x?[Cc]`, false)
+	if want := []literal{{"ab", true}}; !ok || !slices.Equal(got, want) {
+		t.Errorf("gated by %v, %v; want %v", got, ok, want)
 	}
 }
 

@@ -132,14 +132,17 @@ type literal struct {
 // cutLookarounds is src with each lookahead and lookbehind, taken whole with its sets, escapes and inner groups,
 // written as an empty group. A lookaround only narrows a match, so what is left holds every literal the pattern
 // holds. ok is false for a pattern whose lookarounds cannot be told apart for certain: one never closed, or a set
-// that is never closed, starts with ] or holds a bare [, and a comment, which may hold a ) that closes nothing.
+// that is never closed, starts with ] or holds a bare [, a comment, which may hold a ) that closes nothing, and a
+// \c escape, whose next character is part of it.
 func cutLookarounds(src string) (string, bool) {
 	var out strings.Builder
 	depth, from, inSet := 0, 0, false // depth counts the groups open in the lookaround being cut, itself too
 	for i := 0; i < len(src); i++ {
 		switch c := src[i]; {
 		case c == '\\':
-			i++
+			if i++; i < len(src) && src[i] == 'c' {
+				return "", false
+			}
 		case inSet:
 			if c == '[' {
 				return "", false
