@@ -6,7 +6,8 @@
 // Built on: the standard library: crypto/sha256 and encoding/hex for the hashes, regexp for the words of a
 // text, and unicode's tables for their case and script.
 // Adds: a list of names held by their SHA-256, the lines such a list holds for a name (Lines), and the search
-// for a listed name in a text however it is written there (Find).
+// for a listed name in a text, whatever its letter case and whether its words are apart, run together or
+// hyphenated (Find).
 // Configured by: the caller. The list's bytes, the text and what to print are its own. The package opens no
 // file, runs no command and reads no variable.
 package namelist
