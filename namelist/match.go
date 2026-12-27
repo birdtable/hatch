@@ -198,7 +198,11 @@ func merged(hits []hit) []Match {
 	var once []hit
 	for _, h := range hits {
 		if n := len(once); n > 0 && once[n-1].start == h.start && once[n-1].end == h.end {
-			once[n-1].notes = append(once[n-1].notes, h.notes...)
+			for _, note := range h.notes {
+				if !slices.Contains(once[n-1].notes, note) {
+					once[n-1].notes = append(once[n-1].notes, note)
+				}
+			}
 			continue
 		}
 		once = append(once, h)
@@ -270,11 +274,11 @@ func (s *search) hyphens(text string, wholes []span, add func(start, end int, ro
 	}
 }
 
-// notesOf is the note of each row that carries one.
+// notesOf is the note of each row that carries one, each once.
 func notesOf(rows []row) []string {
 	var out []string
 	for _, r := range rows {
-		if r.note != "" {
+		if r.note != "" && !slices.Contains(out, r.note) {
 			out = append(out, r.note)
 		}
 	}
