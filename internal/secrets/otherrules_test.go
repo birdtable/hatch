@@ -33,6 +33,17 @@ func TestARootRulesFileBesideOtherRulesOfTheTreeMayNotChange(t *testing.T) {
 	if code, got := scanWith(t, bin, dir, []string{other}, rng...); code != 1 || !strings.Contains(got, want) {
 		t.Errorf("a range: exit %d, want 1 for %s:\n%s", code, want, got)
 	}
+	// The switch for a rules change opens nothing here: it is for the file the scan's rules come from.
+	var b bytes.Buffer
+	allowed := append([]string{"--gitleaks", bin, "--dir", dir, "--config", filepath.Join(dir, filepath.FromSlash(other))}, rng...)
+	if code := RunAllowingRules(context.Background(), allowed, &b, &b); code != 1 || !strings.Contains(b.String(), want) {
+		t.Errorf("a range under the switch: exit %d, want 1 for %s:\n%s", code, want, &b)
+	}
+	b.Reset()
+	copied := append([]string{"--gitleaks", bin, "--dir", dir, "--config", outside}, rng...)
+	if code := RunCopy(context.Background(), copied, other, true, &b, &b); code != 1 || !strings.Contains(b.String(), want) {
+		t.Errorf("a copy that stands for %s, under the switch: exit %d, want 1 for %s:\n%s", other, code, want, &b)
+	}
 	if code, got := scanWith(t, bin, dir, []string{".gitleaks.toml", other}, rng...); code != 0 {
 		t.Errorf("with the root file among the configs: exit %d, want 0:\n%s", code, got)
 	}
