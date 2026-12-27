@@ -145,7 +145,10 @@ whose allow-list could drop any finding: delete it, or name a config. One path h
 a regular file in the work tree's root that a --config names, where every commit of what is scanned that adds
 or changes it leaves a regular file. With --range or --staged and a --config named, the root .gitleaks.toml also passes where every commit leaves a regular
 file or deletes it: it is read by the base's rules as the config, and its pushed text is scanned as text under another name, since
-gitleaks's default allow-list skips that path unread (red on a NUL byte, or an [extend] path in it). With --range or --staged a --config in the work tree is read from the
+gitleaks's default allow-list skips that path unread (red on a NUL byte, or an [extend] path in it). Where the rules
+are another file of the tree (a --config in the work tree, or the file hatch leak's --secrets-config names) and none of
+them is the root one, a commit that adds or changes the root .gitleaks.toml is red: delete it, or scan by it. With only
+--config files from outside the tree it passes as said above. With --range or --staged a --config in the work tree is read from the
 base of what is scanned, never the pushed copy, and is red when the base holds no regular file at its path, or the
 config or a folder of its path is a link. A scope with no
 base (a staged change with no commit yet) is red with such a config. Each --config in the work tree passes, changed, as the root
@@ -415,13 +418,18 @@ func run(ctx context.Context, args []string, rules bool, standsFor string, stdou
 	// The rules files of a range or a staged change: each is read by the base's copy, and its own text apart.
 	explicit := len(cfgs) > 0 && (ranged || staged)
 	files := map[string]bool{}
+	other := "" // the file of the tree that holds the rules, when none of them is the root one
 	if explicit {
-		files[rulesFile] = true
-		for _, p := range own {
-			files[p] = true
-		}
+		tree := own
 		if standsFor != "" {
-			files[standsFor] = true
+			tree = append([]string{standsFor}, own...)
+		}
+		if len(tree) > 0 && !slices.Contains(tree, rulesFile) {
+			other = tree[0]
+		}
+		files[rulesFile] = true
+		for _, p := range tree {
+			files[p] = true
 		}
 	}
 	// The commit whose tree is read whole: a range's head, else the one commit of the scope. --all has none.
@@ -429,7 +437,7 @@ func run(ctx context.Context, args []string, rules bool, standsFor string, stdou
 	if _, after, ok := strings.Cut(rng, ".."); ok {
 		head = after
 	}
-	reason, texts, changed := ignoredPath(ctx, pathScan{g: g, top: top, attrs: attrs, head: head, scope: scope, rules: rules, explicit: explicit, files: files, named: rootConfigs(top, cfgs), frozen: frozen})
+	reason, texts, changed := ignoredPath(ctx, pathScan{g: g, top: top, attrs: attrs, head: head, scope: scope, rules: rules, explicit: explicit, files: files, other: other, named: rootConfigs(top, cfgs), frozen: frozen})
 	if reason != "" {
 		return red("%s", reason)
 	}
@@ -698,6 +706,8 @@ func (s pathScan) entry(ctx context.Context, p string, deleted bool) string {
 	}
 	switch {
 	case p == "":
+	case s.other != "" && p == rulesFile && !deleted:
+		return fmt.Sprintf("%q is changed in what is scanned, and the rules of this scan are another file of the tree, %q: delete %s, or scan by it", p, s.other, rulesFile)
 	case s.rules && p == rulesFile:
 		return left(rulesFile, false, false)
 	case path.Base(p) == ".gitleaksignore":
@@ -715,7 +725,8 @@ func (s pathScan) entry(ctx context.Context, p string, deleted bool) string {
 }
 
 // pathScan is what ignoredPath reads: the scope of a scan and the files its configs hold. rules is the switch of
-// RunAllowingRules; explicit is a range or a staged change with a --config named, and files its rules files.
+// RunAllowingRules; explicit is a range or a staged change with a --config named, files its rules files, and other
+// the one of the tree that stands where the root rules file does not.
 type pathScan struct {
 	g          gitrun.Git
 	top, attrs string
@@ -724,6 +735,7 @@ type pathScan struct {
 	rules      bool
 	explicit   bool
 	files      map[string]bool
+	other      string
 	named      map[string]bool
 	frozen     []fs.FileInfo
 }
