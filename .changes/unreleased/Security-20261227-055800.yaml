@@ -1,0 +1,8 @@
+kind: Security
+body: |-
+  `hatch secrets` and `hatch leak` refuse more. New refusals, each with what to do:
+  a path that holds `gitleaks.toml`, or a `.gitleaksignore`, anywhere in the scanned tree (every mode but `--all`): rename it, and a `.gitleaksignore` rename or delete it (the root `.gitleaks.toml` and a root file a `--config` names pass);
+  a file over the size cap: raise `--max-target-megabytes` or `HATCH_MAX_TARGET_MEGABYTES`, or set 0;
+  a changed root `.gitleaks.toml` where the rules are another file of the tree (a `--config` in it, or `--secrets-config`): delete it, or scan by it (`hatch leak`: leave out `--secrets-config`).
+  A finding is printed without the author's name and address.
+time: 2026-12-27T05:58:00.000000Z
