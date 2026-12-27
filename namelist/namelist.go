@@ -3,7 +3,12 @@
 // A name is never in the clear: not in the list, not in an error, and not in what a value of this package
 // prints under any verb of fmt. A find says where a name stands. What to print is the caller's to choose.
 //
-// It opens no file, runs no command and reads no variable: the caller brings the bytes.
+// Built on: the standard library: crypto/sha256 and encoding/hex for the hashes, regexp for the words of a
+// text, and unicode's tables for their case and script.
+// Adds: a list of names held by their SHA-256, the lines such a list holds for a name (Lines), and the search
+// for a listed name in a text however it is written there (Find).
+// Configured by: the caller. The list's bytes, the text and what to print are its own. The package opens no
+// file, runs no command and reads no variable.
 package namelist
 
 import (
