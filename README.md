@@ -8,7 +8,7 @@
 
 # hatch
 
-One small command for the checks that Go projects share: layers
+One small command for the checks that Go projects share: layers, namelist
 
 [![Latest release](https://img.shields.io/github/release/birdtable/hatch.svg)](https://github.com/birdtable/hatch/releases)
 [![Go reference](https://pkg.go.dev/badge/github.com/birdtable/hatch.svg)](https://pkg.go.dev/github.com/birdtable/hatch)
