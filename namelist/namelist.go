@@ -59,12 +59,12 @@ type contents struct {
 // What Find works out about the words of a text it keeps for that call alone, so a List does not grow however
 // long it is used.
 type List struct {
-	// sealed is a pointer to a pointer, and one pointer is not enough: do not make it one. fmt calls no method
-	// on a value in another struct's unexported field, and prints a pointer there as an address under %v. Under a
-	// verb that does not fit a pointer, %s and %q among them, fmt's badVerb prints the pointer again as if it
-	// were the value given to fmt, and there a pointer to a struct is printed in full, as &{...}. A pointer to a
-	// pointer is an address both times.
-	sealed **contents
+	// sealed gives what Read made. It is a function and not a pointer, so that nothing that reads this unexported
+	// field can follow it: do not make it a pointer. fmt calls no method on a value in another struct's unexported
+	// field, and under a verb that does not fit, %s and %q among them, its badVerb prints a pointer there again as
+	// if it were the value given to fmt, a pointer to a struct in full, as &{...}. A diff printer that reads
+	// unexported fields follows a whole chain of pointers. A function is only an address to both.
+	sealed func() *contents
 }
 
 // Format prints the List as "namelist.List" under every verb.
@@ -75,7 +75,7 @@ func (l *List) contents() *contents {
 	if l == nil || l.sealed == nil {
 		return nil
 	}
-	return *l.sealed
+	return l.sealed()
 }
 
 // Read reads a list. A line is a SHA-256 in hex, 64 digits, then, if wanted, a letter count and a note. A blank
@@ -100,7 +100,7 @@ func Read(data []byte) (*List, error) {
 		return nil, ErrEmpty
 	}
 	slices.Sort(c.counts)
-	return &List{sealed: &c}, nil
+	return &List{sealed: func() *contents { return c }}, nil
 }
 
 // add takes one line's hash and row into c.

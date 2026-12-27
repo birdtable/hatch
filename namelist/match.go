@@ -100,12 +100,12 @@ func scriptOf(r rune, likely *unicode.RangeTable) *unicode.RangeTable {
 	return nil
 }
 
-// Match is one place in the text given to Find. It holds nothing of the list and nothing of the text, and
-// prints its two offsets and no more.
+// Match is one place in the text given to Find. It shows nothing of the list and nothing of the text, and
+// prints its two offsets and no more. Two matches are compared by Start and End: == does not compile on them.
 type Match struct {
 	Start, End int // bytes of the text: text[Start:End]
-	// notes are the notes of the lines found here. A pointer to a pointer for the reason List.sealed is one.
-	notes **[]string
+	// notes gives the notes of the lines found here. A function for the reason List.sealed is one.
+	notes func() []string
 }
 
 // Format prints the two offsets under every verb.
@@ -114,7 +114,7 @@ func (m Match) Format(f fmt.State, _ rune) { fmt.Fprintf(f, "{%d %d}", m.Start, 
 // HasNote is whether a line of the list that was found here carries this note. It tells a caller nothing it did
 // not bring.
 func (m Match) HasNote(note string) bool {
-	return m.notes != nil && slices.Contains(**m.notes, note)
+	return m.notes != nil && slices.Contains(m.notes(), note)
 }
 
 // hit is one place a rule found a name, with the note of each row that carries it.
@@ -203,8 +203,8 @@ func merged(hits []hit) []Match {
 	}
 	var out []Match
 	for _, h := range once {
-		notes := &h.notes
-		out = append(out, Match{Start: h.start, End: h.end, notes: &notes})
+		notes := h.notes
+		out = append(out, Match{Start: h.start, End: h.end, notes: func() []string { return notes }})
 	}
 	return out
 }

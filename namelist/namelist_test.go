@@ -218,7 +218,7 @@ func TestNoVerbPrintsWhatAValueHolds(t *testing.T) {
 	one := struct{ c *contents }{l.contents()}
 	verb := "%s"
 	if got := fmt.Sprintf(verb, one); !strings.Contains(got, "map[") || !strings.Contains(got, note) {
-		t.Errorf("fmt prints a struct behind one pointer otherwise than the List's comment says:\n%s", got)
+		t.Errorf("fmt prints a struct behind one pointer otherwise than the comment at List's field says:\n%s", got)
 	}
 }
 
