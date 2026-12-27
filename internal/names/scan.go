@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/birdtable/hatch/internal/commithead"
+	"github.com/birdtable/hatch/namelist"
 )
 
 // kind is which surface a finding is on.
@@ -81,7 +82,7 @@ type taken struct {
 // address that addresses does not match whole, when it is given; and, when
 // the tree was read, each exception nothing used. An exception holds for a
 // file's body and for the lines a commit adds to that file, never for a path.
-func judge(l *List, ex *Exceptions, t taken, addresses *regexp.Regexp) []finding {
+func judge(l *namelist.List, ex *Exceptions, t taken, addresses *regexp.Regexp) []finding {
 	var out []finding
 	seen := map[string]bool{}
 	add := func(k kind, file, text string) {
@@ -94,7 +95,7 @@ func judge(l *List, ex *Exceptions, t taken, addresses *regexp.Regexp) []finding
 		add(kindRewrite, "", r)
 	}
 	for _, p := range t.paths {
-		inPath := l.hits(p)
+		inPath := l.Find(p)
 		shown := masked(p, inPath)
 		if len(inPath) > 0 {
 			add(kindPath, p, shown+": "+mask+" in its path")
@@ -104,20 +105,20 @@ func judge(l *List, ex *Exceptions, t taken, addresses *regexp.Regexp) []finding
 			continue
 		}
 		text := string(body)
-		for _, h := range l.hits(text) {
-			if !ex.excepts(p, text, h) {
-				add(kindContent, p, fmt.Sprintf("%s:%d: %s", shown, lineOf(text, h.start), mask))
+		for _, m := range l.Find(text) {
+			if !ex.excepts(p, text, m) {
+				add(kindContent, p, fmt.Sprintf("%s:%d: %s", shown, lineOf(text, m.Start), mask))
 			}
 		}
 	}
-	if len(l.hits(t.branch)) > 0 {
+	if len(l.Find(t.branch)) > 0 {
 		add(kindBranch, "", "branch: "+mask)
 	}
 	for _, c := range t.commits {
 		judgeCommit(l, ex, c, addresses, add)
 	}
-	for _, h := range l.hits(t.stdin) {
-		add(kindStdin, "", fmt.Sprintf("stdin:%d: %s", lineOf(t.stdin, h.start), mask))
+	for _, m := range l.Find(t.stdin) {
+		add(kindStdin, "", fmt.Sprintf("stdin:%d: %s", lineOf(t.stdin, m.Start), mask))
 	}
 	if t.tree {
 		for _, line := range ex.unused() {
@@ -130,24 +131,24 @@ func judge(l *List, ex *Exceptions, t taken, addresses *regexp.Regexp) []finding
 // judgeCommit gives add the findings in one commit: its headers, its message, the paths
 // it writes, the lines it adds, read across their line breaks with the line
 // of the file each lies on, and its two addresses.
-func judgeCommit(l *List, ex *Exceptions, c commit, addresses *regexp.Regexp, add func(kind, string, string)) {
+func judgeCommit(l *namelist.List, ex *Exceptions, c commit, addresses *regexp.Regexp, add func(kind, string, string)) {
 	id := "commit " + c.id[:min(len(c.id), 12)] + ": "
 	for _, h := range c.headers {
-		found := l.hits(h.Text)
+		found := l.Find(h.Text)
 		if len(found) == 0 {
 			continue
 		}
 		// A header's name is what the commit's writer chose, so one that holds a name is said by its number.
 		place := h.Name
-		if !commithead.Plain(h.Name) || len(l.hits(h.Name)) > 0 {
+		if !commithead.Plain(h.Name) || len(l.Find(h.Name)) > 0 {
 			place = strconv.Itoa(h.Number)
 		}
 		for _, x := range found {
-			add(kindHeader, "", fmt.Sprintf("%sheader %s:%d: %s", id, place, lineOf(h.Text, x.start), mask))
+			add(kindHeader, "", fmt.Sprintf("%sheader %s:%d: %s", id, place, lineOf(h.Text, x.Start), mask))
 		}
 	}
-	for _, h := range l.hits(c.message) {
-		add(kindMessage, "", fmt.Sprintf("%smessage:%d: %s", id, lineOf(c.message, h.start), mask))
+	for _, m := range l.Find(c.message) {
+		add(kindMessage, "", fmt.Sprintf("%smessage:%d: %s", id, lineOf(c.message, m.Start), mask))
 	}
 	paths, runs := parsePatch(c.patch)
 	for _, p := range c.written {
@@ -156,15 +157,15 @@ func judgeCommit(l *List, ex *Exceptions, c commit, addresses *regexp.Regexp, ad
 		}
 	}
 	for _, p := range paths {
-		if hs := l.hits(p); len(hs) > 0 {
-			add(kindAddedPath, p, id+masked(p, hs)+": "+mask+" in the path it writes")
+		if ms := l.Find(p); len(ms) > 0 {
+			add(kindAddedPath, p, id+masked(p, ms)+": "+mask+" in the path it writes")
 		}
 	}
 	for _, r := range runs {
-		shown := masked(r.path, l.hits(r.path))
-		for _, h := range l.hits(r.text) {
-			if !ex.excepts(r.path, r.text, h) {
-				add(kindAdded, r.path, fmt.Sprintf("%s%s:%d: %s in a line it adds", id, shown, r.line+lineOf(r.text, h.start)-1, mask))
+		shown := masked(r.path, l.Find(r.path))
+		for _, m := range l.Find(r.text) {
+			if !ex.excepts(r.path, r.text, m) {
+				add(kindAdded, r.path, fmt.Sprintf("%s%s:%d: %s in a line it adds", id, shown, r.line+lineOf(r.text, m.Start)-1, mask))
 			}
 		}
 	}

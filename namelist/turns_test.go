@@ -1,4 +1,4 @@
-package names
+package namelist
 
 import "testing"
 
@@ -22,12 +22,12 @@ func TestANameAgainstAnotherScriptIsFound(t *testing.T) {
 		{"a name that mixes scripts", mixed, "see " + mixed + " now"},
 	} {
 		l := listOf(t, false, c.list)
-		if len(l.hits(c.text)) == 0 {
+		if len(l.Find(c.text)) == 0 {
 			t.Errorf("%s: not found", c.name)
 		}
 	}
 	// A letter of the same script right against the name makes a longer word, which the letter count is for.
-	if hs := listOf(t, false, wordGlue).hits("é" + wordGlue); len(hs) != 0 {
+	if ms := listOf(t, false, wordGlue).Find("é" + wordGlue); len(ms) != 0 {
 		t.Error("a row with no count found a word glued inside another of its own script")
 	}
 }

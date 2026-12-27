@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/birdtable/hatch/internal/commithead"
+	"github.com/birdtable/hatch/namelist"
 )
 
 // ErrPlant is a proof that failed: the scan could not find a name planted for
@@ -38,7 +39,11 @@ func prove() error {
 		return err
 	}
 	// The planted row carries a count so the glued rule is proved too.
-	l, err := ReadList([]byte(hashOf(w) + " 12 plant\n"))
+	made, err := namelist.Lines(w, true)
+	if err != nil {
+		return errors.New("the plant list was refused")
+	}
+	l, err := readList([]byte(made[0] + " plant\n"))
 	if err != nil {
 		return errors.New("the plant list was refused")
 	}

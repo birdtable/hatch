@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/birdtable/hatch/internal/gittest"
+	"github.com/birdtable/hatch/namelist"
 )
 
 // --list is read only from an absolute, clean path: a relative one, read
@@ -58,7 +59,7 @@ func TestAListInsideTheTreeIsRefusedInAnyCase(t *testing.T) {
 	write(t, dir, "a.txt", "clean\n")
 	gitT(t, dir, "add", "a.txt")
 	gitT(t, dir, "commit", "-q", "-m", "first")
-	ls, _ := HashLines(wordOne, false)
+	ls, _ := namelist.Lines(wordOne, false)
 	write(t, dir, "list", strings.Join(ls, "\n")+"\n")
 	inside := filepath.Join(dir, "list")
 	refused := func(name string, args ...string) {
@@ -204,7 +205,7 @@ func TestACleanRunPrintsItsCounts(t *testing.T) {
 // a caller that names the list by such a path.
 func TestALinkInTheTreeReachedFromOutsideIsRefused(t *testing.T) {
 	dir := repo(t)
-	ls, _ := HashLines(wordOne, false)
+	ls, _ := namelist.Lines(wordOne, false)
 	out := t.TempDir()
 	write(t, out, "list", strings.Join(ls, "\n")+"\n")
 	sub := filepath.Join(dir, "sub2")

@@ -1,7 +1,8 @@
-package names
+package namelist
 
 import (
 	"cmp"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -99,80 +100,125 @@ func scriptOf(r rune, likely *unicode.RangeTable) *unicode.RangeTable {
 	return nil
 }
 
-// hit is one name of the list in a text: the bytes it lies on, and the what
-// of each row that carries it.
+// Match is one place in the text given to Find. It holds nothing of the list and nothing of the text, and
+// prints its two offsets and no more.
+type Match struct {
+	Start, End int // bytes of the text: text[Start:End]
+	// notes are the notes of the lines found here. A pointer to a pointer for the reason List.sealed is one.
+	notes **[]string
+}
+
+// Format prints the two offsets under every verb.
+func (m Match) Format(f fmt.State, _ rune) { fmt.Fprintf(f, "{%d %d}", m.Start, m.End) }
+
+// HasNote is whether a line of the list that was found here carries this note. It tells a caller nothing it did
+// not bring.
+func (m Match) HasNote(note string) bool {
+	return m.notes != nil && slices.Contains(**m.notes, note)
+}
+
+// hit is one place a rule found a name, with the note of each row that carries it.
 type hit struct {
 	start, end int
-	whats      []string
+	notes      []string
 }
 
 // maxWindows is how many words the letter-count rule remembers before it
 // starts over.
 const maxWindows = 1 << 16
 
-// hits is every name of the list in text, each place once, in order. It is
-// the union of two rules, so a name either finds is found:
+// search is one call of Find: the list, and what the letter-count rule found
+// in each word it has met in this text, by the word folded, as a text repeats
+// its words. It is the call's own, so Find writes nothing in the List.
+type search struct {
+	*contents
+	windows map[string][]row
+}
+
+// Find is each place in text where a name of the list stands, once each, in order of Start and then End. Places may
+// overlap. A name is found whatever its letter case, as separate words, run together, split where its case turns,
+// joined by hyphens, beside a letter of another script, and, where its line carries a letter count, inside a longer
+// word.
 //
-// Where a run's script turns, the pieces (turns) are read once more by the same rules, so a name written right against
-// a letter of another script is found.
+// Find panics on a List that Read did not make: no answer would look like a clean text.
+func (l *List) Find(text string) []Match {
+	c := l.contents()
+	if c == nil {
+		panic("namelist: Find on a List that Read did not make") //nolint:forbidigo // go.errors.3: a programmer's error, and any answer would look like a clean text
+	}
+	s := &search{contents: c, windows: map[string][]row{}}
+	return merged(s.hits(text))
+}
+
+// hits is what each rule finds in text, in no order, a place once for each rule
+// that finds it. It is the union of the rules, so a name any finds is found:
 //
-// Every row is looked for as a run of 1 to MaxRun words, hashed joined by
+// Every row is looked for as a run of 1 to MaxWords words, hashed joined by
 // one space, and as a whole run of letters, marks and digits whatever its
 // case; a run may cross a line break. And as words joined by single hyphens,
-// hashed as written: each run of 2 to MaxRun such words, and the whole chain.
+// hashed as written: each run of 2 to MaxWords such words, and the whole chain.
 //
 // A row that carries a letter count is also looked for inside every word: each
 // stretch of that many letters, so a name glued in lower case to another word
 // is found.
-func (l *List) hits(text string) []hit {
+//
+// Where a run's script turns, the pieces (turns) are read once more by the same
+// rules, so a name written right against a letter of another script is found.
+func (s *search) hits(text string) []hit {
 	ps, wholes := words(text)
 	var out []hit
 	add := func(start, end int, rows []row) {
 		if len(rows) > 0 {
-			out = append(out, hit{start, end, whatsOf(rows)})
+			out = append(out, hit{start, end, notesOf(rows)})
 		}
 	}
-	l.runs(ps, add)
+	s.runs(ps, add)
 	for _, w := range wholes {
-		add(w.start, w.end, l.find(w.word))
-		add(w.start, w.end, l.inside(w.word))
+		add(w.start, w.end, s.find(w.word))
+		add(w.start, w.end, s.inside(w.word))
 	}
-	l.hyphens(text, wholes, add)
+	s.hyphens(text, wholes, add)
 	if segs, turned := turns(text, wholes); turned {
 		var cut []span
-		for _, s := range segs {
-			cut = append(cut, parts(text, s.start, s.end)...)
-			add(s.start, s.end, l.find(s.word))
+		for _, g := range segs {
+			cut = append(cut, parts(text, g.start, g.end)...)
+			add(g.start, g.end, s.find(g.word))
 		}
-		l.runs(cut, add)
-		l.hyphens(text, segs, add)
+		s.runs(cut, add)
+		s.hyphens(text, segs, add)
 	}
-	slices.SortFunc(out, func(a, b hit) int { return cmp.Or(cmp.Compare(a.start, b.start), cmp.Compare(a.end, b.end)) })
-	var merged []hit
-	for _, h := range out {
-		if n := len(merged); n > 0 && merged[n-1].start == h.start && merged[n-1].end == h.end {
-			for _, w := range h.whats {
-				if !slices.Contains(merged[n-1].whats, w) {
-					merged[n-1].whats = append(merged[n-1].whats, w)
-				}
-			}
-			continue
-		}
-		merged = append(merged, h)
-	}
-	return merged
+	return out
 }
 
-// runs gives add each run of 1 to MaxRun words of ps, joined by one space, that the list holds.
-func (l *List) runs(ps []span, add func(start, end int, rows []row)) {
+// merged is hits as matches: in order, each place once, with the notes of all that found it.
+func merged(hits []hit) []Match {
+	slices.SortFunc(hits, func(a, b hit) int { return cmp.Or(cmp.Compare(a.start, b.start), cmp.Compare(a.end, b.end)) })
+	var once []hit
+	for _, h := range hits {
+		if n := len(once); n > 0 && once[n-1].start == h.start && once[n-1].end == h.end {
+			once[n-1].notes = append(once[n-1].notes, h.notes...)
+			continue
+		}
+		once = append(once, h)
+	}
+	var out []Match
+	for _, h := range once {
+		notes := &h.notes
+		out = append(out, Match{Start: h.start, End: h.end, notes: &notes})
+	}
+	return out
+}
+
+// runs gives add each run of 1 to MaxWords words of ps, joined by one space, that the list holds.
+func (s *search) runs(ps []span, add func(start, end int, rows []row)) {
 	for i := range ps {
 		var run strings.Builder
-		for k := 0; k < MaxRun && i+k < len(ps); k++ {
+		for k := 0; k < MaxWords && i+k < len(ps); k++ {
 			if k > 0 {
 				run.WriteByte(' ')
 			}
 			run.WriteString(ps[i+k].word)
-			add(ps[i].start, ps[i+k].end, l.find(run.String()))
+			add(ps[i].start, ps[i+k].end, s.find(run.String()))
 		}
 	}
 }
@@ -180,78 +226,55 @@ func (l *List) runs(ps []span, add func(start, end int, rows []row)) {
 // inside is the rows the letter-count rule finds in word, a folded run of
 // letters, marks and digits: each stretch of n letters, for each count n a
 // row carries, whose hash the list holds.
-func (l *List) inside(word string) []row {
-	if len(l.counts) == 0 {
+func (s *search) inside(word string) []row {
+	if len(s.counts) == 0 {
 		return nil
 	}
-	if found, met := l.windows[word]; met {
+	if found, met := s.windows[word]; met {
 		return found
 	}
 	var found []row
 	rs := []rune(word)
-	for _, n := range l.counts {
+	for _, n := range s.counts {
 		for i := 0; i+n <= len(rs); i++ {
-			found = append(found, l.find(string(rs[i:i+n]))...)
+			found = append(found, s.find(string(rs[i:i+n]))...)
 		}
 	}
-	if len(l.windows) >= maxWindows {
-		clear(l.windows)
+	if len(s.windows) >= maxWindows {
+		clear(s.windows)
 	}
-	l.windows[word] = found
+	s.windows[word] = found
 	return found
 }
 
-// hyphens gives add each run of 2 to MaxRun words of text joined by single
+// hyphens gives add each run of 2 to MaxWords words of text joined by single
 // hyphens, and each whole chain of them, that the list holds as written,
 // folded.
-func (l *List) hyphens(text string, wholes []span, add func(start, end int, rows []row)) {
+func (s *search) hyphens(text string, wholes []span, add func(start, end int, rows []row)) {
 	for i := 0; i < len(wholes); {
 		j := i
 		for j+1 < len(wholes) && text[wholes[j].end:wholes[j+1].start] == "-" {
 			j++
 		}
 		for a := i; a < j; a++ {
-			for b := a + 1; b <= j && b-a < MaxRun; b++ {
-				add(wholes[a].start, wholes[b].end, l.find(strings.ToLower(text[wholes[a].start:wholes[b].end])))
+			for b := a + 1; b <= j && b-a < MaxWords; b++ {
+				add(wholes[a].start, wholes[b].end, s.find(strings.ToLower(text[wholes[a].start:wholes[b].end])))
 			}
 		}
-		if j-i >= MaxRun {
-			add(wholes[i].start, wholes[j].end, l.find(strings.ToLower(text[wholes[i].start:wholes[j].end])))
+		if j-i >= MaxWords {
+			add(wholes[i].start, wholes[j].end, s.find(strings.ToLower(text[wholes[i].start:wholes[j].end])))
 		}
 		i = j + 1
 	}
 }
 
-// whatsOf is the what of each row that carries one, each once.
-func whatsOf(rows []row) []string {
+// notesOf is the note of each row that carries one.
+func notesOf(rows []row) []string {
 	var out []string
 	for _, r := range rows {
-		if r.what != "" && !slices.Contains(out, r.what) {
-			out = append(out, r.what)
+		if r.note != "" {
+			out = append(out, r.note)
 		}
 	}
 	return out
 }
-
-// mask is what a finding prints in place of a name.
-const mask = "<name>"
-
-// masked is text with each hit written as <name>, so a finding says where a
-// name is and never the name.
-func masked(text string, hs []hit) string {
-	var b strings.Builder
-	at := 0
-	for _, h := range hs {
-		if h.start < at {
-			at = max(at, h.end)
-			continue
-		}
-		b.WriteString(text[at:h.start] + mask)
-		at = h.end
-	}
-	b.WriteString(text[at:])
-	return b.String()
-}
-
-// lineOf is the line, from 1, that the byte at offset lies on.
-func lineOf(text string, offset int) int { return strings.Count(text[:offset], "\n") + 1 }
