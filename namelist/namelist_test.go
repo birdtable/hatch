@@ -69,6 +69,18 @@ func TestAGluedWordIsNotFoundWithoutACount(t *testing.T) {
 	}
 }
 
+func TestTextThatIsNotUTF8IsNotDecoded(t *testing.T) {
+	t.Parallel()
+	l := listOf(t, false, wordNon)
+	if len(l.Find("by zo\u00eb kr\u00fcger")) != 1 {
+		t.Fatal("the name in UTF-8 was not found")
+	}
+	// The same name in Latin-1: each accented letter is one byte, which is no UTF-8.
+	if ms := l.Find("by zo\xeb kr\xfcger"); len(ms) != 0 {
+		t.Fatalf("matches %v in a Latin-1 text", ms)
+	}
+}
+
 func TestABadListIsRefused(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {

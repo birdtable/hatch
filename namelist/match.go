@@ -140,6 +140,8 @@ type search struct {
 // joined by hyphens, beside a letter of another script, and, where its line carries a letter count, inside a longer
 // word.
 //
+// Text is read as UTF-8, and any other byte parts words: a caller with another encoding decodes first.
+//
 // Find panics on a List that Read did not make: no answer would look like a clean text.
 func (l *List) Find(text string) []Match {
 	c := l.contents()
