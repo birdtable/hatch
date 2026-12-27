@@ -6,10 +6,9 @@
 // Built on: the standard library, internal/gitrun (every git call, through
 // go-gitrun's typed verbs), and go-files'
 // trust.ReadOwned (the list and the exceptions file, 1 MiB at most).
-// Adds: the list line (a SHA-256, then an optional letter count and what), the
-// matcher (runs of 1 to 4 words, joined by a space and run together; with a
-// count, a word glued inside a longer one and hyphen-joined words), the
-// exceptions file, and plants built at run time before every scan.
+// The list and the matching are the namelist package's.
+// Adds: the surfaces read, the masking of a finding, the exceptions file, and
+// plants built at run time before every scan.
 // Configured by: the caller, in every flag of hatch names, and the trusted
 // mounts in HATCH_MOUNTS, which the hatch command reads. The list, by an
 // absolute, clean path outside the work tree, its exceptions and the address
@@ -34,6 +33,7 @@ import (
 	"github.com/birdtable/go-files/confine"
 	"github.com/birdtable/go-files/trust"
 	"github.com/birdtable/hatch/internal/gitrun"
+	"github.com/birdtable/hatch/namelist"
 )
 
 const (
@@ -143,7 +143,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if err != nil {
 		return fail(err)
 	}
-	l, err := ReadList(listData)
+	l, err := readList(listData)
 	if err != nil {
 		return fail(err)
 	}
@@ -290,7 +290,7 @@ func runHash(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		fmt.Fprintln(stderr, "hatch names: stdin cannot be read")
 		return exitUsage
 	}
-	out, err := HashLines(strings.TrimRight(string(data), "\r\n"), *letters)
+	out, err := namelist.Lines(strings.TrimRight(string(data), "\r\n"), *letters)
 	if err != nil {
 		fmt.Fprintf(stderr, "hatch names: %v\n", err)
 		return exitUsage

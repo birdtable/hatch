@@ -11,8 +11,8 @@ import (
 
 	"github.com/birdtable/go-proc/proc"
 	"github.com/birdtable/hatch/internal/gittest"
-	"github.com/birdtable/hatch/internal/names"
 	"github.com/birdtable/hatch/internal/testgit"
+	"github.com/birdtable/hatch/namelist"
 )
 
 // mountRow is one HATCH_MOUNTS value, and what hatch names makes of it.
@@ -44,7 +44,7 @@ func TestHatchNamesReadsTheTrustedMountsFromHatchMounts(t *testing.T) {
 	for _, args := range [][]string{{"add", "a.txt"}, {"-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "first"}} {
 		testgit.Out(t, dir, args...)
 	}
-	ls, err := names.HashLines("quillfax", false)
+	ls, err := namelist.Lines("quillfax", false)
 	if err != nil {
 		t.Fatal(err)
 	}

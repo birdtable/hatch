@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/birdtable/go-proc/proc"
+	"github.com/birdtable/hatch/namelist"
 )
 
 // On Windows, a list inside the work tree reached through a directory
@@ -25,7 +26,7 @@ func TestAListThroughAJunctionIntoTheTreeIsRefused(t *testing.T) {
 	if err := os.Mkdir(sub, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	ls, _ := HashLines(wordOne, false)
+	ls, _ := namelist.Lines(wordOne, false)
 	write(t, sub, "list", strings.Join(ls, "\n")+"\n")
 	junction := filepath.Join(t.TempDir(), "j")
 	cmd := os.Getenv("ComSpec")
@@ -65,7 +66,7 @@ func TestAJunctionInTheTreeReachedThroughOneOutsideIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := t.TempDir()
-	ls, _ := HashLines(wordOne, false)
+	ls, _ := namelist.Lines(wordOne, false)
 	write(t, out, "list", strings.Join(ls, "\n")+"\n")
 	outside := t.TempDir()
 	for _, j := range [][2]string{{filepath.Join(sub, "back"), out}, {filepath.Join(outside, "l2"), sub}} {

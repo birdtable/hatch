@@ -3,6 +3,7 @@ package names
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/birdtable/hatch/internal/gittest"
 	"github.com/birdtable/hatch/internal/testgit"
+	"github.com/birdtable/hatch/namelist"
 )
 
 // The tests build their own lists from made-up words: no test reads a real
@@ -17,24 +19,29 @@ import (
 const (
 	wordOne  = "quillfax"
 	wordTwo  = "Brindle Ostrava"
-	wordNon  = "Zoë Krüger"
 	wordGlue = "vexhollow"
 )
 
-// listOf is a list of the names, each as HashLines writes it.
-func listOf(t *testing.T, letters bool, ns ...string) *List {
+// linesOf is the list lines of a name, as namelist.Lines writes them.
+func linesOf(t *testing.T, name string, count bool) []string {
+	t.Helper()
+	ls, err := namelist.Lines(name, count)
+	if err != nil {
+		t.Fatal("namelist.Lines refused a name of the test")
+	}
+	return ls
+}
+
+// listOf is a list of the names, read as the command reads one.
+func listOf(t *testing.T, letters bool, ns ...string) *namelist.List {
 	t.Helper()
 	var b strings.Builder
 	for _, n := range ns {
-		ls, err := HashLines(n, letters)
-		if err != nil {
-			t.Fatal("HashLines refused a name of the test")
-		}
-		b.WriteString(strings.Join(ls, "\n") + "\n")
+		b.WriteString(strings.Join(linesOf(t, n, letters), "\n") + "\n")
 	}
-	l, err := ReadList([]byte(b.String()))
+	l, err := readList([]byte(b.String()))
 	if err != nil {
-		t.Fatalf("ReadList: %v", err)
+		t.Fatalf("readList: %v", err)
 	}
 	return l
 }
@@ -62,38 +69,6 @@ func TestEachSurfaceFindsAPlantAndPassesAClean(t *testing.T) {
 		if fs := judge(l, nil, c.clean, nil); len(fs) != 0 {
 			t.Errorf("%s: a clean input was flagged", c.name)
 		}
-	}
-}
-
-func TestTheMatcherFindsEachShapeOfName(t *testing.T) {
-	cases := []struct {
-		name    string
-		letters bool
-		list    string
-		text    string
-	}{
-		{"a multi-word row, spaced", false, wordTwo, "see brindle ostrava here"},
-		{"a multi-word row, run together", false, wordTwo, "BrindleOstrava"},
-		{"a multi-word row, split by case", false, wordTwo, "brindleOstrava"},
-		{"a word glued in lower case, with a count", true, wordGlue, "xxx" + wordGlue + "yyy"},
-		{"a hyphen-joined word", false, "brindle-ostrava", "brindle-ostrava"},
-		{"a non-ASCII word", false, wordNon, "by zoë krüger"},
-		{"a name across a line break", false, wordTwo, "brindle\nostrava"},
-	}
-	for _, c := range cases {
-		l := listOf(t, c.letters, c.list)
-		if len(l.hits(c.text)) == 0 {
-			t.Errorf("%s: not found", c.name)
-		}
-		if len(l.hits("an ordinary line of text")) != 0 {
-			t.Errorf("%s: a clean line was flagged", c.name)
-		}
-	}
-}
-
-func TestAGluedWordIsNotFoundWithoutACount(t *testing.T) {
-	if hs := listOf(t, false, wordGlue).hits("xxx" + wordGlue + "yyy"); len(hs) != 0 {
-		t.Fatal("a row with no count found a word glued inside another")
 	}
 }
 
@@ -140,37 +115,33 @@ func TestAnExceptionDoesNotHoldForAPath(t *testing.T) {
 }
 
 func TestBadInputsFailClosed(t *testing.T) {
-	for name, data := range map[string]string{
-		"an empty list":       "",
-		"only comments":       "# nothing\n\n",
-		"a name in the clear": wordOne + "\n",
-		"a short hash":        "abcd\n",
-		"a bad count":         hashOf("a") + " x\n",
-		"a negative count":    hashOf("a") + " -3\n",
-	} {
-		l, err := ReadList([]byte(data))
-		if err == nil || l != nil {
-			t.Errorf("%s: read", name)
-			continue
-		}
-		if strings.Contains(err.Error(), wordOne) {
-			t.Errorf("%s: the error holds the line", name)
-		}
-	}
-	if _, err := ReadList([]byte("\xef\xbb\xbf" + hashOf("a") + " 1 one\n")); err != nil {
-		t.Errorf("a list with a byte-order mark: %v", err)
-	}
 	if _, err := ReadExceptions([]byte("file: a\nwhy: x\n")); err == nil {
 		t.Error("an exception with neither pattern nor what was read")
 	}
 	if _, err := ReadExceptions([]byte("file: a\npattern: (\nwhy: x\n")); err == nil {
 		t.Error("an exception with a bad pattern was read")
 	}
-	if _, err := HashLines("  ", false); err == nil {
-		t.Error("a name of no word was hashed")
+}
+
+// A list the command cannot take is refused in the command's own words, whole: the package that reads the list
+// says it in others.
+//
+// What it costs when this fails: a caller that reads hatch names' message, or a person told to make the line with
+// hatch names hash, gets another text.
+func TestABadListIsRefusedInTheCommandsWords(t *testing.T) {
+	t.Parallel()
+	for what, c := range map[string]struct{ list, want string }{
+		"a name in the clear": {"# a comment\n\n" + wordOne + "\n", "hatch names: line 3 of the list is not a SHA-256 in hex (64 digits), with an optional letter count and a what after it: make the line with hatch names hash\n"},
+		"no hash":             {"# nothing\n", "hatch names: nothing to scan: the list holds no hash\n"},
+	} {
+		p := filepath.Join(t.TempDir(), "list")
+		write(t, filepath.Dir(p), "list", c.list)
+		if code, out := runNames(t, "a title\n", "--list", p, "--stdin"); code != 2 || out != c.want {
+			t.Errorf("%s: exit %d, want 2 and %q, got %q", what, code, c.want, out)
+		}
 	}
-	if _, err := HashLines("a b c d e", false); err == nil {
-		t.Error("a name of five words was hashed")
+	if _, err := readList(nil); !errors.Is(err, ErrEmpty) || !errors.Is(err, namelist.ErrEmpty) {
+		t.Errorf("an empty list is not both ErrEmpty: %v", err)
 	}
 }
 
@@ -232,7 +203,7 @@ func listFile(t *testing.T, ns ...string) string {
 	t.Helper()
 	var b strings.Builder
 	for _, n := range ns {
-		ls, _ := HashLines(n, true)
+		ls, _ := namelist.Lines(n, true)
 		b.WriteString(strings.Join(ls, "\n") + "\n")
 	}
 	p := filepath.Join(t.TempDir(), "list")
@@ -297,7 +268,7 @@ func TestAnAddressThatDoesNotMatchIsFound(t *testing.T) {
 
 func TestOutsideTreeRefusesAListInTheTree(t *testing.T) {
 	dir := repo(t)
-	ls, _ := HashLines(wordOne, false)
+	ls, _ := namelist.Lines(wordOne, false)
 	write(t, dir, "list", strings.Join(ls, "\n")+"\n")
 	list := filepath.Join(dir, "list")
 	code, out := runNames(t, "", "--list", list, "--outside-tree", "--dir", dir, "--branch")

@@ -2,6 +2,7 @@ package names
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"regexp"
@@ -38,7 +39,9 @@ func prove() error {
 		return err
 	}
 	// The planted row carries a count so the glued rule is proved too.
-	l, err := ReadList([]byte(hashOf(w) + " 12 plant\n"))
+	// Its hash is of the whole word, made here and not by namelist.Lines, which
+	// splits and folds as Find does: a fault those two shared would pass.
+	l, err := readList(fmt.Appendf(nil, "%x 12 plant\n", sha256.Sum256([]byte(w))))
 	if err != nil {
 		return errors.New("the plant list was refused")
 	}

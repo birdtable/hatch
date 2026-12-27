@@ -3,8 +3,9 @@ package names
 import (
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
+
+	"github.com/birdtable/hatch/namelist"
 )
 
 // exception is one stanza of the exceptions file: in file, a name inside what
@@ -111,11 +112,11 @@ func (x *exception) set(line string) error {
 	return nil
 }
 
-// excepts is whether an exception holds for the hit h in text, the body of
+// excepts is whether an exception holds for the match m in text, the body of
 // file or lines a commit adds to it, and marks each one that does as used. A
-// pattern holds when one match of it on h's line covers the whole hit; a
-// what, when a row that carries the hit has it.
-func (e *Exceptions) excepts(file, text string, h hit) bool {
+// pattern holds when one match of it on m's line covers the whole of m; a
+// what, when a row of the name found there has it.
+func (e *Exceptions) excepts(file, text string, m namelist.Match) bool {
 	if e == nil {
 		return false
 	}
@@ -125,21 +126,21 @@ func (e *Exceptions) excepts(file, text string, h hit) bool {
 			continue
 		}
 		if x.pattern == nil {
-			if slices.Contains(h.whats, x.what) {
+			if m.HasNote(x.what) {
 				x.used, held = true, true
 			}
 			continue
 		}
-		start := strings.LastIndexByte(text[:h.start], '\n') + 1
+		start := strings.LastIndexByte(text[:m.Start], '\n') + 1
 		end := len(text)
-		if n := strings.IndexByte(text[h.start:], '\n'); n >= 0 {
-			end = h.start + n
+		if n := strings.IndexByte(text[m.Start:], '\n'); n >= 0 {
+			end = m.Start + n
 		}
-		if h.end > end {
+		if m.End > end {
 			continue
 		}
-		for _, m := range x.pattern.FindAllStringIndex(text[start:end], -1) {
-			if start+m[0] <= h.start && h.end <= start+m[1] {
+		for _, p := range x.pattern.FindAllStringIndex(text[start:end], -1) {
+			if start+p[0] <= m.Start && m.End <= start+p[1] {
 				x.used, held = true, true
 			}
 		}
@@ -147,7 +148,7 @@ func (e *Exceptions) excepts(file, text string, h hit) bool {
 	return held
 }
 
-// unused is the line of each exception no hit used, in order.
+// unused is the line of each exception no match used, in order.
 func (e *Exceptions) unused() []int {
 	if e == nil {
 		return nil
