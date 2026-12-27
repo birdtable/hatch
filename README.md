@@ -86,7 +86,10 @@ Every flag, exit code and rule is in the [command reference](docs/commands.md). 
 
 ## Packages
 
-hatch is a command. Its one public Go package is [`layers`](layers/README.md), which reads a module's layer table and answers what may import what. Everything else is internal.
+hatch is a command with two public Go packages. Everything else is internal.
+
+- [`layers`](layers/README.md) reads a module's layer table and answers what may import what.
+- [`namelist`](https://pkg.go.dev/github.com/birdtable/hatch/namelist) reads a hashed list of forbidden names and finds them in a text, the list `hatch names` reads. It prints nothing and opens no file.
 
 hatch's direct requirements:
 
@@ -114,7 +117,7 @@ Windows has no load average, so `hatch budget` reports it as unknown there, and 
 
 ## Status
 
-hatch is v0. A command's flags and output may change between minor versions, and so may the `layers` package. Changes are listed in the [changelog](CHANGELOG.md) and on the [releases](https://github.com/birdtable/hatch/releases) page. The files in `api/` hold `layers`' public surface, and each break since the last tag is written there.
+hatch is v0. A command's flags and output may change between minor versions, and so may the `layers` and `namelist` packages. Changes are listed in the [changelog](CHANGELOG.md) and on the [releases](https://github.com/birdtable/hatch/releases) page. The files in `api/` hold what is declared about their public surface.
 
 ## Docs
 
