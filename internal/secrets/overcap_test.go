@@ -9,7 +9,8 @@ import (
 	"github.com/birdtable/hatch/internal/testgit"
 )
 
-// A file over the cap is named as skipped, with its size, and a file under it is still scanned.
+// A file over the cap is named as skipped, with its size, and the run is red for it; a file under it is still
+// scanned.
 //
 // What it costs when this fails: gitleaks skips a large file in a history scan with a debug line and exits 0, so a
 // secret written into one passes unread and unnamed, or a file under the cap goes unread.
@@ -28,8 +29,15 @@ func TestAFileOverTheCapIsNamedAndOneUnderItIsScanned(t *testing.T) {
 
 	code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--range", rng, "--max-target-megabytes", "1")
 	want := "skipped, not read by gitleaks: \"big.txt\", " + itoa(len(over)) + " bytes, over the cap of 1 MB"
-	if code != 0 || !strings.Contains(out, want) || !strings.Contains(out, "1 files over the cap went unread") {
-		t.Errorf("a secret in a file over the cap: want green with the file named and its size, got exit %d:\n%s%s", code, out, errb)
+	const red = "red: 1 files over the cap of 1 MB went unread"
+	if code != 1 || !strings.Contains(out, want) || !strings.Contains(out, "1 files over the cap went unread") || !strings.Contains(errb, red) || strings.Contains(out, "green") {
+		t.Errorf("a secret in a file over the cap: want red with the file named and its size, got exit %d:\n%s%s", code, out, errb)
+	}
+	// The default cap, with no flag: a clean file of 11 MB is unread, so red.
+	plain := repo(t, map[string]string{"a.txt": "nothing here\n"})
+	commit(t, plain, "eleven", map[string]string{"eleven.txt": pad(11_000_000)})
+	if code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", plain, "--range", "HEAD~1..HEAD"); code != 1 || !strings.Contains(errb, "over the cap of 10 MB went unread") {
+		t.Errorf("a file over the default cap: want red, got exit %d:\n%s%s", code, out, errb)
 	}
 	if code, out, errb = runSecrets(t, "--gitleaks", bin, "--dir", dir, "--range", rng, "--max-target-megabytes", "0"); code != 1 || strings.Contains(out, "skipped") || strings.Contains(out+errb, secret) {
 		t.Errorf("no cap: want red, nothing skipped and no value printed, got exit %d:\n%s%s", code, out, errb)
@@ -70,8 +78,8 @@ func TestACopyOrARestoreOfAnOverCapBlobIsNamed(t *testing.T) {
 	check := func(what string, code int, out, errb, name string) {
 		t.Helper()
 		want := "skipped, not read by gitleaks: " + strconv.Quote(name) + ", " + itoa(len(over)) + " bytes, over the cap of 1 MB"
-		if code != 0 || !strings.Contains(out, want) || !strings.Contains(out, "1 files over the cap went unread") {
-			t.Errorf("%s: want green with %s named and its size, got exit %d:\n%s%s", what, name, code, out, errb)
+		if code != 1 || !strings.Contains(out, want) || !strings.Contains(errb, "files over the cap of 1 MB went unread") {
+			t.Errorf("%s: want red with %s named and its size, got exit %d:\n%s%s", what, name, code, out, errb)
 		}
 	}
 
@@ -109,8 +117,8 @@ func TestASubmoduleInARangeIsNotSizedAtACap(t *testing.T) {
 	gitT(t, dir, "update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("ab", 20)+",sub") // a commit of the submodule's own repository: no object here
 	gitT(t, dir, "commit", "-q", "-m", "submodule and a big file")
 	code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--range", base+"..HEAD", "--max-target-megabytes", "1")
-	if code != 0 || !strings.Contains(out, "skipped, not read by gitleaks: \"big.txt\", ") || strings.Contains(out, "\"sub\"") || !strings.Contains(out, "1 files over the cap went unread") {
-		t.Errorf("a range that adds a submodule and a big file: want green with only big.txt named, got exit %d:\n%s%s", code, out, errb)
+	if code != 1 || !strings.Contains(out, "skipped, not read by gitleaks: \"big.txt\", ") || strings.Contains(out, "\"sub\"") || !strings.Contains(out, "1 files over the cap went unread") {
+		t.Errorf("a range that adds a submodule and a big file: want red with only big.txt named, got exit %d:\n%s%s", code, out, errb)
 	}
 }
 
@@ -169,7 +177,7 @@ func TestAPathThatEndsInALineBreakIsNamedAsItIs(t *testing.T) {
 	gitT(t, dir, "update-ref", "HEAD", commitID)
 	code, out, errb := runSecrets(t, "--gitleaks", bin, "--dir", dir, "--range", base+"..HEAD", "--max-target-megabytes", "1")
 	want := "skipped, not read by gitleaks: " + strconv.Quote("tail\n") + ", " + itoa(len(over)) + " bytes"
-	if code != 0 || !strings.Contains(out, want) || strings.Contains(out, "gitleaks: \"tail\",") {
+	if code != 1 || !strings.Contains(out, want) || strings.Contains(out, "gitleaks: \"tail\",") {
 		t.Errorf("tail and tail+newline: want %q only, got exit %d:\n%s%s", want, code, out, errb)
 	}
 }

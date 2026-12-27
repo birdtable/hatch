@@ -29,11 +29,15 @@
 // of HEAD's when nothing is changed, so an unstaged edit is read.
 // Nothing in the repository silences a finding: gitleaks runs with
 // --ignore-gitleaks-allow, and a .gitleaksignore in the work tree's root, which
-// gitleaks reads tracked or not, or at any path of what is scanned, and a path
-// holding gitleaks.toml, which its default allow-list skips, are refused (but
-// for a regular file in the root that a --config names), as
-// is a .gitleaks.toml in the root when no --config is named, which gitleaks
-// then takes as its config, tracked or not. A range or a staged change that
+// gitleaks reads tracked or not, or at any path that what is scanned adds or
+// changes, and a path holding gitleaks.toml, which its default allow-list
+// skips, are refused (but for a regular file in the root that a --config
+// names). Outside --all the whole tree the scope ends at is read for both. A
+// file over the size cap turns the run red. Where the rules are another file of
+// the tree, a changed root .gitleaks.toml is refused. A finding is printed
+// without its author's name and address. A .gitleaks.toml in the root is refused
+// too when no --config is named, since gitleaks then takes it as its config,
+// tracked or not. A range or a staged change that
 // adds or changes a file a --config names is refused too, and so is one where a
 // --config in the work tree extends another file by path. A file of the tree an
 // outside --config extends is held as an in-tree config is. So are a shallow
@@ -118,30 +122,37 @@ caller's line cannot widen the scan.
 --dir       a folder of the repository to scan (default .)
 --max-target-megabytes
             gitleaks skips a file of at least n+1 MB (decimal) and says nothing of it, and exits 0; hatch names each
-            file it skips, with its size, on stdout, and the run stays green (default 10; 0 is no cap, and none is skipped)
+            file it skips, with its size, on stdout, and the run is red, since that file was not read (default 10; 0 is
+            no cap, and none is skipped). hatch counts each file that a commit adds or changes by its whole size
 --timeout   how long each gitleaks pass may run (default 10m)
 
 The attributes of the work tree and its branch are not read, so a .gitattributes cannot hide a file
 (git 2.42 or later is required: an older git is red by name). A merge is scanned by its own diff
 against its first parent, so a secret written only in a merge's resolution is read. A merge's
 paths are those where its file differs from every parent's (git's combined diff): merging in a main
-that changed a path this scan refuses is not itself refused, and a resolution that writes one is.
-What the base holds is not refused: a range is trusted as far as its base is.
+is not itself a change of the paths main changed, and a resolution that writes one is.
+What the base holds is not read again, though its paths are: a range is trusted as far as its base is.
 
 A file git calls binary is read as text, as is any other, so a secret in an image or after a NUL
 byte is found.
 
 Nothing silences a finding: gitleaks runs with --ignore-gitleaks-allow, so a gitleaks:allow comment
 is read as any line, and the scan is red on a .gitleaksignore in the work tree's root (gitleaks reads
-it, tracked or not) or at any path of what is scanned, and on any path that a commit of what is scanned adds or changes and that
-holds gitleaks.toml (gitleaks's default allow-list skips it unread; a deletion, or the old side of a rename, passes,
-and a rename is read as a deletion and an addition, so the renamed file is read whole). With no --config it is red on a
+it, tracked or not), and on any path that a commit of what is scanned adds or changes and that is a .gitleaksignore or
+holds gitleaks.toml (gitleaks's default allow-list skips that one unread). A deletion of either, or the old side of a
+rename, passes; a rename is read as a deletion and an addition, so the renamed file is read whole. In every mode but --all
+the whole tree the scope ends at is read too (a range's head, the ref's or the tree's commit, a staged change's
+index): a .gitleaksignore at any path of it, or a path holding gitleaks.toml, is red though no commit of the scope
+changes it, so rename it; the root .gitleaks.toml and a file in the root that a --config names pass. With no --config it is red on a
 .gitleaks.toml in the work tree's root, which gitleaks then takes as its config, tracked or not, and
 whose allow-list could drop any finding: delete it, or name a config. One path holding gitleaks.toml passes:
 a regular file in the work tree's root that a --config names, where every commit of what is scanned that adds
 or changes it leaves a regular file. With --range or --staged and a --config named, the root .gitleaks.toml also passes where every commit leaves a regular
 file or deletes it: it is read by the base's rules as the config, and its pushed text is scanned as text under another name, since
-gitleaks's default allow-list skips that path unread (red on a NUL byte, or an [extend] path in it). With --range or --staged a --config in the work tree is read from the
+gitleaks's default allow-list skips that path unread (red on a NUL byte, or an [extend] path in it). Where the rules
+are another file of the tree (a --config in the work tree, or the file hatch leak's --secrets-config names) and none of
+them is the root one, a commit that adds or changes the root .gitleaks.toml is red: delete it, or scan by it. With only
+--config files from outside the tree it passes as said above. With --range or --staged a --config in the work tree is read from the
 base of what is scanned, never the pushed copy, and is red when the base holds no regular file at its path, or the
 config or a folder of its path is a link. A scope with no
 base (a staged change with no commit yet) is red with such a config. Each --config in the work tree passes, changed, as the root
@@ -164,7 +175,7 @@ in one line. Red, with its reason on stderr: git reports no commit (--all); the 
 sets format.pretty (gitleaks then reads no commit and exits 0); gitleaks is not found or does not
 start; gitleaks exits with anything but 0; gitleaks logs an error; its output does not hold one
 count of commits scanned; the count is 0 with --all, or is not git's. Nothing a finding holds is
-printed beyond what gitleaks prints with --redact. A red over findings names each one by rule id and file:line on its stderr line, up to 20 and then a count, and never a matched value.
+printed beyond what gitleaks prints with --redact, and its Author and Email lines are left out. A red over findings names each one by rule id and file:line on its stderr line, up to 20 and then a count, and never a matched value.
 
 exit codes of hatch secrets:
   0  green: gitleaks found nothing in what it was asked to scan
@@ -411,16 +422,26 @@ func run(ctx context.Context, args []string, rules bool, standsFor string, stdou
 	// The rules files of a range or a staged change: each is read by the base's copy, and its own text apart.
 	explicit := len(cfgs) > 0 && (ranged || staged)
 	files := map[string]bool{}
+	other := "" // the file of the tree that holds the rules, when none of them is the root one
 	if explicit {
+		tree := own
+		if standsFor != "" {
+			tree = append([]string{standsFor}, own...)
+		}
+		if len(tree) > 0 && !slices.Contains(tree, rulesFile) {
+			other = tree[0]
+		}
 		files[rulesFile] = true
-		for _, p := range own {
+		for _, p := range tree {
 			files[p] = true
 		}
-		if standsFor != "" {
-			files[standsFor] = true
-		}
 	}
-	reason, texts, changed := ignoredPath(ctx, pathScan{g: g, top: top, attrs: attrs, scope: scope, rules: rules, explicit: explicit, files: files, named: rootConfigs(top, cfgs), frozen: frozen})
+	// The commit whose tree is read whole: a range's head, else the one commit of the scope. --all has none.
+	head := rng
+	if _, after, ok := strings.Cut(rng, ".."); ok {
+		head = after
+	}
+	reason, texts, changed := ignoredPath(ctx, pathScan{g: g, top: top, attrs: attrs, head: head, scope: scope, rules: rules, explicit: explicit, files: files, other: other, named: rootConfigs(top, cfgs), frozen: frozen})
 	if reason != "" {
 		return red("%s", reason)
 	}
@@ -487,6 +508,10 @@ func run(ctx context.Context, args []string, rules bool, standsFor string, stdou
 	if reason := scanner.objects(ctx, passes, scope, held); reason != "" {
 		return red("%s", reason)
 	}
+	// Last, so that a finding in what was read is reported first; each unread file is already named on stdout.
+	if len(skipped) > 0 {
+		return red("%d files over the cap of %d MB went unread, so they are not known to be clean: raise --max-target-megabytes (hatch leak also reads HATCH_MAX_TARGET_MEGABYTES), or 0 for no cap", len(skipped), capMB)
+	}
 	switch {
 	case !all && n == 0:
 		fmt.Fprintln(stdout, "hatch secrets: green, 0 commits add text: nothing to scan")
@@ -515,9 +540,21 @@ func reportChanged(stdout io.Writer, changed []string, baseCopy bool) error {
 	return nil
 }
 
+// withoutAuthor is gitleaks's verbose output without the lines that give a finding's author by name and address,
+// which gitleaks v8.30.1 has no setting to leave out. The commit, the rule and the place stay.
+func withoutAuthor(out []byte) []byte {
+	kept := make([]byte, 0, len(out))
+	for line := range bytes.Lines(out) {
+		if !bytes.HasPrefix(line, []byte("Author:")) && !bytes.HasPrefix(line, []byte("Email:")) {
+			kept = append(kept, line...)
+		}
+	}
+	return kept
+}
+
 // scan is one gitleaks pass over scope with config ("" for gitleaks's own) and
 // the count of commits it scanned, or the reason the pass is red. What gitleaks
-// printed goes through as it is: --redact is its own.
+// printed goes through, redacted by its own --redact, without the author's lines.
 func (s rulesScan) scan(ctx context.Context, config, attrs string, scope []string) (n int, reason string) {
 	// The JSON report is how a refusal names each finding's rule and place: it is read only for those, and the match
 	// and the secret in it are never decoded.
@@ -562,7 +599,7 @@ func (s rulesScan) scan(ctx context.Context, config, attrs string, scope []strin
 		Drain: 2 * time.Second,
 	})
 	// What gitleaks printed goes through whatever its verdict; a write that fails is a reason only when none comes first.
-	_, outErr := s.stdout.Write(res.Stdout)
+	_, outErr := s.stdout.Write(withoutAuthor(res.Stdout))
 	_, errErr := s.stderr.Write(res.Stderr)
 	if err != nil {
 		return 0, "gitleaks did not run to its end: " + gitrun.Bare(err).Error()
@@ -640,7 +677,37 @@ func ignoredPath(ctx context.Context, s pathScan) (string, []rulesChange, []stri
 			}
 		}
 	}
+	if reason := s.tree(ctx); reason != "" {
+		return reason, nil, nil
+	}
 	return "", blobs, slices.Sorted(maps.Keys(changed))
+}
+
+// tree is why a path of the tree that head holds is refused, or "": a .gitleaksignore, or a path holding
+// gitleaks.toml, whether or not the scope changes it. The root rules file and a root file a --config names pass.
+func (s pathScan) tree(ctx context.Context) string {
+	if s.head == "" {
+		return ""
+	}
+	g := s.g
+	g.MaxOutput = maxOutput
+	res, err := g.Run(ctx, s.top, "ls-tree", "-r", "-z", "--full-tree", "--name-only", s.head)
+	if err != nil {
+		return "git could not list the tree that is scanned: " + gitrun.Bare(err).Error()
+	}
+	if res.Code != 0 {
+		return "git could not list the tree that is scanned"
+	}
+	for p := range strings.SplitSeq(string(res.Stdout), "\x00") {
+		switch {
+		case path.Base(p) == ".gitleaksignore":
+			return fmt.Sprintf("%q is a .gitleaksignore in the tree that is scanned, which gitleaks reads to drop findings, and the scan refuses one at any path: rename it or delete it", p)
+		case p == rulesFile || s.named[p]:
+		case strings.Contains(p, "gitleaks.toml"):
+			return fmt.Sprintf("%q holds gitleaks.toml, which gitleaks's default allow-list skips unread, and the scan refuses it in the tree that is scanned: rename it", p)
+		}
+	}
+	return ""
 }
 
 // entry is why one path that a commit of the scope adds, changes or deletes is refused, or "".
@@ -655,10 +722,12 @@ func (s pathScan) entry(ctx context.Context, p string, deleted bool) string {
 	}
 	switch {
 	case p == "":
+	case s.other != "" && p == rulesFile && !deleted:
+		return fmt.Sprintf("%q is changed in what is scanned, and the rules of this scan are another file of the tree, %q: delete %s, or scan by it (hatch secrets: name it with --config; hatch leak: leave out --secrets-config)", p, s.other, rulesFile)
 	case s.rules && p == rulesFile:
 		return left(rulesFile, false, false)
-	case path.Base(p) == ".gitleaksignore":
-		return fmt.Sprintf("%q is a .gitleaksignore in what is scanned, which gitleaks reads to drop findings, and the scan refuses one at any path: delete it", p)
+	case path.Base(p) == ".gitleaksignore" && !deleted:
+		return fmt.Sprintf("%q is a .gitleaksignore in what is scanned, which gitleaks reads to drop findings, and the scan refuses one at any path: rename it or delete it", p)
 	case s.named[p]:
 		return left(p, true, false)
 	case s.explicit && p == rulesFile:
@@ -672,14 +741,17 @@ func (s pathScan) entry(ctx context.Context, p string, deleted bool) string {
 }
 
 // pathScan is what ignoredPath reads: the scope of a scan and the files its configs hold. rules is the switch of
-// RunAllowingRules; explicit is a range or a staged change with a --config named, and files its rules files.
+// RunAllowingRules; explicit is a range or a staged change with a --config named, files its rules files, and other
+// the one of the tree that stands where the root rules file does not.
 type pathScan struct {
 	g          gitrun.Git
 	top, attrs string
+	head       string // the commit whose tree is read whole; "" with --all
 	scope      []string
 	rules      bool
 	explicit   bool
 	files      map[string]bool
+	other      string
 	named      map[string]bool
 	frozen     []fs.FileInfo
 }

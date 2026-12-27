@@ -140,7 +140,7 @@ const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--se
                     the size cap passed to gitleaks (default 10, hatch secrets's own, or the value of HATCH_MAX_TARGET_MEGABYTES
                     when that is set, which is how a library on the shim, whose push check has no flags, sets it; 0 is no cap).
                     gitleaks skips a file of at least n+1 MB and says nothing of it, so the secrets step names each file it
-                    skips with its size, on stdout, and passes: a push that must read every file sets 0
+                    skips with its size, on stdout, and refuses the push: a push of such a file raises the cap, or sets 0
   --names-list-env  the variable that holds the absolute path of the private-names list. Required: a
                     variable that is unset, or a list that cannot be read, is exit 2. Nothing of the list prints.
   --base-ref        the ref a new branch is measured from (refs/remotes/origin/main by default)
@@ -154,8 +154,9 @@ file whose mode and content equal the base ref's, as last fetched, is left out a
 that is no commit, a push that lists a hooks file is exit 2. A change also passes without the variable when
 hooks/ at every pushed head holds hatch's shim alone (hatch hook shim prints it), as hooks/pre-push with mode
 100755, and that head's tools/hatch.mod pins a release of hatch.
-A push that adds or changes the root .gitleaks.toml, where the base ref holds that file or --secrets-config is
-given, is scanned by the base ref's rules, and the file's pushed text is scanned apart. Where the base ref holds
+A push that adds or changes the root .gitleaks.toml, where the base ref holds that file and no --secrets-config is
+given, is scanned by the base ref's rules, and the file's pushed text is scanned apart. With --secrets-config the rules
+are that file, and a push that adds or changes the root .gitleaks.toml is refused: delete it, or leave out --secrets-config. Where the base ref holds
 none and no --secrets-config is given, such a push is refused unless HATCH_ALLOW_LEAK_RULES=1 is set on it, and is
 then scanned by gitleaks' default rules. Under that variable a push that deletes the file is refused. The secrets
 step names each rules file a push changes, on a line that starts "hatch secrets: rules changed:".
