@@ -19,7 +19,6 @@ import (
 const (
 	wordOne  = "quillfax"
 	wordTwo  = "Brindle Ostrava"
-	wordNon  = "Zoë Krüger"
 	wordGlue = "vexhollow"
 )
 
