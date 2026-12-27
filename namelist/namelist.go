@@ -68,7 +68,7 @@ type List struct {
 }
 
 // Format prints the List as "namelist.List" under every verb.
-func (List) Format(f fmt.State, _ rune) { fmt.Fprint(f, "namelist.List") }
+func (List) Format(f fmt.State, _ rune) { fmt.Fprint(f, "namelist.List") } //nolint:errcheck // fmt.State's write reports nothing a Formatter could act on
 
 // contents is what Read put in l, nil for a List it did not make.
 func (l *List) contents() *contents {

@@ -110,7 +110,7 @@ type Match struct {
 }
 
 // Format prints the two offsets under every verb.
-func (m Match) Format(f fmt.State, _ rune) { fmt.Fprintf(f, "{%d %d}", m.Start, m.End) }
+func (m Match) Format(f fmt.State, _ rune) { fmt.Fprintf(f, "{%d %d}", m.Start, m.End) } //nolint:errcheck // fmt.State's write reports nothing a Formatter could act on
 
 // HasNote is whether a line of the list that was found here carries this note. It tells a caller nothing it did
 // not bring.

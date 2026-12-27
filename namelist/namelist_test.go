@@ -254,9 +254,10 @@ func TestNoVerbPrintsWhatAValueHolds(t *testing.T) {
 
 	// The check above sees the leak that one pointer leaves open, so it is not passing for want of looking.
 	one := struct{ c *contents }{l.contents()}
-	verb := "%s"
-	if got := fmt.Sprintf(verb, one); !strings.Contains(got, "map[") || !strings.Contains(got, note) {
-		t.Errorf("fmt prints a struct behind one pointer otherwise than the comment at List's field says:\n%s", got)
+	for _, verb := range []string{"%s", "%q"} {
+		if got := fmt.Sprintf(verb, one); !strings.Contains(got, "map[") || !strings.Contains(got, note) {
+			t.Errorf("under %s fmt prints a struct behind one pointer otherwise than the comment at List's field says:\n%s", verb, got)
+		}
 	}
 }
 

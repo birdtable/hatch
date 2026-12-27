@@ -133,20 +133,7 @@ func judge(l *namelist.List, ex *Exceptions, t taken, addresses *regexp.Regexp) 
 // of the file each lies on, and its two addresses.
 func judgeCommit(l *namelist.List, ex *Exceptions, c commit, addresses *regexp.Regexp, add func(kind, string, string)) {
 	id := "commit " + c.id[:min(len(c.id), 12)] + ": "
-	for _, h := range c.headers {
-		found := l.Find(h.Text)
-		if len(found) == 0 {
-			continue
-		}
-		// A header's name is what the commit's writer chose, so one that holds a name is said by its number.
-		place := h.Name
-		if !commithead.Plain(h.Name) || len(l.Find(h.Name)) > 0 {
-			place = strconv.Itoa(h.Number)
-		}
-		for _, x := range found {
-			add(kindHeader, "", fmt.Sprintf("%sheader %s:%d: %s", id, place, lineOf(h.Text, x.Start), mask))
-		}
-	}
+	judgeHeaders(l, id, c.headers, add)
 	for _, m := range l.Find(c.message) {
 		add(kindMessage, "", fmt.Sprintf("%smessage:%d: %s", id, lineOf(c.message, m.Start), mask))
 	}
@@ -177,6 +164,26 @@ func judgeCommit(l *namelist.List, ex *Exceptions, c commit, addresses *regexp.R
 	}
 	if !addresses.MatchString(c.committer) {
 		add(kindAddress, "", id+"its committer address does not match --addresses")
+	}
+}
+
+// judgeHeaders gives add the findings in one commit's headers, each said after id
+// by the header's name, or by its number when the name is not plain or holds a
+// name of the list.
+func judgeHeaders(l *namelist.List, id string, headers []commithead.Header, add func(kind, string, string)) {
+	for _, h := range headers {
+		found := l.Find(h.Text)
+		if len(found) == 0 {
+			continue
+		}
+		// A header's name is what the commit's writer chose, so one that holds a name is said by its number.
+		place := h.Name
+		if !commithead.Plain(h.Name) || len(l.Find(h.Name)) > 0 {
+			place = strconv.Itoa(h.Number)
+		}
+		for _, x := range found {
+			add(kindHeader, "", fmt.Sprintf("%sheader %s:%d: %s", id, place, lineOf(h.Text, x.Start), mask))
+		}
 	}
 }
 
