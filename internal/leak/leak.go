@@ -140,7 +140,7 @@ const usage = `usage: hatch leak --names-list-env <VAR> [--base-ref <ref>] [--se
                     the size cap passed to gitleaks (default 10, hatch secrets's own, or the value of HATCH_MAX_TARGET_MEGABYTES
                     when that is set, which is how a library on the shim, whose push check has no flags, sets it; 0 is no cap).
                     gitleaks skips a file of at least n+1 MB and says nothing of it, so the secrets step names each file it
-                    skips with its size, on stdout, and passes: a push that must read every file sets 0
+                    skips with its size, on stdout, and refuses the push: a push of such a file raises the cap, or sets 0
   --names-list-env  the variable that holds the absolute path of the private-names list. Required: a
                     variable that is unset, or a list that cannot be read, is exit 2. Nothing of the list prints.
   --base-ref        the ref a new branch is measured from (refs/remotes/origin/main by default)

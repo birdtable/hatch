@@ -17,7 +17,7 @@ import (
 )
 
 // The secrets step of hatch leak passes the cap on: a file over it is named as skipped with its size in bytes and the
-// push is not refused for it, and a planted fake secret in a file under it still refuses the push.
+// push is refused for it, and a planted fake secret in a file under it still refuses the push.
 //
 // What it costs when this fails: a secret in a large file passes the pre-push tier unread and unnamed, or a file
 // under the cap is no longer scanned.
@@ -44,8 +44,8 @@ func TestTheCapIsPassedAndAFileOverItIsNamedWhileOneUnderItStillRefuses(t *testi
 	under := line + strings.Repeat("x", 1_500_000) + "\n"
 
 	code, msg, out := run(1, map[string]string{"big.txt": over})
-	if code != exitOK || !strings.Contains(out, "skipped, not read by gitleaks: \"big.txt\", "+strconv.Itoa(len(over))+" bytes") {
-		t.Errorf("a file over the cap: want exit 0 with the file and its size printed, got exit %d %q:\n%s", code, msg, out)
+	if code != exitRefused || !strings.Contains(msg, "over the cap of 1 MB went unread") || !strings.Contains(out, "skipped, not read by gitleaks: \"big.txt\", "+strconv.Itoa(len(over))+" bytes") {
+		t.Errorf("a file over the cap: want refused with the file and its size printed, got exit %d %q:\n%s", code, msg, out)
 	}
 	code, msg, out = run(1, map[string]string{"mid.txt": under})
 	if code != exitRefused || strings.Contains(out, "skipped") || strings.Contains(msg+out, line[len("token = "):len(line)-1]) {
@@ -78,7 +78,7 @@ func TestAnOverCapPathWithANewlineIsOneQuotedLineWithItsSize(t *testing.T) {
 	head, base, _ := strings.Cut(refs, ":")
 	var out bytes.Buffer
 	r := &runner{ctx: t.Context(), git: openGit(t), top: dir, baseRef: "refs/remotes/origin/main", timeout: time.Minute, capMB: 1, stdout: &out}
-	if code, msg := r.scan([]span{{base: base, head: head}}, filepath.Clean(bin)); code != exitOK {
+	if code, msg := r.scan([]span{{base: base, head: head}}, filepath.Clean(bin)); code != exitRefused {
 		t.Fatalf("exit %d %q:\n%s", code, msg, &out)
 	}
 	want := "hatch secrets: skipped, not read by gitleaks: " + strconv.Quote(name) + ", " + strconv.Itoa(len(over)) + " bytes, over the cap of 1 MB\n"

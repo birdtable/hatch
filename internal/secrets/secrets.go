@@ -118,7 +118,8 @@ caller's line cannot widen the scan.
 --dir       a folder of the repository to scan (default .)
 --max-target-megabytes
             gitleaks skips a file of at least n+1 MB (decimal) and says nothing of it, and exits 0; hatch names each
-            file it skips, with its size, on stdout, and the run stays green (default 10; 0 is no cap, and none is skipped)
+            file it skips, with its size, on stdout, and the run is red, since that file was not read (default 10; 0 is
+            no cap, and none is skipped). hatch counts each file that a commit adds or changes by its whole size
 --timeout   how long each gitleaks pass may run (default 10m)
 
 The attributes of the work tree and its branch are not read, so a .gitattributes cannot hide a file
@@ -494,6 +495,10 @@ func run(ctx context.Context, args []string, rules bool, standsFor string, stdou
 	}
 	if reason := scanner.objects(ctx, passes, scope, held); reason != "" {
 		return red("%s", reason)
+	}
+	// Last, so that a finding in what was read is reported first; each unread file is already named on stdout.
+	if len(skipped) > 0 {
+		return red("%d files over the cap of %d MB went unread, so they are not known to be clean: raise --max-target-megabytes (hatch leak also reads HATCH_MAX_TARGET_MEGABYTES), or 0 for no cap", len(skipped), capMB)
 	}
 	switch {
 	case !all && n == 0:
