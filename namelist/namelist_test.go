@@ -69,6 +69,31 @@ func TestAGluedWordIsNotFoundWithoutACount(t *testing.T) {
 	}
 }
 
+// The hashes are written out, so Lines and Find cannot change together unseen: lists already made hold them.
+func TestAHashWrittenOutHoldsLinesAndFind(t *testing.T) {
+	t.Parallel()
+	const (
+		spaced = "57c343573aa8df1fa2f7b6704b279c9f50417af558bd5884329e30eafddcabcb" // brindle ostrava
+		joined = "d81b2db8319cc740f14254969869268a5aab354501c8620bc3dd8acf460eb675" // brindleostrava
+	)
+	ls, err := Lines(wordTwo, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(ls, "\n"), spaced+"\n"+joined+" 14"; got != want {
+		t.Errorf("Lines:\n%s\nwant:\n%s", got, want)
+	}
+	l, err := Read([]byte(spaced + "\n" + joined + " 14\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"see Brindle Ostrava now", "xbrindleostravay"} {
+		if len(l.Find(text)) != 1 {
+			t.Errorf("not found in %q", text)
+		}
+	}
+}
+
 func TestTextThatIsNotUTF8IsNotDecoded(t *testing.T) {
 	t.Parallel()
 	l := listOf(t, false, wordNon)

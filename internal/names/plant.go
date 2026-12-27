@@ -2,13 +2,13 @@ package names
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 
 	"github.com/birdtable/hatch/internal/commithead"
-	"github.com/birdtable/hatch/namelist"
 )
 
 // ErrPlant is a proof that failed: the scan could not find a name planted for
@@ -39,11 +39,9 @@ func prove() error {
 		return err
 	}
 	// The planted row carries a count so the glued rule is proved too.
-	made, err := namelist.Lines(w, true)
-	if err != nil {
-		return errors.New("the plant list was refused")
-	}
-	l, err := readList([]byte(made[0] + " plant\n"))
+	// Its hash is of the whole word, made here and not by namelist.Lines, which
+	// splits and folds as Find does: a fault those two shared would pass.
+	l, err := readList(fmt.Appendf(nil, "%x 12 plant\n", sha256.Sum256([]byte(w))))
 	if err != nil {
 		return errors.New("the plant list was refused")
 	}
