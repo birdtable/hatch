@@ -49,3 +49,20 @@ C:\Us!ers\RUNNER~1\AppData\Local\Temp"
 C:\Us!ers\runneradmin\AppData\Local\Temp'
 C:\Us!ers\RUNNER~1\AppData\Local\Temp`
 C:\Us!ers\runneradmin\AppData\Local\Temp:
+/ho!me/fixture
+/ho!me/fixture).
+/ho!me/me.last,
+/ho!me/list
+C:\Us!ers\runneradmin
+C:/uS!eRs/fixture
+\Us!ers\fixture
+\Us!ers\fixture\x
+\\Us!ers\\fixture
+\/ho!me\/fixture
+\/Us!ers\/fixture\/x
+/uS!eRs/fixture/x
+/Ho!Me/fixture/x
+/ho!me/<name> /ho!me/user, /ho!me/you. /ho!me/$USER) /ho!me/${HOME} /ho!me/... /ho!me/..
+/Us!ers/<name> /us!ers/list and GET /us!ers/list?page=2
+dir\Us!ers\fixture
+https:\/\/fixture.example\/ho!me\/fixture

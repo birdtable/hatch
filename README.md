@@ -88,19 +88,12 @@ Every flag, exit code and rule is in the [command reference](docs/commands.md). 
 
 hatch is a command with two public Go packages. Everything else is internal.
 
-- [`layers`](layers/README.md) reads a module's layer table and answers what may import what.
-- [`namelist`](namelist/README.md) reads a hashed list of forbidden names and finds them in a text, the list `hatch names` reads. It prints nothing and opens no file.
+| Package | What it does | Built on |
+|---|---|---|
+| [`layers`](layers/README.md) | Reads a module's layer table and answers what may import what. | [go.yaml.in/yaml](https://pkg.go.dev/go.yaml.in/yaml/v3) |
+| [`namelist`](namelist/README.md) | Reads a hashed list of forbidden names and finds them in a text, the list `hatch names` reads. It prints nothing and opens no file. | The standard library |
 
-hatch's direct requirements:
-
-- [go-proc](https://github.com/birdtable/go-proc) starts every program hatch runs, and kills it with its children.
-- [go-gitrun](https://github.com/birdtable/go-gitrun) runs every git command, with limits on time and output.
-- [go-files](https://github.com/birdtable/go-files) lists and reads files without following links, and places fetched programs.
-- [go-testkit](https://github.com/birdtable/go-testkit) reads the Taskfile in hatch's own tests.
-- [go.yaml.in/yaml](https://pkg.go.dev/go.yaml.in/yaml/v3) reads the layer table, the lint file and the pins file.
-- [golang.org/x/mod](https://pkg.go.dev/golang.org/x/mod) tells a release from a pseudo-version and reads a pinned modfile.
-- [regexp2](https://github.com/dlclark/regexp2) reads the shared public-text patterns, which are JavaScript regular expressions.
-- [gotestsum](https://pkg.go.dev/gotest.tools/gotestsum) reads the events of `go test -json`.
+The command also requires [go-proc](https://github.com/birdtable/go-proc) to start programs and kill them with their children, [go-gitrun](https://github.com/birdtable/go-gitrun) to run git with limits on time and output, [go-files](https://github.com/birdtable/go-files) to read files without following links and to place fetched programs, [go-testkit](https://github.com/birdtable/go-testkit) to read the Taskfile in hatch's own tests, [golang.org/x/mod](https://pkg.go.dev/golang.org/x/mod) to tell a release from a pseudo-version and read a pinned modfile, [regexp2](https://github.com/dlclark/regexp2) to read the shared public-text patterns, which are JavaScript regular expressions, and [gotestsum](https://pkg.go.dev/gotest.tools/gotestsum) to read the events of `go test -json`.
 
 ## Platforms
 

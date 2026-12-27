@@ -98,26 +98,16 @@ func TestAPatternsKeyTheScannerDoesNotKnowIsAnError(t *testing.T) {
 	}
 }
 
-// home lets by the temp folder of runneradmin, under either name, and no other path of that account or of runner.
-//
-// What it costs when this fails: the push check and the pull request's check disagree on a runner's path.
-func TestHomeLetsByTheTempFolderOfRunneradminAlone(t *testing.T) {
-	t.Parallel()
-	const (
-		usersAt = "/Us" + "ers/"
-		winAt   = "C:\\Us" + "ers\\"
-		twiceAt = "C:\\\\Us" + "ers\\\\"
-		admin   = winAt + "runneradmin\\"
-		short   = winAt + "RUNNER~1\\"
-		temp    = "AppData\\Local\\Temp"
-		cache   = "go\\pkg\\mod\\github.com\\fixture\\sample@v1.2.3\\x.go"
-	)
+// homeCheck holds a text to want hits of home, read by scan and by the matcher, which runs home only on a line its
+// gate lets through.
+func homeCheck(t *testing.T) func(text string, want int) {
+	t.Helper()
 	classes := mustClasses(t)
 	m, err := newMatcher(classes, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	check := func(text string, want int) {
+	return func(text string, want int) {
 		t.Helper()
 		scanned, err := scanAs(classes, text, false)
 		if err != nil {
@@ -133,6 +123,130 @@ func TestHomeLetsByTheTempFolderOfRunneradminAlone(t *testing.T) {
 			}
 		}
 	}
+}
+
+// home finds a path that ends at the account name, one with JSON's escaped slashes and a \Users\ path with no
+// drive; it lets by the names an example uses, with closing punctuation behind them, and a route under /users/.
+//
+// What it costs when this fails: the push check and the pull request's check disagree on a path.
+func TestHomeFindsAPathThatEndsAtTheName(t *testing.T) {
+	t.Parallel()
+	const (
+		usersAt = "/Us" + "ers/"
+		bareAt  = "\\Us" + "ers\\"
+		escaped = "\\/ho" + "me\\/"
+	)
+	check := homeCheck(t)
+	for _, line := range []string{
+		homeAt + "fixture",
+		homeAt + "fixture).",
+		homeAt + "me.last,",
+		homeAt + "list",
+		"C:" + bareAt + "runneradmin",
+		bareAt + "fixture",
+		bareAt + "fixture\\x",
+		"\\\\Us" + "ers\\\\fixture",
+		escaped + "fixture",
+		"\\/Us" + "ers\\/fixture\\/x",
+	} {
+		check(line, 1)
+	}
+	for _, name := range []string{"<name>", "<user>", "user", "you", "User", "$USER", "${HOME}", "...", "..", "someone"} {
+		for _, after := range []string{"", ",", ".", ")"} {
+			check(homeAt+name+after, 0)
+		}
+	}
+	for _, line := range []string{
+		usersAt + "<name>",
+		"/us" + "ers/list",
+		"GET /us" + "ers/list?page=2",
+		"dir" + bareAt + "fixture",
+		"https:\\/\\/fixture.example" + escaped + "fixture",
+	} {
+		check(line, 0)
+	}
+}
+
+// Each arm of home has a line no other arm finds, and the matcher finds it through the gate.
+//
+// What it costs when this fails: the gate misses a literal of one arm, and a home path is let out.
+func TestEachArmOfHomeIsFoundThroughItsGate(t *testing.T) {
+	t.Parallel()
+	check := homeCheck(t)
+	for _, line := range []string{
+		// Under /Users/ or /home/ as written, to the name.
+		"/Us" + "ers/fixture",
+		homeAt + "fixture",
+		// After a drive, Users in any letter case.
+		"C:/uS" + "eRs/fixture",
+		// Under \Users\ with no drive.
+		"\\Us" + "ers\\fixture",
+		// The two folders in another letter case, with a separator after the name.
+		"/uS" + "eRs/fixture/x",
+		"/Ho" + "Me/fixture/x",
+	} {
+		check(line, 1)
+	}
+}
+
+// A lookaround is cut whole, and a pattern whose lookarounds cannot be told apart has no gate.
+//
+// What it costs when this fails: a gate is made of what a pattern does not have to hold, and the matcher passes a
+// line scan refuses.
+func TestALookaroundIsCutWhole(t *testing.T) {
+	t.Parallel()
+	for src, want := range map[string]string{
+		`ab(?![,)\]}>]+(?:x|$))cd`:      `ab(?:)cd`,
+		`ab(?!x(y|(z))w)cd`:             `ab(?:)cd`,
+		`ab(?=\))cd`:                    `ab(?:)cd`,
+		`(?<![\w.-]\\{1,8})(?<=[)(])cd`: `(?:)(?:)cd`,
+		`ab[(?!]cd`:                     `ab[(?!]cd`,
+		`ab\(?!cd`:                      `ab\(?!cd`,
+	} {
+		if got, ok := cutLookarounds(src); !ok || got != want {
+			t.Errorf("%q: cut to %q, %v; want %q", src, got, ok, want)
+		}
+	}
+	for _, src := range []string{
+		`ab(?!cd`, `ab(?!(c)d`, `ab(?![c)d`, `ab(?!c\)d`, `ab(?![]c)]d)`, `ab(?![[]c)d`, `ab(?!(?#())c)d`,
+		`(SECRET(?!\c\)zz)?(?!\c\\))key`,
+	} {
+		if got, ok := cutLookarounds(src); ok {
+			t.Errorf("%q: cut to %q; want none", src, got)
+		}
+		if lits, ok := requiredLiterals(src, false); ok {
+			t.Errorf("%q: gated by %v; want no gate", src, lits)
+		}
+	}
+}
+
+// Letters spelled in either case are joined into one literal only when nothing stands between them.
+//
+// What it costs when this fails: a gate asks for letters in a row that a match need not hold, and a home path is let
+// out.
+func TestSpelledLettersApartAreNotJoined(t *testing.T) {
+	t.Parallel()
+	got, ok := requiredLiterals(`[Aa][Bb]x?[Cc]`, false)
+	if want := []literal{{"ab", true}}; !ok || !slices.Equal(got, want) {
+		t.Errorf("gated by %v, %v; want %v", got, ok, want)
+	}
+}
+
+// home lets by the temp folder of runneradmin, under either name, and no other path of that account or of runner.
+//
+// What it costs when this fails: the push check and the pull request's check disagree on a runner's path.
+func TestHomeLetsByTheTempFolderOfRunneradminAlone(t *testing.T) {
+	t.Parallel()
+	const (
+		usersAt = "/Us" + "ers/"
+		winAt   = "C:\\Us" + "ers\\"
+		twiceAt = "C:\\\\Us" + "ers\\\\"
+		admin   = winAt + "runneradmin\\"
+		short   = winAt + "RUNNER~1\\"
+		temp    = "AppData\\Local\\Temp"
+		cache   = "go\\pkg\\mod\\github.com\\fixture\\sample@v1.2.3\\x.go"
+	)
+	check := homeCheck(t)
 	for _, line := range []string{
 		homeAt + "runner2/x",
 		usersAt + "runner-x/x",
@@ -167,7 +281,8 @@ func TestHomeLetsByTheTempFolderOfRunneradminAlone(t *testing.T) {
 	}
 }
 
-// home keeps its literal gate: its lookarounds are cut whole, so the matcher runs it only on a line with a home in it.
+// home keeps its literal gate: its lookarounds are cut whole and a letter spelled [Ss] is read in either case, so the
+// matcher runs it only on a line with home or users in it.
 //
 // What it costs when this fails: home runs on every line, and a large read takes longer.
 func TestHomeKeepsItsGate(t *testing.T) {
@@ -179,10 +294,13 @@ func TestHomeKeepsItsGate(t *testing.T) {
 		lits, ok := requiredLiterals(c.src, c.opts&regexp2.IgnoreCase != 0)
 		var got []string
 		for _, l := range lits {
+			if l.fold {
+				l.text += "/i" // found in either case
+			}
 			got = append(got, l.text)
 		}
 		slices.Sort(got)
-		if got = slices.Compact(got); !ok || !slices.Equal(got, []string{"home", "users"}) {
+		if got = slices.Compact(got); !ok || !slices.Equal(got, []string{"Users", "home", "home/i", "users/i"}) {
 			t.Errorf("home is gated by %q, %v; want home and users", got, ok)
 		}
 		return

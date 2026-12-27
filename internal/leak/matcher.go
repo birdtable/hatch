@@ -129,16 +129,63 @@ type literal struct {
 	fold bool
 }
 
-// lookaround is a lookahead or lookbehind with no group in it. It only narrows a match, so a pattern without it
-// holds every literal the pattern holds.
-var lookaround = regexp.MustCompile(`\(\?<?[!=][^()]*\)`)
+// cutLookarounds is src with each lookahead and lookbehind, taken whole with its sets, escapes and inner groups,
+// written as an empty group. A lookaround only narrows a match, so what is left holds every literal the pattern
+// holds. ok is false for a pattern whose lookarounds cannot be told apart for certain: one never closed, or a set
+// that is never closed, starts with ] or holds a bare [, a comment, which may hold a ) that closes nothing, and a
+// \c escape, whose next character is part of it.
+func cutLookarounds(src string) (string, bool) {
+	var out strings.Builder
+	depth, from, inSet := 0, 0, false // depth counts the groups open in the lookaround being cut, itself too
+	for i := 0; i < len(src); i++ {
+		switch c := src[i]; {
+		case strings.HasPrefix(src[i:], `\c`):
+			return "", false
+		case c == '\\':
+			i++
+		case inSet:
+			if c == '[' {
+				return "", false
+			}
+			inSet = c != ']'
+		case c == '[':
+			if strings.HasPrefix(strings.TrimPrefix(src[i+1:], "^"), "]") {
+				return "", false
+			}
+			inSet = true
+		case strings.HasPrefix(src[i:], "(?#"):
+			return "", false
+		case depth == 0 && lookaround.MatchString(src[i:]):
+			out.WriteString(src[from:i])
+			depth = 1
+		case depth > 0 && c == '(':
+			depth++
+		case depth > 0 && c == ')':
+			if depth--; depth == 0 {
+				out.WriteString("(?:)") // so a quantifier on the lookaround does not move to the atom before it
+				from = i + 1
+			}
+		}
+	}
+	if depth != 0 || inSet {
+		return "", false
+	}
+	out.WriteString(src[from:])
+	return out.String(), true
+}
+
+// lookaround is the opening of a lookahead or lookbehind.
+var lookaround = regexp.MustCompile(`^\(\?<?[!=]`)
 
 // requiredLiterals is a set of literals of which every match of the pattern src holds at least one, in Go's reading
 // of the pattern after its lookarounds are cut out; ok is false when none is found, and for a pattern Go does not
 // read, so the class has no gate and runs on every line. A literal that folds is ASCII, so that folding the line
 // as regexp2 does (each rune to its lower case) and the literal in lower case meet.
 func requiredLiterals(src string, fold bool) ([]literal, bool) {
-	text := lookaround.ReplaceAllString(src, "")
+	text, ok := cutLookarounds(src)
+	if !ok {
+		return nil, false
+	}
 	if fold {
 		text = "(?i)" + text
 	}
@@ -172,6 +219,10 @@ func required(re *syntax.Regexp) []literal {
 			return nil
 		}
 		return []literal{{b.String(), fold}}
+	case syntax.OpCharClass:
+		if r, ok := oneLetter(re.Rune); ok {
+			return []literal{{string(r), true}}
+		}
 	case syntax.OpCapture, syntax.OpPlus:
 		return required(re.Sub[0])
 	case syntax.OpRepeat:
@@ -180,9 +231,19 @@ func required(re *syntax.Regexp) []literal {
 		}
 	case syntax.OpConcat:
 		var best []literal
+		run := "" // the letters spelled one after another just before here, each in either case
 		for _, sub := range re.Sub {
-			if s := required(sub); better(s, best) {
+			s := required(sub)
+			if better(s, best) {
 				best = s
+			}
+			if (sub.Op != syntax.OpLiteral && sub.Op != syntax.OpCharClass) || len(s) != 1 || !s[0].fold {
+				run = ""
+				continue
+			}
+			run += s[0].text
+			if spelled := []literal{{run, true}}; better(spelled, best) {
+				best = spelled
 			}
 		}
 		return best
@@ -201,6 +262,25 @@ func required(re *syntax.Regexp) []literal {
 		return all
 	}
 	return nil
+}
+
+// oneLetter is the ASCII character that every rune of a set lowers to, as [Ss] lowers to s; ok is false for any
+// other set. ranges are the set's, in pairs.
+func oneLetter(ranges []rune) (one rune, ok bool) {
+	for i := 0; i+1 < len(ranges); i += 2 {
+		lo, hi := ranges[i], ranges[i+1]
+		if hi-lo > 1 {
+			return 0, false
+		}
+		for r := lo; r <= hi; r++ {
+			l := unicode.ToLower(r)
+			if l >= utf8.RuneSelf || (ok && l != one) {
+				return 0, false
+			}
+			one, ok = l, true
+		}
+	}
+	return one, ok
 }
 
 // better is whether the literal set a gates better than b: a longer shortest literal, then fewer literals.
