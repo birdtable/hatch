@@ -30,7 +30,7 @@ func TestARefusedPathTheTreeHoldsIsRedThoughUnchanged(t *testing.T) {
 		}
 		refused("a range", "--range", "HEAD~1..HEAD")
 		refused("a ref", "--ref", "HEAD")
-		refused("a tree", "--tree", "HEAD")
+		refused("a tree", "--tree")
 		write(t, dir, "b.txt", "still nothing here\n")
 		gitT(t, dir, "add", "b.txt")
 		refused("a staged change", "--staged")
