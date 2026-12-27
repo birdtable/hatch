@@ -139,10 +139,10 @@ func cutLookarounds(src string) (string, bool) {
 	depth, from, inSet := 0, 0, false // depth counts the groups open in the lookaround being cut, itself too
 	for i := 0; i < len(src); i++ {
 		switch c := src[i]; {
+		case strings.HasPrefix(src[i:], `\c`):
+			return "", false
 		case c == '\\':
-			if i++; i < len(src) && src[i] == 'c' {
-				return "", false
-			}
+			i++
 		case inSet:
 			if c == '[' {
 				return "", false
