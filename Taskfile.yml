@@ -195,7 +195,7 @@ tasks:
         go tool gates fmt
       - |
         go tool -modfile=tools/task.mod task verify
-        go tool -modfile=tools/task.mod task --parallel build taskfile second-consumer licenses changelog
+        go tool -modfile=tools/task.mod task --parallel build taskfile second-consumer charter licenses changelog
       - |
         go tool gates api
       - go tool gates parity
