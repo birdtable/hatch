@@ -171,7 +171,7 @@ in one line. Red, with its reason on stderr: git reports no commit (--all); the 
 sets format.pretty (gitleaks then reads no commit and exits 0); gitleaks is not found or does not
 start; gitleaks exits with anything but 0; gitleaks logs an error; its output does not hold one
 count of commits scanned; the count is 0 with --all, or is not git's. Nothing a finding holds is
-printed beyond what gitleaks prints with --redact. A red over findings names each one by rule id and file:line on its stderr line, up to 20 and then a count, and never a matched value.
+printed beyond what gitleaks prints with --redact, and its Author and Email lines are left out. A red over findings names each one by rule id and file:line on its stderr line, up to 20 and then a count, and never a matched value.
 
 exit codes of hatch secrets:
   0  green: gitleaks found nothing in what it was asked to scan
@@ -536,9 +536,21 @@ func reportChanged(stdout io.Writer, changed []string, baseCopy bool) error {
 	return nil
 }
 
+// withoutAuthor is gitleaks's verbose output without the lines that give a finding's author by name and address,
+// which gitleaks v8.30.1 has no setting to leave out. The commit, the rule and the place stay.
+func withoutAuthor(out []byte) []byte {
+	kept := make([]byte, 0, len(out))
+	for line := range bytes.Lines(out) {
+		if !bytes.HasPrefix(line, []byte("Author:")) && !bytes.HasPrefix(line, []byte("Email:")) {
+			kept = append(kept, line...)
+		}
+	}
+	return kept
+}
+
 // scan is one gitleaks pass over scope with config ("" for gitleaks's own) and
 // the count of commits it scanned, or the reason the pass is red. What gitleaks
-// printed goes through as it is: --redact is its own.
+// printed goes through, redacted by its own --redact, without the author's lines.
 func (s rulesScan) scan(ctx context.Context, config, attrs string, scope []string) (n int, reason string) {
 	// The JSON report is how a refusal names each finding's rule and place: it is read only for those, and the match
 	// and the secret in it are never decoded.
@@ -583,7 +595,7 @@ func (s rulesScan) scan(ctx context.Context, config, attrs string, scope []strin
 		Drain: 2 * time.Second,
 	})
 	// What gitleaks printed goes through whatever its verdict; a write that fails is a reason only when none comes first.
-	_, outErr := s.stdout.Write(res.Stdout)
+	_, outErr := s.stdout.Write(withoutAuthor(res.Stdout))
 	_, errErr := s.stderr.Write(res.Stderr)
 	if err != nil {
 		return 0, "gitleaks did not run to its end: " + gitrun.Bare(err).Error()
