@@ -35,9 +35,9 @@
 // names). Outside --all the whole tree the scope ends at is read for both. A
 // file over the size cap turns the run red. Where the rules are another file of
 // the tree, a changed root .gitleaks.toml is refused. A finding is printed
-// without its author's name and address. So is
-// refused a .gitleaks.toml in the root when no --config is named, which gitleaks
-// then takes as its config, tracked or not. A range or a staged change that
+// without its author's name and address. A .gitleaks.toml in the root is refused
+// too when no --config is named, since gitleaks then takes it as its config,
+// tracked or not. A range or a staged change that
 // adds or changes a file a --config names is refused too, and so is one where a
 // --config in the work tree extends another file by path. A file of the tree an
 // outside --config extends is held as an in-tree config is. So are a shallow
