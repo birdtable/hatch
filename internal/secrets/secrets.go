@@ -125,8 +125,8 @@ The attributes of the work tree and its branch are not read, so a .gitattributes
 (git 2.42 or later is required: an older git is red by name). A merge is scanned by its own diff
 against its first parent, so a secret written only in a merge's resolution is read. A merge's
 paths are those where its file differs from every parent's (git's combined diff): merging in a main
-that changed a path this scan refuses is not itself refused, and a resolution that writes one is.
-What the base holds is not refused: a range is trusted as far as its base is.
+is not itself a change of the paths main changed, and a resolution that writes one is.
+What the base holds is not read again, though its paths are: a range is trusted as far as its base is.
 
 A file git calls binary is read as text, as is any other, so a secret in an image or after a NUL
 byte is found.
@@ -135,7 +135,10 @@ Nothing silences a finding: gitleaks runs with --ignore-gitleaks-allow, so a git
 is read as any line, and the scan is red on a .gitleaksignore in the work tree's root (gitleaks reads
 it, tracked or not) or at any path of what is scanned, and on any path that a commit of what is scanned adds or changes and that
 holds gitleaks.toml (gitleaks's default allow-list skips it unread; a deletion, or the old side of a rename, passes,
-and a rename is read as a deletion and an addition, so the renamed file is read whole). With no --config it is red on a
+and a rename is read as a deletion and an addition, so the renamed file is read whole). In every mode but --all
+the whole tree the scope ends at is read too (a range's head, the ref's or the tree's commit, a staged change's
+index): a .gitleaksignore at any path of it, or a path holding gitleaks.toml, is red though no commit of the scope
+changes it, so rename it; the root .gitleaks.toml and a file in the root that a --config names pass. With no --config it is red on a
 .gitleaks.toml in the work tree's root, which gitleaks then takes as its config, tracked or not, and
 whose allow-list could drop any finding: delete it, or name a config. One path holding gitleaks.toml passes:
 a regular file in the work tree's root that a --config names, where every commit of what is scanned that adds
@@ -420,7 +423,12 @@ func run(ctx context.Context, args []string, rules bool, standsFor string, stdou
 			files[standsFor] = true
 		}
 	}
-	reason, texts, changed := ignoredPath(ctx, pathScan{g: g, top: top, attrs: attrs, scope: scope, rules: rules, explicit: explicit, files: files, named: rootConfigs(top, cfgs), frozen: frozen})
+	// The commit whose tree is read whole: a range's head, else the one commit of the scope. --all has none.
+	head := rng
+	if _, after, ok := strings.Cut(rng, ".."); ok {
+		head = after
+	}
+	reason, texts, changed := ignoredPath(ctx, pathScan{g: g, top: top, attrs: attrs, head: head, scope: scope, rules: rules, explicit: explicit, files: files, named: rootConfigs(top, cfgs), frozen: frozen})
 	if reason != "" {
 		return red("%s", reason)
 	}
@@ -640,7 +648,37 @@ func ignoredPath(ctx context.Context, s pathScan) (string, []rulesChange, []stri
 			}
 		}
 	}
+	if reason := s.tree(ctx); reason != "" {
+		return reason, nil, nil
+	}
 	return "", blobs, slices.Sorted(maps.Keys(changed))
+}
+
+// tree is why a path of the tree that head holds is refused, or "": a .gitleaksignore, or a path holding
+// gitleaks.toml, whether or not the scope changes it. The root rules file and a root file a --config names pass.
+func (s pathScan) tree(ctx context.Context) string {
+	if s.head == "" {
+		return ""
+	}
+	g := s.g
+	g.MaxOutput = maxOutput
+	res, err := g.Run(ctx, s.top, "ls-tree", "-r", "-z", "--full-tree", "--name-only", s.head)
+	if err != nil {
+		return "git could not list the tree that is scanned: " + gitrun.Bare(err).Error()
+	}
+	if res.Code != 0 {
+		return "git could not list the tree that is scanned"
+	}
+	for p := range strings.SplitSeq(string(res.Stdout), "\x00") {
+		switch {
+		case path.Base(p) == ".gitleaksignore":
+			return fmt.Sprintf("%q is a .gitleaksignore in the tree that is scanned, which gitleaks reads to drop findings, and the scan refuses one at any path: rename it or delete it", p)
+		case p == rulesFile || s.named[p]:
+		case strings.Contains(p, "gitleaks.toml"):
+			return fmt.Sprintf("%q holds gitleaks.toml, which gitleaks's default allow-list skips unread, and the scan refuses it in the tree that is scanned: rename it", p)
+		}
+	}
+	return ""
 }
 
 // entry is why one path that a commit of the scope adds, changes or deletes is refused, or "".
@@ -676,6 +714,7 @@ func (s pathScan) entry(ctx context.Context, p string, deleted bool) string {
 type pathScan struct {
 	g          gitrun.Git
 	top, attrs string
+	head       string // the commit whose tree is read whole; "" with --all
 	scope      []string
 	rules      bool
 	explicit   bool
