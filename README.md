@@ -8,7 +8,7 @@
 
 # hatch
 
-One small command for the checks that Go projects share: layers
+One small command for the checks that Go projects share: layers, namelist
 
 [![Latest release](https://img.shields.io/github/release/birdtable/hatch.svg)](https://github.com/birdtable/hatch/releases)
 [![Go reference](https://pkg.go.dev/badge/github.com/birdtable/hatch.svg)](https://pkg.go.dev/github.com/birdtable/hatch)
@@ -89,7 +89,7 @@ Every flag, exit code and rule is in the [command reference](docs/commands.md). 
 hatch is a command with two public Go packages. Everything else is internal.
 
 - [`layers`](layers/README.md) reads a module's layer table and answers what may import what.
-- [`namelist`](https://pkg.go.dev/github.com/birdtable/hatch/namelist) reads a hashed list of forbidden names and finds them in a text, the list `hatch names` reads. It prints nothing and opens no file.
+- [`namelist`](namelist/README.md) reads a hashed list of forbidden names and finds them in a text, the list `hatch names` reads. It prints nothing and opens no file.
 
 hatch's direct requirements:
 
