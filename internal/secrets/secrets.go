@@ -29,10 +29,14 @@
 // of HEAD's when nothing is changed, so an unstaged edit is read.
 // Nothing in the repository silences a finding: gitleaks runs with
 // --ignore-gitleaks-allow, and a .gitleaksignore in the work tree's root, which
-// gitleaks reads tracked or not, or at any path of what is scanned, and a path
-// holding gitleaks.toml, which its default allow-list skips, are refused (but
-// for a regular file in the root that a --config names), as
-// is a .gitleaks.toml in the root when no --config is named, which gitleaks
+// gitleaks reads tracked or not, or at any path that what is scanned adds or
+// changes, and a path holding gitleaks.toml, which its default allow-list
+// skips, are refused (but for a regular file in the root that a --config
+// names). Outside --all the whole tree the scope ends at is read for both. A
+// file over the size cap turns the run red. Where the rules are another file of
+// the tree, a changed root .gitleaks.toml is refused. A finding is printed
+// without its author's name and address. So is
+// refused a .gitleaks.toml in the root when no --config is named, which gitleaks
 // then takes as its config, tracked or not. A range or a staged change that
 // adds or changes a file a --config names is refused too, and so is one where a
 // --config in the work tree extends another file by path. A file of the tree an
@@ -134,9 +138,9 @@ byte is found.
 
 Nothing silences a finding: gitleaks runs with --ignore-gitleaks-allow, so a gitleaks:allow comment
 is read as any line, and the scan is red on a .gitleaksignore in the work tree's root (gitleaks reads
-it, tracked or not) or at any path of what is scanned, and on any path that a commit of what is scanned adds or changes and that
-holds gitleaks.toml (gitleaks's default allow-list skips it unread; a deletion, or the old side of a rename, passes,
-and a rename is read as a deletion and an addition, so the renamed file is read whole). In every mode but --all
+it, tracked or not), and on any path that a commit of what is scanned adds or changes and that is a .gitleaksignore or
+holds gitleaks.toml (gitleaks's default allow-list skips that one unread). A deletion of either, or the old side of a
+rename, passes; a rename is read as a deletion and an addition, so the renamed file is read whole. In every mode but --all
 the whole tree the scope ends at is read too (a range's head, the ref's or the tree's commit, a staged change's
 index): a .gitleaksignore at any path of it, or a path holding gitleaks.toml, is red though no commit of the scope
 changes it, so rename it; the root .gitleaks.toml and a file in the root that a --config names pass. With no --config it is red on a
@@ -719,11 +723,11 @@ func (s pathScan) entry(ctx context.Context, p string, deleted bool) string {
 	switch {
 	case p == "":
 	case s.other != "" && p == rulesFile && !deleted:
-		return fmt.Sprintf("%q is changed in what is scanned, and the rules of this scan are another file of the tree, %q: delete %s, or scan by it", p, s.other, rulesFile)
+		return fmt.Sprintf("%q is changed in what is scanned, and the rules of this scan are another file of the tree, %q: delete %s, or scan by it (hatch secrets: name it with --config; hatch leak: leave out --secrets-config)", p, s.other, rulesFile)
 	case s.rules && p == rulesFile:
 		return left(rulesFile, false, false)
-	case path.Base(p) == ".gitleaksignore":
-		return fmt.Sprintf("%q is a .gitleaksignore in what is scanned, which gitleaks reads to drop findings, and the scan refuses one at any path: delete it", p)
+	case path.Base(p) == ".gitleaksignore" && !deleted:
+		return fmt.Sprintf("%q is a .gitleaksignore in what is scanned, which gitleaks reads to drop findings, and the scan refuses one at any path: rename it or delete it", p)
 	case s.named[p]:
 		return left(p, true, false)
 	case s.explicit && p == rulesFile:

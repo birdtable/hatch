@@ -156,7 +156,7 @@ hooks/ at every pushed head holds hatch's shim alone (hatch hook shim prints it)
 100755, and that head's tools/hatch.mod pins a release of hatch.
 A push that adds or changes the root .gitleaks.toml, where the base ref holds that file and no --secrets-config is
 given, is scanned by the base ref's rules, and the file's pushed text is scanned apart. With --secrets-config the rules
-are that file, and a push that adds or changes the root .gitleaks.toml is refused: delete it, or name it there. Where the base ref holds
+are that file, and a push that adds or changes the root .gitleaks.toml is refused: delete it, or leave out --secrets-config. Where the base ref holds
 none and no --secrets-config is given, such a push is refused unless HATCH_ALLOW_LEAK_RULES=1 is set on it, and is
 then scanned by gitleaks' default rules. Under that variable a push that deletes the file is refused. The secrets
 step names each rules file a push changes, on a line that starts "hatch secrets: rules changed:".

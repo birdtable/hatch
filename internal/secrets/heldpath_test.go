@@ -14,18 +14,18 @@ import (
 // of a green scan.
 func TestARefusedPathTheTreeHoldsIsRedThoughUnchanged(t *testing.T) {
 	t.Parallel()
-	for path, want := range map[string]string{
-		"gate/gitleaks.toml":    `"gate/gitleaks.toml" holds gitleaks.toml`,
-		"a/my-gitleaks.toml.md": `"a/my-gitleaks.toml.md" holds gitleaks.toml`,
-		"sub/.gitleaksignore":   `"sub/.gitleaksignore" is a .gitleaksignore`,
+	for path, want := range map[string]struct{ named, advice string }{
+		"gate/gitleaks.toml":    {`"gate/gitleaks.toml" holds gitleaks.toml`, "rename it"},
+		"a/my-gitleaks.toml.md": {`"a/my-gitleaks.toml.md" holds gitleaks.toml`, "rename it"},
+		"sub/.gitleaksignore":   {`"sub/.gitleaksignore" is a .gitleaksignore`, "rename it or delete it"},
 	} {
 		dir := repo(t, map[string]string{"a.txt": "nothing here\n", path: "x\n"})
 		commit(t, dir, "another file", map[string]string{"b.txt": "nothing here\n"})
 		refused := func(mode string, args ...string) {
 			t.Helper()
 			code, out, errb := runSecrets(t, append([]string{"--gitleaks", "none-here", "--dir", dir}, args...)...)
-			if got := out + errb; code != 1 || !strings.Contains(got, want) || !strings.Contains(got, "rename it") {
-				t.Errorf("%s, %s: exit %d, want 1 for %s:\n%s", path, mode, code, want, got)
+			if got := out + errb; code != 1 || !strings.Contains(got, want.named) || !strings.Contains(got, want.advice) {
+				t.Errorf("%s, %s: exit %d, want 1 for %s:\n%s", path, mode, code, want.named, got)
 			}
 		}
 		refused("a range", "--range", "HEAD~1..HEAD")
@@ -55,15 +55,14 @@ func TestARenameOrARootRulesFileStaysGreen(t *testing.T) {
 			t.Errorf("%s: exit %d, want 0:\n%s%s", what, code, out, errb)
 		}
 	}
-	held := func() string {
-		return repo(t, map[string]string{"gate/gitleaks.toml": rules, "a.txt": "nothing here\n"})
-	}
-	for what, args := range map[string][]string{"renamed": {"mv", "gate/gitleaks.toml", "gate/rules.toml"}, "deleted": {"rm", "-q", "gate/gitleaks.toml"}} {
-		dir := held()
-		gitT(t, dir, args...)
-		green(what+", staged", dir, "--staged")
-		commit(t, dir, what, nil)
-		green(what+", in a range", dir, "--range", "HEAD~1..HEAD")
+	for held, moved := range map[string]string{"gate/gitleaks.toml": "gate/rules.toml", "sub/.gitleaksignore": "sub/ignored.txt"} {
+		for what, args := range map[string][]string{"renamed": {"mv", held, moved}, "deleted": {"rm", "-q", held}} {
+			dir := repo(t, map[string]string{held: rules, "a.txt": "nothing here\n", filepath.Dir(held) + "/b.txt": "nothing here\n"})
+			gitT(t, dir, args...)
+			green(held+" "+what+", staged", dir, "--staged")
+			commit(t, dir, what, nil)
+			green(held+" "+what+", in a range", dir, "--range", "HEAD~1..HEAD")
+		}
 	}
 	dir := repo(t, map[string]string{".gitleaks.toml": rules, "a.txt": "nothing here\n"})
 	commit(t, dir, "another file", map[string]string{"b.txt": "nothing here\n"})
