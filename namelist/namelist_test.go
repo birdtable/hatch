@@ -3,6 +3,7 @@ package namelist
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -256,6 +257,17 @@ func TestNoVerbPrintsWhatAValueHolds(t *testing.T) {
 	verb := "%s"
 	if got := fmt.Sprintf(verb, one); !strings.Contains(got, "map[") || !strings.Contains(got, note) {
 		t.Errorf("fmt prints a struct behind one pointer otherwise than the comment at List's field says:\n%s", got)
+	}
+}
+
+// What it costs when this fails: a type that compares holds a pointer again, or nothing, and a diff printer that
+// reads unexported fields may follow it to the hashes and notes.
+func TestNeitherTypeIsComparable(t *testing.T) {
+	t.Parallel()
+	for _, typ := range []reflect.Type{reflect.TypeFor[List](), reflect.TypeFor[Match]()} {
+		if typ.Comparable() {
+			t.Errorf("%s is comparable", typ)
+		}
 	}
 }
 

@@ -101,7 +101,8 @@ func scriptOf(r rune, likely *unicode.RangeTable) *unicode.RangeTable {
 }
 
 // Match is one place in the text given to Find. It shows nothing of the list and nothing of the text, and
-// prints its two offsets and no more. Two matches are compared by Start and End: == does not compile on them.
+// prints its two offsets and no more. Compare two matches by Start and End: == does not compile on them, and
+// reflect.DeepEqual is false for any match Find made.
 type Match struct {
 	Start, End int // bytes of the text: text[Start:End]
 	// notes gives the notes of the lines found here. A function for the reason List.sealed is one.
