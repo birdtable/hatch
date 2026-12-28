@@ -230,13 +230,11 @@ type runner struct {
 	hits      map[string]bool // what hidden found of each path
 }
 
+// refuseReadKey is the context key of a test's refuseRead, a func(size int) bool.
+type refuseReadKey struct{}
+
 // Run runs hatch leak in dir with environ, as the pre-push task, and returns its exit code.
 func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr io.Writer) int {
-	return run(ctx, dir, environ, args, stdout, stderr, nil)
-}
-
-// run is Run with the runner's refuseRead.
-func run(ctx context.Context, dir string, environ, args []string, stdout, stderr io.Writer, refuseRead func(size int) bool) int {
 	fl := flag.NewFlagSet("leak", flag.ContinueOnError)
 	fl.SetOutput(io.Discard)
 	var listVar, baseRef, secretsConfig string
@@ -300,7 +298,9 @@ func run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	r := &runner{ctx: ctx, git: g, environ: environ, stdout: stdout, stderr: stderr, timeout: timeout, baseRef: baseRef, rules: value(environ, AllowRulesVar) == "1"}
 	r.secretsConfig = secretsConfig
 	r.capMB = capMB
-	r.refuseRead = refuseRead
+	if refuse, ok := ctx.Value(refuseReadKey{}).(func(size int) bool); ok {
+		r.refuseRead = refuse
+	}
 	r.dir, r.gitleaksPath = dir, gitleaksPath
 	defer r.dropBorrowed()
 	if r.top, err = r.git.Top(ctx, dir); err != nil {

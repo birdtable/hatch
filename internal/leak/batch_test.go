@@ -129,8 +129,8 @@ func scanned(t *testing.T, out, errb string) {
 func TestManyFilesPastTheCapAreReadInBatches(t *testing.T) {
 	t.Parallel()
 	list, name := namesList(t)
-	// The first batch of pathspec holds 56 of these names, and those files alone are past the cap.
-	files, last := many(70, smallCap/56+1<<10)
+	// The first batch of pathspec holds 56 of these names, and the patch of those files alone is past the cap.
+	files, last := many(70, 1<<10)
 	pin := map[string]string{"tools/gitleaks.mod": string(ownMod), "tools/gitleaks.sum": string(ownSum)}
 	dir, refs := exemptRepo(t, pin, files)
 	code, out, errb := leakPast(t, dir, RefsVar+"="+refs, list)

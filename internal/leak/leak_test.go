@@ -104,7 +104,8 @@ func leakRead(t *testing.T, dir string, refuseRead func(size int) bool, env ...s
 		t.Fatal(err)
 	}
 	environ := append(os.Environ(), "NAMES_FILE="+list)
-	code := run(context.Background(), dir, append(environ, env...), []string{"--names-list-env", "NAMES_FILE"}, &out, &errb, refuseRead)
+	ctx := context.WithValue(context.Background(), refuseReadKey{}, refuseRead)
+	code := Run(ctx, dir, append(environ, env...), []string{"--names-list-env", "NAMES_FILE"}, &out, &errb)
 	return code, out.String(), errb.String()
 }
 
