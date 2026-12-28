@@ -202,7 +202,8 @@ type runner struct {
 	secretsConfig string // --secrets-config: a file of the tree (slash path) the secrets step reads as its rules, from the base ref
 	capMB         int    // --max-target-megabytes, given to hatch secrets
 	// refuseRead is for tests alone, which cannot set go-gitrun's cap: asked the size of a patch go-gitrun has read,
-	// true refuses it as past that cap, so that a small change is read in batches. It can only refuse. Nil in Run.
+	// true refuses it as past that cap, so that a small change is read in batches. It can only refuse. Nil unless the
+	// context holds one under refuseReadKey, which only this package's tests can set.
 	refuseRead func(size int) bool
 	first      bool // a first push to an empty origin: no base ref, and the whole history is read
 	rules      bool // AllowRulesVar is 1: the push may add or change the root .gitleaks.toml
