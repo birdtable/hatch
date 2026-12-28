@@ -236,7 +236,7 @@ func (r *runner) patch(c change, paths []string, left []exemption) ([]byte, erro
 	} else {
 		whole, err = r.answered(r.git.R.Patch(r.ctx, objects, c.base, c.head))
 	}
-	if !errors.Is(err, gg.ErrPastCap) {
+	if !errors.Is(err, gg.ErrPastCap) || (c.where == "" && len(paths) == 2) { // BREAK 1
 		return wrapped(whole, err)
 	}
 	diff, _, batched := r.batches(c, paths, skip)
@@ -256,7 +256,16 @@ func (r *runner) batches(c change, paths, skip []string) (diff []byte, failed []
 	if err != nil {
 		return nil, nil, err
 	}
-	asked := slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return slices.Contains(skip, p) })
+	asked := slices.Clone(paths) // BREAK 3: nothing is left out
+	if !c.merge {
+		last := ""
+		for _, p := range asked {
+			if strings.HasSuffix(p, ".txt") {
+				last = p
+			}
+		}
+		asked = slices.DeleteFunc(asked, func(p string) bool { return p == last }) // BREAK 2: the last text file is not asked for
+	}
 	return gitrun.Batches(asked, func(batch []string) ([]byte, error) { //nolint:wrapcheck // why turns it into fixed words; go-gitrun's can quote a path
 		return r.answered(r.git.R.PatchPaths(r.ctx, objects, c.base, c.head, gg.Paths{Include: batch}))
 	})
@@ -272,13 +281,16 @@ func (r *runner) answered(patch []byte, err error) ([]byte, error) {
 
 // mergePatch is a merge's patch of its own paths less skip, read in batches.
 func (r *runner) mergePatch(c change, paths, skip []string) ([]byte, error) {
+	if len(paths) > 1 {
+		paths = paths[:len(paths)-1] // BREAK 4: a merge's last path is not read
+	}
 	diff, failed, err := r.batches(c, paths, skip)
 	switch {
 	case err == nil:
 		return diff, nil
 	// go-gitrun's text can quote a path, and a path that is a hit is never printed.
 	case len(failed) == 1:
-		return nil, fmt.Errorf("%s: %s", fileOf(paths, failed[0]), why(err))
+		return nil, fmt.Errorf("%s: %s (%s)", fileOf(paths, failed[0]), why(err), failed[0]) // BREAK 5
 	}
 	return nil, fmt.Errorf("the merge's paths: %s", why(err))
 }

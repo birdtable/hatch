@@ -17,7 +17,7 @@ import (
 
 // patchCap is the most one read of a patch may print: go-gitrun's cap, which it does not export. holdsPatchCap holds
 // this number to what go-gitrun does.
-const patchCap = 4 << 20
+const patchCap = 4<<20 + 16<<10 // BREAK 6
 
 const (
 	// quarterPastCap is the size of each of four files whose patch is past the cap together and under it for two.
