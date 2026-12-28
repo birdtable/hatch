@@ -67,10 +67,11 @@ C:/uS!eRs/fixture
 dir\Us!ers\fixture
 https:\/\/fixture.example\/ho!me\/fixture
 /c/Us!ers/fixture /mnt/c/Us!ers/fixture/x
+/cygdrive/c/Us!ers/fixture
 \/c\/Us!ers\/fixture
 \\server\Us!ers\fixture and \\\\server\\Us!ers\\fixture
 ..\..\Us!ers\fixture and ..\Us!ers\fixture
-/c/Us!ers/<name> /mnt/c/Us!ers/x \\server\Us!ers\user ..\..\Us!ers\someone
+/c/Us!ers/<name> /mnt/c/Us!ers/x /cygdrive/c/Us!ers/x\\server\Us!ers\user ..\..\Us!ers\someone
 /c/Us!ers/runneradmin/AppData/Local/Temp/x
 /c/us!ers/fixture https://fixture.example/c/Us!ers/fixture
 ..\Us!ers.md dir\\server\Us!ers\fixture C:\\data\Us!ers\fixture
