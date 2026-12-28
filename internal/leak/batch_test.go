@@ -22,8 +22,11 @@ const patchCap = 4 << 20
 const (
 	// quarterPastCap is the size of each of four files whose patch is past the cap together and under it for two.
 	quarterPastCap = patchCap/4 + 64<<10
-	// halfPastCap is the size of each of two files whose patch is past the cap together and under it for one.
-	halfPastCap = patchCap/2 + 64<<10
+	// smallCap is a cap a test sets (leakPast), so that a small change passes it.
+	smallCap = 64 << 10
+	// quarterPastSmall and halfPastSmall are quarterPastCap's kind for smallCap, of four files and of two.
+	quarterPastSmall = smallCap/4 + 4<<10
+	halfPastSmall    = smallCap/2 + 4<<10
 )
 
 // filler is about size bytes of ordinary lines.
@@ -40,7 +43,7 @@ func longFiller(size int) string {
 }
 
 // holdsPatchCap wants go-gitrun to read a patch just under patchCap in one read, and to refuse one just over it, which
-// is then read in two. The sizes of the tests that pass the cap come from patchCap.
+// is then read in two. The test at go-gitrun's own cap takes its sizes from patchCap.
 //
 // What it costs when this fails: go-gitrun's cap moved, and a test that means to split a read may no longer split one.
 func holdsPatchCap(t *testing.T) {
@@ -64,6 +67,26 @@ func holdsPatchCap(t *testing.T) {
 			t.Errorf("a file of %d bytes: past the cap %t, want %t: %v", c.size, past, c.past, err)
 		}
 	}
+}
+
+// leakPast is leak with a patch read past smallCap refused as go-gitrun refuses one past its own. It wants a read
+// refused, or the change passed no cap and the test proved nothing about batches.
+//
+// What it costs when this fails: a test that means to split a read no longer does, and stays green.
+func leakPast(t *testing.T, dir string, env ...string) (int, string, string) {
+	t.Helper()
+	past := 0
+	code, out, errb := leakRead(t, dir, func(size int) bool {
+		if size <= smallCap {
+			return false
+		}
+		past++
+		return true
+	}, named(env)...)
+	if past == 0 {
+		t.Errorf("no read passed the cap of %d bytes:\nout %.600s\nerr %.600s", smallCap, out, errb)
+	}
+	return code, out, errb
 }
 
 // many is count files of about size bytes each, with names long enough that all are past one batch of pathspec, and
@@ -106,11 +129,11 @@ func scanned(t *testing.T, out, errb string) {
 func TestManyFilesPastTheCapAreReadInBatches(t *testing.T) {
 	t.Parallel()
 	list, name := namesList(t)
-	// The first batch of pathspec holds 56 of these names, and those files alone are past the cap.
-	files, last := many(70, patchCap/56+1<<10)
+	// The first batch of pathspec holds 56 of these names, and the patch of those files alone is past the cap.
+	files, last := many(70, 1<<10)
 	pin := map[string]string{"tools/gitleaks.mod": string(ownMod), "tools/gitleaks.sum": string(ownSum)}
 	dir, refs := exemptRepo(t, pin, files)
-	code, out, errb := leak(t, dir, RefsVar+"="+refs, list)
+	code, out, errb := leakPast(t, dir, RefsVar+"="+refs, list)
 	if code != 0 || !strings.Contains(out, "secrets ok") {
 		t.Fatalf("clean: exit %d\nout %.2000s\nerr %.2000s", code, out, errb)
 	}
@@ -121,7 +144,7 @@ func TestManyFilesPastTheCapAreReadInBatches(t *testing.T) {
 		hit := maps.Clone(files)
 		hit[last] += "say " + c.text + "\n"
 		dir, refs := push(t, hit, "add the data")
-		code, out, errb := leak(t, dir, RefsVar+"="+refs, list)
+		code, out, errb := leakPast(t, dir, RefsVar+"="+refs, list)
 		if code != 1 || !strings.Contains(out, c.refused) || !strings.Contains(errb, last) || !strings.Contains(errb, c.want) {
 			t.Errorf("%s: exit %d\nout %.2000s\nerr %.2000s", c.refused, code, out, errb)
 		}
@@ -137,15 +160,15 @@ func TestAFewLargeFilesAreSplitIntoReadsUnderTheCap(t *testing.T) {
 	t.Parallel()
 	files := map[string]string{}
 	for _, n := range []string{"a", "b", "c", "d"} {
-		files[n+".txt"] = longFiller(quarterPastCap)
+		files[n+".txt"] = longFiller(quarterPastSmall)
 	}
 	dir, refs := push(t, files, "add the data")
 	list, _ := namesList(t)
-	_, out, errb := leak(t, dir, RefsVar+"="+refs, list)
+	_, out, errb := leakPast(t, dir, RefsVar+"="+refs, list)
 	scanned(t, out, errb)
 	files["d.txt"] += "say " + decisionWord + "\n"
 	dir, refs = push(t, files, "add the data")
-	code, out, errb := leak(t, dir, RefsVar+"="+refs, list)
+	code, out, errb := leakPast(t, dir, RefsVar+"="+refs, list)
 	if code != 1 || !strings.Contains(out, "public-text refused") || !strings.Contains(errb, "d.txt") {
 		t.Errorf("a listed text: exit %d\nout %.2000s\nerr %.2000s", code, out, errb)
 	}
@@ -167,14 +190,14 @@ func TestAMergeOfAFewLargeFilesIsSplitIntoReadsUnderTheCap(t *testing.T) {
 		git(t, dir, "merge", "-q", "--no-commit", "--no-ff", "main")
 		added, removed := map[string]*string{}, map[string]*string{}
 		for _, n := range []string{"a.txt", "b.txt", "c.txt", "d.txt"} {
-			added[n], removed[n] = new(longFiller(quarterPastCap)), nil
+			added[n], removed[n] = new(longFiller(quarterPastSmall)), nil
 		}
 		added["d.txt"] = new(*added["d.txt"] + c.extra)
 		merge := apply(t, dir, "merge", added)
 		if c.extra != "" {
 			apply(t, dir, "remove", removed)
 		}
-		code, out, errb := pushed(t, dir, ours)
+		code, out, errb := leakPast(t, dir, RefsVar+"="+git(t, dir, "rev-parse", "HEAD")+":"+ours, "NAMES_FILE="+namesFile(t))
 		if c.extra == "" {
 			scanned(t, out, errb)
 			continue
@@ -206,11 +229,10 @@ func TestOneFilePastTheCapAmongSmallOnesIsStillRed(t *testing.T) {
 // What it costs when this fails: a range of ordinary commits cannot be pushed.
 func TestANetDiffPastTheCapIsReadInBatches(t *testing.T) {
 	t.Parallel()
-	holdsPatchCap(t)
 	dir, base := based(t, nil)
-	apply(t, dir, "one", map[string]*string{"a.txt": new(longFiller(halfPastCap))})
-	apply(t, dir, "two", map[string]*string{"b.txt": new(longFiller(halfPastCap))})
-	_, out, errb := pushed(t, dir, base)
+	apply(t, dir, "one", map[string]*string{"a.txt": new(longFiller(halfPastSmall))})
+	apply(t, dir, "two", map[string]*string{"b.txt": new(longFiller(halfPastSmall))})
+	_, out, errb := leakPast(t, dir, RefsVar+"="+git(t, dir, "rev-parse", "HEAD")+":"+base, "NAMES_FILE="+namesFile(t))
 	scanned(t, out, errb)
 }
 
@@ -221,21 +243,21 @@ func TestANetDiffPastTheCapIsReadInBatches(t *testing.T) {
 // in batches drops a file.
 func TestBatchesLeaveOutExemptedAndBinaryFiles(t *testing.T) {
 	t.Parallel()
-	exempted := longFiller(patchCap+64<<10) + "say " + decisionWord + "\n"
-	binary := "\x00\x01\x02" + longFiller(patchCap+64<<10)
+	exempted := longFiller(smallCap+4<<10) + "say " + decisionWord + "\n"
+	binary := "\x00\x01\x02" + longFiller(smallCap+4<<10)
 	probe := t.TempDir()
 	gittest.Init(t, probe, "-b", "main")
 	exempt := map[string]string{exemptFile: blobID(t, probe, exempted) + " pinned.dat\n"}
 	files := map[string]string{"pinned.dat": exempted, "blob.bin": binary}
 	for _, n := range []string{"a", "b", "c", "d"} {
-		files[n+".txt"] = longFiller(quarterPastCap)
+		files[n+".txt"] = longFiller(quarterPastSmall)
 	}
 	dir, refs := exemptRepo(t, exempt, files)
-	_, out, errb := leak(t, dir, RefsVar+"="+refs, "NAMES_FILE="+namesFile(t))
+	_, out, errb := leakPast(t, dir, RefsVar+"="+refs, "NAMES_FILE="+namesFile(t))
 	scanned(t, out, errb)
 	files["d.txt"] += "say " + decisionWord + "\n"
 	dir, refs = exemptRepo(t, exempt, files)
-	code, out, errb := leak(t, dir, RefsVar+"="+refs)
+	code, out, errb := leakPast(t, dir, RefsVar+"="+refs)
 	if code != 1 || !strings.Contains(out, "public-text refused") || !strings.Contains(errb, "d.txt") {
 		t.Errorf("a listed text: exit %d\nout %.2000s\nerr %.2000s", code, out, errb)
 	}
@@ -246,9 +268,13 @@ func TestBatchesLeaveOutExemptedAndBinaryFiles(t *testing.T) {
 //
 // Its lines are short, so that a text of many short lines past the cap is read once in the package.
 //
-// What it costs when this fails: a file moved in a large change is not read.
+// It runs at go-gitrun's own cap, where the other tests of the split set a small one (leakPast): it holds patchCap to
+// what go-gitrun does, and a whole run to a read in batches at that size.
+//
+// What it costs when this fails: a file moved in a large change is not read, or the cap moved and no test said so.
 func TestARenamedFileInABatchedReadIsReadWhole(t *testing.T) {
 	t.Parallel()
+	holdsPatchCap(t)
 	dir, base := based(t, map[string]*string{"old.txt": new("say " + decisionWord + "\n"), "gone.txt": new("bye\n")})
 	files := map[string]*string{"old.txt": nil, "gone.txt": nil, "moved.txt": new("say " + decisionWord + "\n")}
 	for _, n := range []string{"a", "b", "c", "d"} {
