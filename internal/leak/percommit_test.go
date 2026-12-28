@@ -480,7 +480,7 @@ func TestAMergeReadPastTheCapPrintsNoPath(t *testing.T) {
 	git(t, dir, "update-ref", "refs/remotes/origin/main", sha)
 	git(t, dir, "switch", "-q", "topic")
 	git(t, dir, "merge", "-q", "--no-commit", "--no-ff", "main")
-	merge := apply(t, dir, "merge", map[string]*string{name: new(strings.Repeat("x\n", 3<<20))})
+	merge := apply(t, dir, "merge", map[string]*string{name: new(longFiller(6 << 20))})
 	apply(t, dir, "remove", map[string]*string{name: nil})
 	code, out, errb := pushed(t, dir, ours)
 	unread(t, merge, "file 1 of the merge's paths: past the cap", code, out, errb)

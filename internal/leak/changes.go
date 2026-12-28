@@ -232,9 +232,9 @@ func (r *runner) patch(c change, paths []string, left []exemption) ([]byte, erro
 	}
 	var whole []byte
 	if len(skip) > 0 {
-		whole, err = r.patchWithout(c.base, c.head, skip)
+		whole, err = r.answered(r.patchWithout(c.base, c.head, skip))
 	} else {
-		whole, err = r.git.R.Patch(r.ctx, objects, c.base, c.head)
+		whole, err = r.answered(r.git.R.Patch(r.ctx, objects, c.base, c.head))
 	}
 	if !errors.Is(err, gg.ErrPastCap) {
 		return wrapped(whole, err)
@@ -258,8 +258,16 @@ func (r *runner) batches(c change, paths, skip []string) (diff []byte, failed []
 	}
 	asked := slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return slices.Contains(skip, p) })
 	return gitrun.Batches(asked, func(batch []string) ([]byte, error) { //nolint:wrapcheck // why turns it into fixed words; go-gitrun's can quote a path
-		return r.git.R.PatchPaths(r.ctx, objects, c.base, c.head, gg.Paths{Include: batch})
+		return r.answered(r.git.R.PatchPaths(r.ctx, objects, c.base, c.head, gg.Paths{Include: batch}))
 	})
+}
+
+// answered is a patch read's answer, refused as past the cap when refuseRead says so of a patch that was read.
+func (r *runner) answered(patch []byte, err error) ([]byte, error) {
+	if err == nil && r.refuseRead != nil && r.refuseRead(len(patch)) {
+		return nil, gg.ErrPastCap
+	}
+	return patch, err
 }
 
 // mergePatch is a merge's patch of its own paths less skip, read in batches.

@@ -201,9 +201,13 @@ type runner struct {
 	baseRef       string // the ref the gitleaks pin is read from: the armed one, never the pushed tree
 	secretsConfig string // --secrets-config: a file of the tree (slash path) the secrets step reads as its rules, from the base ref
 	capMB         int    // --max-target-megabytes, given to hatch secrets
-	first         bool   // a first push to an empty origin: no base ref, and the whole history is read
-	rules         bool   // AllowRulesVar is 1: the push may add or change the root .gitleaks.toml
-	exempt        struct {
+	// refuseRead is for tests alone, which cannot set go-gitrun's cap: asked the size of a patch go-gitrun has read,
+	// true refuses it as past that cap, so that a small change is read in batches. It can only refuse. Nil unless the
+	// context holds one under refuseReadKey, which only this package's tests can set.
+	refuseRead func(size int) bool
+	first      bool // a first push to an empty origin: no base ref, and the whole history is read
+	rules      bool // AllowRulesVar is 1: the push may add or change the root .gitleaks.toml
+	exempt     struct {
 		read bool
 		list []exemption
 		err  error
@@ -226,6 +230,9 @@ type runner struct {
 	lists     []class         // every list the run has, read at the first path a step would print
 	hits      map[string]bool // what hidden found of each path
 }
+
+// refuseReadKey is the context key of a test's refuseRead, a func(size int) bool.
+type refuseReadKey struct{}
 
 // Run runs hatch leak in dir with environ, as the pre-push task, and returns its exit code.
 func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr io.Writer) int {
@@ -292,6 +299,9 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	r := &runner{ctx: ctx, git: g, environ: environ, stdout: stdout, stderr: stderr, timeout: timeout, baseRef: baseRef, rules: value(environ, AllowRulesVar) == "1"}
 	r.secretsConfig = secretsConfig
 	r.capMB = capMB
+	if refuse, ok := ctx.Value(refuseReadKey{}).(func(size int) bool); ok {
+		r.refuseRead = refuse
+	}
 	r.dir, r.gitleaksPath = dir, gitleaksPath
 	defer r.dropBorrowed()
 	if r.top, err = r.git.Top(ctx, dir); err != nil {
