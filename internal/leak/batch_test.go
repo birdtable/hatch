@@ -43,7 +43,7 @@ func longFiller(size int) string {
 }
 
 // holdsPatchCap wants go-gitrun to read a patch just under patchCap in one read, and to refuse one just over it, which
-// is then read in two. The sizes of the tests that pass the cap come from patchCap.
+// is then read in two. The test at go-gitrun's own cap takes its sizes from patchCap.
 //
 // What it costs when this fails: go-gitrun's cap moved, and a test that means to split a read may no longer split one.
 func holdsPatchCap(t *testing.T) {
