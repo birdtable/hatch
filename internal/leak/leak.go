@@ -201,9 +201,12 @@ type runner struct {
 	baseRef       string // the ref the gitleaks pin is read from: the armed one, never the pushed tree
 	secretsConfig string // --secrets-config: a file of the tree (slash path) the secrets step reads as its rules, from the base ref
 	capMB         int    // --max-target-megabytes, given to hatch secrets
-	first         bool   // a first push to an empty origin: no base ref, and the whole history is read
-	rules         bool   // AllowRulesVar is 1: the push may add or change the root .gitleaks.toml
-	exempt        struct {
+	// refuseRead is for tests alone, which cannot set go-gitrun's cap: asked the size of a patch go-gitrun has read,
+	// true refuses it as past that cap, so that a small change is read in batches. It can only refuse. Nil in Run.
+	refuseRead func(size int) bool
+	first      bool // a first push to an empty origin: no base ref, and the whole history is read
+	rules      bool // AllowRulesVar is 1: the push may add or change the root .gitleaks.toml
+	exempt     struct {
 		read bool
 		list []exemption
 		err  error
@@ -229,6 +232,11 @@ type runner struct {
 
 // Run runs hatch leak in dir with environ, as the pre-push task, and returns its exit code.
 func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr io.Writer) int {
+	return run(ctx, dir, environ, args, stdout, stderr, nil)
+}
+
+// run is Run with the runner's refuseRead.
+func run(ctx context.Context, dir string, environ, args []string, stdout, stderr io.Writer, refuseRead func(size int) bool) int {
 	fl := flag.NewFlagSet("leak", flag.ContinueOnError)
 	fl.SetOutput(io.Discard)
 	var listVar, baseRef, secretsConfig string
@@ -292,6 +300,7 @@ func Run(ctx context.Context, dir string, environ, args []string, stdout, stderr
 	r := &runner{ctx: ctx, git: g, environ: environ, stdout: stdout, stderr: stderr, timeout: timeout, baseRef: baseRef, rules: value(environ, AllowRulesVar) == "1"}
 	r.secretsConfig = secretsConfig
 	r.capMB = capMB
+	r.refuseRead = refuseRead
 	r.dir, r.gitleaksPath = dir, gitleaksPath
 	defer r.dropBorrowed()
 	if r.top, err = r.git.Top(ctx, dir); err != nil {

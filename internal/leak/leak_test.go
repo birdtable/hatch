@@ -45,6 +45,7 @@ func push(t *testing.T, files map[string]string, message string) (string, string
 	git(t, dir, "add", "README")
 	git(t, dir, "commit", "-q", "-m", "base")
 	base := git(t, dir, "rev-parse", "HEAD")
+	add := []string{"add", "--"}
 	for name, text := range files {
 		p := filepath.Join(dir, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -53,8 +54,9 @@ func push(t *testing.T, files map[string]string, message string) (string, string
 		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		git(t, dir, "add", name)
+		add = append(add, name)
 	}
+	git(t, dir, add...)
 	git(t, dir, "commit", "-q", "-m", message)
 	return dir, git(t, dir, "rev-parse", "HEAD") + ":" + base
 }
@@ -90,13 +92,19 @@ func named(env []string) []string {
 
 func leakExact(t *testing.T, dir string, env ...string) (int, string, string) {
 	t.Helper()
+	return leakRead(t, dir, nil, env...)
+}
+
+// leakRead is leakExact with the runner's refuseRead.
+func leakRead(t *testing.T, dir string, refuseRead func(size int) bool, env ...string) (int, string, string) {
+	t.Helper()
 	var out, errb bytes.Buffer
 	list := filepath.Join(t.TempDir(), "names.txt")
 	if err := os.WriteFile(list, []byte("a-word-no-test-writes\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	environ := append(os.Environ(), "NAMES_FILE="+list)
-	code := Run(context.Background(), dir, append(environ, env...), []string{"--names-list-env", "NAMES_FILE"}, &out, &errb)
+	code := run(context.Background(), dir, append(environ, env...), []string{"--names-list-env", "NAMES_FILE"}, &out, &errb, refuseRead)
 	return code, out.String(), errb.String()
 }
 
