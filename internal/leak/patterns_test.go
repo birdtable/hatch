@@ -202,6 +202,8 @@ func TestALookaroundIsCutWhole(t *testing.T) {
 		`(?<![\w.-]\\{1,8})(?<=[)(])cd`: `(?:)(?:)cd`,
 		`ab[(?!]cd`:                     `ab[(?!]cd`,
 		`ab\(?!cd`:                      `ab\(?!cd`,
+		`ab(?!x)*cd`:                    `ab(?:)*cd`,
+		`ab\\Qcd`:                       `ab\\Qcd`,
 	} {
 		if got, ok := cutLookarounds(src); !ok || got != want {
 			t.Errorf("%q: cut to %q, %v; want %q", src, got, ok, want)
@@ -210,12 +212,50 @@ func TestALookaroundIsCutWhole(t *testing.T) {
 	for _, src := range []string{
 		`ab(?!cd`, `ab(?!(c)d`, `ab(?![c)d`, `ab(?!c\)d`, `ab(?![]c)]d)`, `ab(?![[]c)d`, `ab(?!(?#())c)d`,
 		`(SECRET(?!\c\)zz)?(?!\c\\))key`,
+		`ab\Qcd\E`, `ab\x{63}d`, `ab[ſ]cd`,
 	} {
 		if got, ok := cutLookarounds(src); ok {
 			t.Errorf("%q: cut to %q; want none", src, got)
 		}
 		if lits, ok := requiredLiterals(src, false); ok {
 			t.Errorf("%q: gated by %v; want no gate", src, lits)
+		}
+	}
+	// An escaped backslash before a Q is no \Q.
+	if _, ok := requiredLiterals(`ab\\Qcd`, false); !ok {
+		t.Error(`ab\\Qcd: no gate; want one`)
+	}
+}
+
+// A line scan refuses by a pattern Go reads differently is refused by the matcher too.
+//
+// What it costs when this fails: the gate is made of Go's reading, and the matcher lets out what scan refuses.
+func TestAPatternReadApartHasNoGate(t *testing.T) {
+	t.Parallel()
+	const opts = regexp2.ECMAScript | regexp2.IgnoreCase
+	for src, line := range map[string]string{
+		`ab\Qcd\E`: "abQcdE",
+		`abſcd`:    "abſcd",
+	} {
+		re, err := compile(src, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		classes := []class{{name: "apart", src: src, re: re, opts: opts}}
+		m, err := newMatcher(classes, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scanned, err := scan(classes, line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		matched, err := scanPiece(context.Background(), []*matcher{m}, line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(scanned) != 1 || len(matched[0]) != 1 {
+			t.Errorf("%q on %q: scan finds %d hits, the matcher %d; want 1 each", src, line, len(scanned), len(matched[0]))
 		}
 	}
 }
