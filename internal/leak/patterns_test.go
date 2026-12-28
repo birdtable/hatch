@@ -184,8 +184,31 @@ func TestEachArmOfHomeIsFoundThroughItsGate(t *testing.T) {
 		// The two folders in another letter case, with a separator after the name.
 		"/uS" + "eRs/fixture/x",
 		"/Ho" + "Me/fixture/x",
+		// Git Bash and WSL, also with JSON's escaped slashes.
+		"/c/Us" + "ers/fixture",
+		"/mnt/c/Us" + "ers/fixture",
+		"\\/c\\/Us" + "ers\\/fixture",
+		// A share on a server, also with its backslashes doubled.
+		"\\\\server\\Us" + "ers\\fixture",
+		"\\\\\\\\server\\\\Us" + "ers\\\\fixture",
+		// Up from the folder a path is read in.
+		"..\\..\\Us" + "ers\\fixture",
+		"..\\Us" + "ers\\fixture",
 	} {
 		check(line, 1)
+	}
+	for _, line := range []string{
+		"/c/Us" + "ers/<name>",
+		"/mnt/c/Us" + "ers/someone",
+		"\\\\server\\Us" + "ers\\user",
+		"..\\..\\Us" + "ers\\you",
+		"/c/Us" + "ers/runneradmin/AppData/Local/Temp/x",
+		"/c/us" + "ers/fixture",
+		"https://fixture.example/c/Us" + "ers/fixture",
+		"..\\Us" + "ers.md",
+		"C:\\\\data\\\\Us" + "ers\\\\fixture",
+	} {
+		check(line, 0)
 	}
 }
 
@@ -340,7 +363,7 @@ func TestHomeKeepsItsGate(t *testing.T) {
 			got = append(got, l.text)
 		}
 		slices.Sort(got)
-		if got = slices.Compact(got); !ok || !slices.Equal(got, []string{"Users", "home", "home/i", "users/i"}) {
+		if got = slices.Compact(got); !ok || !slices.Equal(got, []string{"/Users", "Users", "home", "home/i", "users/i"}) {
 			t.Errorf("home is gated by %q, %v; want home and users", got, ok)
 		}
 		return

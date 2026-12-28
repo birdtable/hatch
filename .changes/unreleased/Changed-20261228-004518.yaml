@@ -1,0 +1,6 @@
+kind: Changed
+body: |-
+  `hatch leak` refuses more at its public-text step. A line a push adds may be refused that passed before:
+  `home` now finds `/c/Users/<name>`, `/mnt/c/Users/<name>`, `\\server\Users\<name>` and `..\..\Users\<name>`, with the same names let by. Write `<name>`, `user`, `you` or a shell variable in place of the account name.
+  A pattern that holds `\Q`, `\x{` or a character outside ASCII now runs on every line, so no match of it is missed.
+time: 2026-12-28T00:45:18.000000Z
