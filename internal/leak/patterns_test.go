@@ -237,7 +237,7 @@ func TestALookaroundIsCutWhole(t *testing.T) {
 	for _, src := range []string{
 		`ab(?!cd`, `ab(?!(c)d`, `ab(?![c)d`, `ab(?!c\)d`, `ab(?![]c)]d)`, `ab(?![[]c)d`, `ab(?!(?#())c)d`,
 		`(SECRET(?!\c\)zz)?(?!\c\\))key`,
-		`ab\Qcd\E`, `ab\x{63}d`, `ab[ſ]cd`,
+		`ab\Qcd\E`, `ab\x{63}d`, `ab[ſ]cd`, `x{1,05}`,
 	} {
 		if got, ok := cutLookarounds(src); ok {
 			t.Errorf("%q: cut to %q; want none", src, got)
@@ -250,6 +250,12 @@ func TestALookaroundIsCutWhole(t *testing.T) {
 	if _, ok := requiredLiterals(`ab\\Qcd`, false); !ok {
 		t.Error(`ab\\Qcd: no gate; want one`)
 	}
+	// A count with no leading zero is read alike.
+	for _, src := range []string{`ab{0,2}`, `ab{10}`, `ab{1,20}`} {
+		if _, ok := requiredLiterals(src, false); !ok {
+			t.Errorf("%q: no gate; want one", src)
+		}
+	}
 }
 
 // A line scan refuses by a pattern Go reads differently is refused by the matcher too.
@@ -261,6 +267,7 @@ func TestAPatternReadApartHasNoGate(t *testing.T) {
 	for src, line := range map[string]string{
 		`ab\Qcd\E`: "abQcdE",
 		`abſcd`:    "abſcd",
+		`ab{02}`:   "abb",
 	} {
 		re, err := compile(src, opts)
 		if err != nil {

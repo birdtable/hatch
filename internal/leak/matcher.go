@@ -134,8 +134,8 @@ type literal struct {
 // holds. ok is false for a pattern whose lookarounds cannot be told apart for certain: one never closed, or a set
 // that is never closed, starts with ] or holds a bare [, a comment, which may hold a ) that closes nothing, and a
 // \c escape, whose next character is part of it. It is false too for what Go and regexp2 read differently, of which
-// no gate can be made: \Q and \x{, plain letters to regexp2, and a character outside ASCII, as a long s, which Go
-// reads as an S where case folds.
+// no gate can be made: \Q and \x{, plain letters to regexp2; a repeat count with a leading zero, as {02}, plain
+// letters to Go; and a character outside ASCII, as a long s, which Go reads as an S where case folds.
 func cutLookarounds(src string) (string, bool) {
 	if strings.IndexFunc(src, func(r rune) bool { return r >= utf8.RuneSelf }) >= 0 {
 		return "", false
@@ -144,7 +144,7 @@ func cutLookarounds(src string) (string, bool) {
 	depth, from, inSet := 0, 0, false // depth counts the groups open in the lookaround being cut, itself too
 	for i := 0; i < len(src); i++ {
 		switch c := src[i]; {
-		case apartEscape.MatchString(src[i:]):
+		case apart.MatchString(src[i:]):
 			return "", false
 		case c == '\\':
 			i++
@@ -179,8 +179,8 @@ func cutLookarounds(src string) (string, bool) {
 	return out.String(), true
 }
 
-// apartEscape is an escape that leaves a pattern with no gate: \c, \Q and \x{.
-var apartEscape = regexp.MustCompile(`^\\(c|Q|x\{)`)
+// apart is the opening of what leaves a pattern with no gate: \c, \Q, \x{ and a repeat count with a leading zero.
+var apart = regexp.MustCompile(`^(\\(c|Q|x\{)|\{(\d*,)?0\d)`)
 
 // lookaround is the opening of a lookahead or lookbehind.
 var lookaround = regexp.MustCompile(`^\(\?<?[!=]`)
