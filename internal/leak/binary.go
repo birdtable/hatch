@@ -1,11 +1,13 @@
 package leak
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // binaryCap is the most bytes one binary file a push adds or changes may hold: 60 MiB, under go-gitrun's BlobTo
@@ -17,11 +19,36 @@ const binaryCap = 60 << 20
 // printed: no other line of git's is, as one may quote a path a list hits.
 var unreadable = regexp.MustCompile(`(?m)^fatal: unable to read [0-9a-f]{40,64}$`)
 
-// binaries is each regular file the change adds or changes that git judges binary, as an exemption names it: the
-// path, and the blob id the file has at the change's head. It is git's own rule, one NUL byte among the first 8000,
-// asked of git diff-tree --numstat, which prints - for a binary file, with the attributes of the empty tree, so no
-// .gitattributes of the branch turns a file's diff off or on. A deleted file, a symbolic link and a submodule are
-// no regular file at head and are left out. A change that is a root commit is read over the empty tree.
+// nulScan looks for a NUL byte in the first left bytes written to it, and takes the rest without keeping any.
+type nulScan struct {
+	left  int
+	found bool
+}
+
+func (s *nulScan) Write(p []byte) (int, error) {
+	n := min(len(p), s.left)
+	s.found = s.found || bytes.IndexByte(p[:n], 0) >= 0
+	s.left -= n
+	return len(p), nil
+}
+
+// binaryBlob says whether the blob id holds a NUL byte among its first 8000, git's own test of a binary file. The
+// blob is streamed and none of it kept, so one of any size is told. A read that fails before a NUL says no: the file
+// is then read as text, in the patch.
+func (r *runner) binaryBlob(objects, id string) bool {
+	s := &nulScan{left: 8000}
+	r.git.Stream(r.ctx, objects, s, "cat-file", "blob", id) //nolint:errcheck,gosec // a failed read leaves the file to the patch, never unread
+	return s.found
+}
+
+// binaries is each regular file the change adds or changes whose content at the change's head is binary, as an
+// exemption names it: the path, and the blob id the file has there. git diff-tree --numstat prints - when either
+// side is binary, with the attributes of the empty tree, so no .gitattributes of the branch turns a file's diff off
+// or on. Of those, binaryBlob keeps the files that are binary by their new content, so a text file that takes a
+// binary one's place is read in the patch. So is a file whose path holds U+FFFD or is no UTF-8: the check on GitHub
+// reads such a path with that rune, so two files can have the one string, and it counts neither as binary. A deleted
+// file, a symbolic link and a submodule are no regular file at head and are left out. A change that is a root commit
+// is read over the empty tree.
 func (r *runner) binaries(c change) ([]exemption, error) {
 	if !full(c.base) || !full(c.head) {
 		return nil, fmt.Errorf("%s%s: the range's ends are no full object names, so its binary files cannot be listed", c.where, "the diff")
@@ -50,7 +77,7 @@ func (r *runner) binaries(c change) ([]exemption, error) {
 	var out []exemption
 	for rec := range strings.SplitSeq(string(res.Stdout), "\x00") {
 		p, ok := strings.CutPrefix(rec, "-\t-\t")
-		if !ok || p == "" {
+		if !ok || p == "" || strings.ContainsRune(p, utf8.RuneError) {
 			continue
 		}
 		meta, err := r.entry(c.head, p)
@@ -58,7 +85,7 @@ func (r *runner) binaries(c change) ([]exemption, error) {
 			return nil, err
 		}
 		mode, kind, id, ok := splitEntry(meta)
-		if ok && kind == "blob" && (mode == "100644" || mode == "100755") {
+		if ok && kind == "blob" && (mode == "100644" || mode == "100755") && r.binaryBlob(objects, id) {
 			out = append(out, exemption{path: p, blob: id})
 		}
 	}
@@ -117,7 +144,7 @@ func (r *runner) readBinaries(classes []class, names bool, bins []exemption, pat
 	return len(bins), found, nil
 }
 
-// rawBinaries returns the binary files c adds or changes that ex, the exemptions already leaving files out, does
+// rawBinaries returns the files binaries names that ex, the exemptions already leaving files out, does
 // not name: the ones read raw. A root commit has no path to leave out of its patch, so it returns none, and its
 // binary files stay in the patch, under the cap, which refuses them and never passes them unread. The names step
 // reads them raw as well (scanChange).

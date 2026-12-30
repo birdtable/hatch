@@ -19,7 +19,7 @@ import (
 // PatternsSHA is the commit of birdtable/ci whose public-text/patterns.json is embedded as
 // patterns.json. A test holds the embedded file to the one at that commit, and a CI job holds this step's
 // verdicts to those of the shared check.mjs there, so the one list is one behaviour.
-const PatternsSHA = "acf0572ddb0497198c240f9358fce4ef51ce857b"
+const PatternsSHA = "84b6c6f583f12dbe46d8c996db0ead3d1a6e5569"
 
 //go:embed patterns.json
 var patternsJSON []byte
@@ -360,7 +360,7 @@ func scanAdded(classes []class, path, line string, binary bool, allow func(path,
 type diffScan struct {
 	classes    []class
 	allow      func(path, line string) bool
-	binary     []string // the paths of the diff git calls binary
+	binary     []string // the paths of the diff whose new content is binary
 	files      []string
 	hits       []placed
 	file, next int
