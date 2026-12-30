@@ -475,9 +475,94 @@ func TestExtraKeysAreHandedBackUnread(t *testing.T) {
 	if tab.Extra("nebula") != nil {
 		t.Error("a key the table does not hold is handed back")
 	}
-	for _, key := range []string{"module", "renders.lint", "layers.may", "external.colour", "layers.", "a.b.c", ""} {
+	for _, key := range []string{"module", "renders.lint", "layers.may", "also.colour", "layers.", "a.b.c", ""} {
 		if _, err := layers.Parse([]byte(good), layers.Extra(key)); !errors.Is(err, layers.ErrOption) {
 			t.Errorf("Extra(%q): %v, want ErrOption", key, err)
+		}
+	}
+}
+
+// narrowed is good with a key of the caller's own in one library row and in one program row; the other rows
+// hold none.
+var narrowed = strings.Replace(strings.Replace(good,
+	"    owner: internal/store\n", "    owner: internal/store\n    tier: gold\n", 1),
+	"    adapter: internal/store\n", "    adapter: internal/store\n    sandbox: strict\n", 1)
+
+// TestALibraryRowHandsBackItsExtraKey: a key named as external.<name> is handed back by its own row, and a
+// row without it gives nil.
+func TestALibraryRowHandsBackItsExtraKey(t *testing.T) {
+	tab := parse(t, narrowed, layers.Extra("external.tier", "programs.sandbox"))
+	if v := tab.External[0].Extra("tier"); v == nil || v.Value != "gold" {
+		t.Errorf("tier of %s = %+v, want gold", tab.External[0].Path, v)
+	}
+	if v := tab.External[1].Extra("tier"); v != nil {
+		t.Errorf("tier of %s = %+v, want nil", tab.External[1].Path, v)
+	}
+}
+
+// TestAProgramRowHandsBackItsExtraKey: a key named as programs.<name> is handed back by its own row, and a
+// row without it gives nil.
+func TestAProgramRowHandsBackItsExtraKey(t *testing.T) {
+	tab := parse(t, narrowed, layers.Extra("external.tier", "programs.sandbox"))
+	if v := tab.Programs[0].Extra("sandbox"); v == nil || v.Value != "strict" {
+		t.Errorf("sandbox of %s = %+v, want strict", tab.Programs[0].Name, v)
+	}
+	if v := tab.Programs[1].Extra("sandbox"); v != nil {
+		t.Errorf("sandbox of %s = %+v, want nil", tab.Programs[1].Name, v)
+	}
+}
+
+// TestALibraryRowRefusesAKeyNotNamed: a key is refused in a library row unless it is named for that place.
+func TestALibraryRowRefusesAKeyNotNamed(t *testing.T) {
+	_, err := layers.Parse([]byte(narrowed), layers.Extra("layers.tier", "programs.tier", "programs.sandbox"))
+	if !errors.Is(err, layers.ErrTable) || !strings.Contains(err.Error(), "tier is not a key of a library") {
+		t.Fatalf("Parse = %v, want ErrTable naming tier", err)
+	}
+}
+
+// TestAProgramRowRefusesAKeyNotNamed: a key is refused in a program row unless it is named for that place.
+func TestAProgramRowRefusesAKeyNotNamed(t *testing.T) {
+	_, err := layers.Parse([]byte(narrowed), layers.Extra("layers.sandbox", "external.sandbox", "external.tier"))
+	if !errors.Is(err, layers.ErrTable) || !strings.Contains(err.Error(), "sandbox is not a key of a program") {
+		t.Fatalf("Parse = %v, want ErrTable naming sandbox", err)
+	}
+}
+
+// TestALibraryKeyTheTableReadsIsRefused: external.<name> of a key Parse reads itself is ErrOption.
+func TestALibraryKeyTheTableReadsIsRefused(t *testing.T) {
+	for _, key := range []string{"external.path", "external.also"} {
+		if _, err := layers.Parse([]byte(good), layers.Extra(key)); !errors.Is(err, layers.ErrOption) {
+			t.Errorf("Extra(%q): %v, want ErrOption", key, err)
+		}
+	}
+}
+
+// TestAProgramKeyTheTableReadsIsRefused: programs.<name> of a key Parse reads itself is ErrOption.
+func TestAProgramKeyTheTableReadsIsRefused(t *testing.T) {
+	for _, key := range []string{"programs.program", "programs.file"} {
+		if _, err := layers.Parse([]byte(good), layers.Extra(key)); !errors.Is(err, layers.ErrOption) {
+			t.Errorf("Extra(%q): %v, want ErrOption", key, err)
+		}
+	}
+}
+
+// TestAnAlsoTakesNoExtraKey: external.<name> is a key of the library's row, not of an also inside it.
+func TestAnAlsoTakesNoExtraKey(t *testing.T) {
+	data := strings.Replace(good, "        until: SHOP-12\n", "        until: SHOP-12\n        tier: gold\n", 1)
+	_, err := layers.Parse([]byte(data), layers.Extra("external.tier"))
+	if !errors.Is(err, layers.ErrTable) || !strings.Contains(err.Error(), "tier is not a key of an also") {
+		t.Fatalf("Parse = %v, want ErrTable naming tier", err)
+	}
+}
+
+// TestProgramsWithNoExtraKeyCompareEqual: two rows with no extra key, from two parses, are equal by ==,
+// whether or not a key was named.
+func TestProgramsWithNoExtraKeyCompareEqual(t *testing.T) {
+	a := parse(t, good)
+	b := parse(t, good, layers.Extra("programs.sandbox"))
+	for i := range a.Programs {
+		if a.Programs[i] != b.Programs[i] {
+			t.Errorf("%+v != %+v", a.Programs[i], b.Programs[i])
 		}
 	}
 }

@@ -54,10 +54,11 @@ func Parse(data []byte, opts ...Option) (*Table, error) {
 	return t, nil
 }
 
-// extraKeys sorts the keys Extra named by their place: "" for the top, renders and layers.
+// extraKeys sorts the keys Extra named by their place: "" for the top, renders, layers, external and
+// programs.
 func extraKeys(keys []string) (map[string][]string, error) {
 	out := map[string][]string{}
-	own := map[string][]string{"": topKeys, "renders": renderKeys, "layers": rowKeys}
+	own := map[string][]string{"": topKeys, "renders": renderKeys, "layers": rowKeys, "external": externalKeys, "programs": programKeys}
 	for _, k := range keys {
 		place, name, dotted := strings.Cut(k, ".")
 		if !dotted {
@@ -66,7 +67,7 @@ func extraKeys(keys []string) (map[string][]string, error) {
 		known, ok := own[place]
 		switch {
 		case !ok || name == "" || strings.Contains(name, "."):
-			return nil, fmt.Errorf("%w: extra key %q is not a top-level key, renders.<name> or layers.<name>", ErrOption, k)
+			return nil, fmt.Errorf("%w: extra key %q is not a top-level key, renders.<name>, layers.<name>, external.<name> or programs.<name>", ErrOption, k)
 		case slices.Contains(known, name):
 			return nil, fmt.Errorf("%w: extra key %q is a key the table reads itself", ErrOption, k)
 		}
@@ -286,10 +287,13 @@ func (p *parser) table(n *yaml.Node) *Table {
 	}
 	p.externals(doc, t)
 	for _, m := range p.maps(doc, "programs") {
-		p.keys(m, "a program", programKeys, []string{"program", "adapter"}, nil)
+		held := p.keys(m, "a program", programKeys, []string{"program", "adapter"}, p.extra["programs"])
 		pr := Program{Name: p.text(m, "program"), Adapter: p.text(m, "adapter"), File: p.text(m, "file")}
 		if m.get("file") != nil && !plainGoFile(pr.File) {
 			p.add(m.line("file"), "program %s: file %q is no plain non-test .go file name", pr.Name, pr.File)
+		}
+		if held != nil {
+			pr.extra = &held
 		}
 		t.Programs = append(t.Programs, pr)
 	}
@@ -328,9 +332,9 @@ func plainGoFile(f string) bool {
 func (p *parser) externals(doc mapping, t *Table) {
 	seen := map[string]bool{}
 	for _, m := range p.maps(doc, "external") {
-		p.keys(m, "a library", externalKeys, []string{"path"}, nil)
+		held := p.keys(m, "a library", externalKeys, []string{"path"}, p.extra["external"])
 		ext := External{Path: p.text(m, "path"), Owner: p.text(m, "owner"), Why: p.text(m, "why"),
-			Within: p.texts(m, "within"), Replaces: p.texts(m, "replaces")}
+			Within: p.texts(m, "within"), Replaces: p.texts(m, "replaces"), extra: held}
 		if seen[ext.Path] {
 			p.add(m.n.Line, "external: %s is listed twice: a library has one owner row, and a second owner is an also of it", ext.Path)
 		}

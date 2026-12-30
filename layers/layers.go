@@ -115,6 +115,8 @@ type External struct {
 	Pure bool
 	// Replaces are the import paths this library took the place of.
 	Replaces []string
+
+	extra map[string]*yaml.Node
 }
 
 // Also is one other owner of a library. Exactly one of Until and Why is set: Until names the work that ends
@@ -130,10 +132,16 @@ type Also struct {
 const TestsOnly = "tests"
 
 // Program is an outside program and the one adapter package, a package of a host row, that starts it.
+//
+// Programs compare with ==. Two that hold keys named with Extra are equal only when they are copies of one
+// parsed row, however alike the two rows were written.
 type Program struct {
 	Name, Adapter string
 	// File is the one file of the adapter that starts the program, or empty for the whole package.
 	File string
+
+	// extra is behind a pointer so that Program stays comparable; nil when the row holds no extra key.
+	extra *map[string]*yaml.Node
 }
 
 // An Option changes what Parse takes.
@@ -150,9 +158,10 @@ type pending struct {
 }
 
 // Extra names keys of the caller's own that the table may hold, which Parse then hands back unread through
-// Table.Extra and Row.Extra. A key is a top-level key by its name, a key of the renders map as
-// renders.<name>, and a key of each row as layers.<name>. A key Parse reads itself is refused with
-// ErrOption.
+// Table.Extra, Row.Extra, External.Extra and Program.Extra. A key is a top-level key by its name, a key of
+// the renders map as renders.<name>, a key of each row of layers as layers.<name>, a key of each library row
+// as external.<name>, and a key of each program row as programs.<name>. An also takes no extra key. A key
+// Parse reads itself is refused with ErrOption.
 func Extra(keys ...string) Option {
 	return func(o *options) { o.extra = append(o.extra, keys...) }
 }
@@ -171,6 +180,19 @@ func (t *Table) Extra(key string) *yaml.Node { return t.extra[key] }
 // Extra is the value of a row key the caller named with Extra, as layers.<name>, or nil when the row does
 // not hold it.
 func (r Row) Extra(key string) *yaml.Node { return r.extra[key] }
+
+// Extra is the value of a library row key the caller named with Extra, as external.<name>, or nil when the
+// row does not hold it.
+func (e External) Extra(key string) *yaml.Node { return e.extra[key] }
+
+// Extra is the value of a program row key the caller named with Extra, as programs.<name>, or nil when the
+// row does not hold it.
+func (pr Program) Extra(key string) *yaml.Node {
+	if pr.extra == nil {
+		return nil
+	}
+	return (*pr.extra)[key]
+}
 
 // Pending are the packages Pending named for the layer, in the order named.
 func (t *Table) Pending(layer string) []string { return t.pending[layer] }
