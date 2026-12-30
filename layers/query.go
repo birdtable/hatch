@@ -68,7 +68,9 @@ func (t *Table) May(from, to string, test bool) bool {
 	return test && slices.Contains(t.StandIns(), to)
 }
 
-// Owner is the library whose path is the longest that is the import path imp or a folder above it.
+// Owner is the library whose path is the longest that is the import path imp or a folder above it. It does
+// not know the caller's extra keys: a caller whose key narrows a row reads it with External.Extra on the
+// library returned, and applies it itself.
 func (t *Table) Owner(imp string) (External, bool) {
 	var best External
 	found := false
@@ -99,7 +101,8 @@ func (t *Table) Effect(imp string) bool {
 
 // PureMay is whether a non-test file of pkg may import imp, a path outside the module, when pkg is in a pure
 // row: one of its row's standard packages, exactly, or a pure library pkg owns. It is true for a package of
-// any other row; the other rows hold that import.
+// any other row; the other rows hold that import. It does not know the caller's extra keys: a caller whose
+// key narrows a library row applies it itself.
 func (t *Table) PureMay(pkg, imp string) bool {
 	r := t.RowOf(pkg)
 	if r == nil || r.Kind != KindPure {
@@ -123,7 +126,7 @@ func (e External) WithinPattern(pkg string) bool {
 }
 
 // WideAlsos is a line for each also that covers its owner's whole folder, so a width no row narrowed is
-// seen.
+// seen. It does not know the caller's extra keys: a caller whose key narrows a row applies it itself.
 func (t *Table) WideAlsos() []string {
 	var out []string
 	for _, e := range t.External {
@@ -137,7 +140,7 @@ func (t *Table) WideAlsos() []string {
 }
 
 // ProgramAdapters are the packages that start an outside program, each once, in the order the table names
-// them.
+// them. It does not know the caller's extra keys: a caller whose key narrows a row applies it itself.
 func (t *Table) ProgramAdapters() []string {
 	var out []string
 	for _, pr := range t.Programs {
