@@ -484,14 +484,16 @@ func TestExtraKeysAreHandedBackUnread(t *testing.T) {
 
 // narrowed is good with a key of the caller's own in one library row and in one program row; the other rows
 // hold none.
-var narrowed = strings.Replace(strings.Replace(good,
-	"    owner: internal/store\n", "    owner: internal/store\n    tier: gold\n", 1),
-	"    adapter: internal/store\n", "    adapter: internal/store\n    sandbox: strict\n", 1)
+func narrowed() string {
+	data := strings.Replace(good, "    owner: internal/store\n", "    owner: internal/store\n    tier: gold\n", 1)
+	return strings.Replace(data, "    adapter: internal/store\n", "    adapter: internal/store\n    sandbox: strict\n", 1)
+}
 
 // TestALibraryRowHandsBackItsExtraKey: a key named as external.<name> is handed back by its own row, and a
 // row without it gives nil.
 func TestALibraryRowHandsBackItsExtraKey(t *testing.T) {
-	tab := parse(t, narrowed, layers.Extra("external.tier", "programs.sandbox"))
+	t.Parallel()
+	tab := parse(t, narrowed(), layers.Extra("external.tier", "programs.sandbox"))
 	if v := tab.External[0].Extra("tier"); v == nil || v.Value != "gold" {
 		t.Errorf("tier of %s = %+v, want gold", tab.External[0].Path, v)
 	}
@@ -503,7 +505,8 @@ func TestALibraryRowHandsBackItsExtraKey(t *testing.T) {
 // TestAProgramRowHandsBackItsExtraKey: a key named as programs.<name> is handed back by its own row, and a
 // row without it gives nil.
 func TestAProgramRowHandsBackItsExtraKey(t *testing.T) {
-	tab := parse(t, narrowed, layers.Extra("external.tier", "programs.sandbox"))
+	t.Parallel()
+	tab := parse(t, narrowed(), layers.Extra("external.tier", "programs.sandbox"))
 	if v := tab.Programs[0].Extra("sandbox"); v == nil || v.Value != "strict" {
 		t.Errorf("sandbox of %s = %+v, want strict", tab.Programs[0].Name, v)
 	}
@@ -514,7 +517,8 @@ func TestAProgramRowHandsBackItsExtraKey(t *testing.T) {
 
 // TestALibraryRowRefusesAKeyNotNamed: a key is refused in a library row unless it is named for that place.
 func TestALibraryRowRefusesAKeyNotNamed(t *testing.T) {
-	_, err := layers.Parse([]byte(narrowed), layers.Extra("layers.tier", "programs.tier", "programs.sandbox"))
+	t.Parallel()
+	_, err := layers.Parse([]byte(narrowed()), layers.Extra("layers.tier", "programs.tier", "programs.sandbox"))
 	if !errors.Is(err, layers.ErrTable) || !strings.Contains(err.Error(), "tier is not a key of a library") {
 		t.Fatalf("Parse = %v, want ErrTable naming tier", err)
 	}
@@ -522,7 +526,8 @@ func TestALibraryRowRefusesAKeyNotNamed(t *testing.T) {
 
 // TestAProgramRowRefusesAKeyNotNamed: a key is refused in a program row unless it is named for that place.
 func TestAProgramRowRefusesAKeyNotNamed(t *testing.T) {
-	_, err := layers.Parse([]byte(narrowed), layers.Extra("layers.sandbox", "external.sandbox", "external.tier"))
+	t.Parallel()
+	_, err := layers.Parse([]byte(narrowed()), layers.Extra("layers.sandbox", "external.sandbox", "external.tier"))
 	if !errors.Is(err, layers.ErrTable) || !strings.Contains(err.Error(), "sandbox is not a key of a program") {
 		t.Fatalf("Parse = %v, want ErrTable naming sandbox", err)
 	}
@@ -530,6 +535,7 @@ func TestAProgramRowRefusesAKeyNotNamed(t *testing.T) {
 
 // TestALibraryKeyTheTableReadsIsRefused: external.<name> of a key Parse reads itself is ErrOption.
 func TestALibraryKeyTheTableReadsIsRefused(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"external.path", "external.also"} {
 		if _, err := layers.Parse([]byte(good), layers.Extra(key)); !errors.Is(err, layers.ErrOption) {
 			t.Errorf("Extra(%q): %v, want ErrOption", key, err)
@@ -539,6 +545,7 @@ func TestALibraryKeyTheTableReadsIsRefused(t *testing.T) {
 
 // TestAProgramKeyTheTableReadsIsRefused: programs.<name> of a key Parse reads itself is ErrOption.
 func TestAProgramKeyTheTableReadsIsRefused(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"programs.program", "programs.file"} {
 		if _, err := layers.Parse([]byte(good), layers.Extra(key)); !errors.Is(err, layers.ErrOption) {
 			t.Errorf("Extra(%q): %v, want ErrOption", key, err)
@@ -548,6 +555,7 @@ func TestAProgramKeyTheTableReadsIsRefused(t *testing.T) {
 
 // TestAnAlsoTakesNoExtraKey: external.<name> is a key of the library's row, not of an also inside it.
 func TestAnAlsoTakesNoExtraKey(t *testing.T) {
+	t.Parallel()
 	data := strings.Replace(good, "        until: SHOP-12\n", "        until: SHOP-12\n        tier: gold\n", 1)
 	_, err := layers.Parse([]byte(data), layers.Extra("external.tier"))
 	if !errors.Is(err, layers.ErrTable) || !strings.Contains(err.Error(), "tier is not a key of an also") {
@@ -558,6 +566,7 @@ func TestAnAlsoTakesNoExtraKey(t *testing.T) {
 // TestProgramsWithNoExtraKeyCompareEqual: two rows with no extra key, from two parses, are equal by ==,
 // whether or not a key was named.
 func TestProgramsWithNoExtraKeyCompareEqual(t *testing.T) {
+	t.Parallel()
 	a := parse(t, good)
 	b := parse(t, good, layers.Extra("programs.sandbox"))
 	for i := range a.Programs {
