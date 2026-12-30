@@ -1,0 +1,10 @@
+kind: Changed
+body: |-
+  `hatch leak` gives the answer the check on GitHub gives. A push may pass that was refused, and one may be refused that passed:
+  a file is binary when its content at the change's head has a NUL byte among its first 8000, whatever stood at its path before, so the lines a change adds to a text file that takes a binary file's path, or is renamed from one, are read as text;
+  a file whose path holds U+FFFD, or is no UTF-8, is never counted as binary;
+  a milestone id passes in a binary file;
+  at a merge, a line counts as one a parent already holds only when a text file of that parent holds it, whatever an attributes file says, so a merge may be refused that passed;
+  a change to such a text file that is too large for the patch's cap is refused as the range's diff cannot be read.
+  A milestone id that a push adds in a binary file, keeps unchanged when the file turns to text and takes away in a later commit passes, as it does on GitHub.
+time: 2026-12-30T01:30:00.000000Z

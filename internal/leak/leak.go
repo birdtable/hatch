@@ -961,8 +961,10 @@ func (r *runner) fileAt(rev, path string) (string, error) {
 	return text, nil
 }
 
-// held says whether any file of any of the commits has line as a whole line. The line goes to git on stdin alone,
-// since a process list shows arguments, and is in no error.
+// held says whether any text file of any of the commits has line as a whole line: a line of a binary file is read
+// under other rules, so it stands in for no text file's. git grep tells the two apart by its own test, with the
+// attributes of the empty tree, in the folder binaries reads through, so no attributes file decides. The line goes to
+// git on stdin alone, since a process list shows arguments, and is in no error.
 func (r *runner) held(commits []string, line string) (bool, error) {
 	// A pattern holds no NUL: such a line is taken as no parent's, which refuses it.
 	if strings.ContainsRune(line, 0) {
@@ -971,9 +973,17 @@ func (r *runner) held(commits []string, line string) (bool, error) {
 	// Escaped: what a basic regular expression reads as more than itself.
 	basic := strings.NewReplacer(`\`, `\\`, `.`, `\.`, `*`, `\*`, `[`, `\[`, `^`, `\^`, `$`, `\$`)
 	pattern := "^" + basic.Replace(line) + "$\n"
+	tree, err := r.emptyBase()
+	if err != nil {
+		return false, fmt.Errorf("the empty tree: %w", err)
+	}
+	objects, err := r.contentTop()
+	if err != nil {
+		return false, err
+	}
 	for _, commit := range commits {
-		res, err := r.git.RunInput(r.ctx, r.top, strings.NewReader(pattern),
-			"grep", "-q", "-a", "-G", "--no-textconv", "--no-recurse-submodules", "-f", "-", commit)
+		res, err := r.git.RunInput(r.ctx, objects, strings.NewReader(pattern),
+			"--attr-source="+tree, "grep", "-q", "-I", "-G", "--no-textconv", "--no-recurse-submodules", "-f", "-", commit)
 		if err != nil {
 			return false, fmt.Errorf("git grep: %w", inWords(err))
 		}
