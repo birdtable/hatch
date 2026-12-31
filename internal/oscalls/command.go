@@ -12,28 +12,23 @@ import (
 	"github.com/birdtable/hatch/internal/census"
 )
 
-// Judge is the calls half: it reads the packages of the module at dir that patterns match, under
-// environ, against the decisions, and returns how many uses are refused. An error is a module that
-// could not be read, which has passed nothing.
-//
-// stdout has a line for each file and identifier that is refused, four fields split by tabs: the
-// file, the identifier, how often the file uses it, and why it is refused. A file is named from the
-// repository's root. A file no load read has not passed: on the whole module, the pattern ./... , it
-// has a line of its own, with the identifier "unread" and the count 1; on part of it, it is only
-// named. stderr names each refused use by file and line, the files not read, the undecided
-// identifiers nothing here uses, and the counts.
-func Judge(ctx context.Context, dir string, environ, patterns []string, stdout, stderr io.Writer) (int, error) {
-	ds, err := parse(calls)
-	if err != nil {
-		return 0, err
-	}
-	return judge(ctx, module{dir, environ, patterns}, ds, stdout, stderr)
-}
-
 // module is what Judge was asked to read.
 type module struct {
 	dir               string
 	environ, patterns []string
+	// tags are the build tags the project names beside those of each system.
+	tags []string
+}
+
+// found is what one reading of a module said against the decisions.
+type found struct {
+	counts map[refusal]int
+	// judged are the files whose lines in a list this reading can speak for.
+	judged map[string]bool
+	// open are the identifiers with no decision, each with why it differs.
+	open    map[string]string
+	version string
+	differ  int
 }
 
 // refusal is a line of stdout without its count.
@@ -41,34 +36,53 @@ type refusal struct{ file, id, why string }
 
 // judge is Judge against ds.
 func judge(ctx context.Context, m module, ds map[string]decision, stdout, stderr io.Writer) (int, error) {
+	f, err := find(ctx, m, ds, stderr)
+	if err != nil {
+		return 0, err
+	}
+	refused, err := list(f.counts, stdout)
+	if err != nil {
+		return 0, err
+	}
+	f.sum(refused, stderr)
+	return refused, nil
+}
+
+// find reads m and holds what it uses against ds.
+func find(ctx context.Context, m module, ds map[string]decision, stderr io.Writer) (*found, error) {
 	c, version, err := census.OfDir(ctx, m.dir)
 	if err != nil {
-		return 0, fmt.Errorf("census: %w", err)
+		return nil, fmt.Errorf("census: %w", err)
 	}
-	r, err := read(ctx, m.dir, m.environ, systems(c.Ports), m.patterns)
+	r, err := read(ctx, m.dir, m.environ, systems(c.Ports), m.patterns, m.tags)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	open := undecided(c, ds)
-	counts, met := refusals(r.uses, ds, open, version, stderr)
-	for _, f := range r.unread {
-		say(stderr, "%s: not read: no load builds it", f)
+	f := &found{judged: map[string]bool{}, open: undecided(c, ds), version: version, differ: len(c.Differ)}
+	var met map[string]bool
+	f.counts, met = refusals(r.uses, ds, f.open, version, stderr)
+	for _, file := range r.files {
+		f.judged[file] = true
+	}
+	for _, file := range r.unread {
+		say(stderr, "%s: not read: no load builds it", file)
 		if wholeModule(m.patterns) {
-			counts[refusal{f, "unread", "not read: no load builds it, so it has not passed"}]++
+			f.counts[refusal{file, "unread", "not read: no load builds it, so it has not passed"}]++
+			f.judged[file] = true
 		}
 	}
-	refused, err := list(counts, stdout)
-	if err != nil {
-		return 0, err
-	}
-	for _, name := range slices.Sorted(maps.Keys(open)) {
+	for _, name := range slices.Sorted(maps.Keys(f.open)) {
 		if !met[name] {
-			say(stderr, "undecided at %s, not used here: %s (%s)", version, name, open[name])
+			say(stderr, "undecided at %s, not used here: %s (%s)", version, name, f.open[name])
 		}
 	}
+	return f, nil
+}
+
+// sum says the totals, refused being the uses that stand.
+func (f *found) sum(refused int, stderr io.Writer) {
 	say(stderr, "calls: %d uses refused in %d lines; %d identifiers differ by system, %d undecided",
-		refused, len(counts), len(c.Differ), len(open))
-	return refused, nil
+		refused, len(f.counts), f.differ, len(f.open))
 }
 
 // refusals counts the uses that are banned or undecided, saying each, and names the undecided

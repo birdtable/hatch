@@ -145,7 +145,7 @@ func run(ctx context.Context, args []string) int {
 	case "start":
 		return start.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	case "oscode":
-		return oscode.Run(ctx, args[1:], os.Stdout, os.Stderr)
+		return oscode.Run(ctx, args[1:], os.Stdout, os.Stderr, oscodeCalls(os.Environ()))
 	case "charter":
 		return charter.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	case "fuzz":

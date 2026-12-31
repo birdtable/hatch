@@ -84,7 +84,7 @@ func TestPlantsAreRefused(t *testing.T) {
 		"b.go":         "//go:build never\n\npackage a\n",
 	})
 	var out, errs bytes.Buffer
-	n, err := judge(t.Context(), module{dir, os.Environ(), []string{"./..."}}, decisions(t, "os.Chown"), &out, &errs)
+	n, err := judge(t.Context(), module{dir: dir, environ: os.Environ(), patterns: []string{"./..."}}, decisions(t, "os.Chown"), &out, &errs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestReadByTypes(t *testing.T) {
 			"func F(f *os.File, b box) { _ = f.Chmod(0); _ = b.Sys }\n",
 	})
 	var out, errs bytes.Buffer
-	if _, err := judge(t.Context(), module{dir, os.Environ(), []string{"./..."}}, decisions(t), &out, &errs); err != nil {
+	if _, err := judge(t.Context(), module{dir: dir, environ: os.Environ(), patterns: []string{"./..."}}, decisions(t), &out, &errs); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"a.go os.File.Chmod", "a.go os.ProcAttr", "a.go os.ProcAttr.Sys", "a.go os/user.*"}
@@ -132,7 +132,7 @@ func TestReadsWithCgoOn(t *testing.T) {
 		"b.go": "//go:build cgo\n\npackage a\n\nimport \"C\"\n\nimport \"os\"\n\nvar _ = os.Chmod\n",
 	})
 	var out, errs bytes.Buffer
-	if _, err := judge(t.Context(), module{dir, os.Environ(), []string{"./..."}}, decisions(t), &out, &errs); err != nil {
+	if _, err := judge(t.Context(), module{dir: dir, environ: os.Environ(), patterns: []string{"./..."}}, decisions(t), &out, &errs); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := rows(out.String()), []string{"b.go os.Chmod"}; !slices.Equal(got, want) {
@@ -150,11 +150,11 @@ func TestNoCompiler(t *testing.T) {
 		"b.go": "//go:build cgo\n\npackage a\n\nimport \"C\"\n",
 	})
 	var out, errs bytes.Buffer
-	if _, err := judge(t.Context(), module{dir, environ, []string{"./..."}}, decisions(t), &out, &errs); err == nil {
+	if _, err := judge(t.Context(), module{dir: dir, environ: environ, patterns: []string{"./..."}}, decisions(t), &out, &errs); err == nil {
 		t.Errorf("the whole module passed with b.go unread:\n%s", errs.String())
 	}
 	errs.Reset()
-	n, err := judge(t.Context(), module{dir, environ, []string{"."}}, decisions(t), &out, &errs)
+	n, err := judge(t.Context(), module{dir: dir, environ: environ, patterns: []string{"."}}, decisions(t), &out, &errs)
 	if err != nil || n != 0 || !strings.Contains(errs.String(), "b.go: not read") {
 		t.Errorf("part of the module: %d refused, error %v, stderr %q: want none, and b.go named", n, err, errs.String())
 	}
@@ -170,7 +170,7 @@ func TestPathsAreFromTheRepositorysRoot(t *testing.T) {
 		"sub/b.go":   "//go:build never\n\npackage a\n",
 	})
 	var out, errs bytes.Buffer
-	if _, err := judge(t.Context(), module{filepath.Join(repo, "sub"), os.Environ(), []string{"./..."}}, decisions(t), &out, &errs); err != nil {
+	if _, err := judge(t.Context(), module{dir: filepath.Join(repo, "sub"), environ: os.Environ(), patterns: []string{"./..."}}, decisions(t), &out, &errs); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := rows(out.String()), []string{"sub/a.go os.Chmod", "sub/b.go unread"}; !slices.Equal(got, want) {
@@ -183,7 +183,7 @@ func TestUnreadableModuleIsNoPass(t *testing.T) {
 	t.Parallel()
 	dir := plant(t, map[string]string{"a.go": "package a\n\nfunc F() { missing() }\n"})
 	var out, errs bytes.Buffer
-	_, err := judge(t.Context(), module{dir, os.Environ(), []string{"./..."}}, decisions(t), &out, &errs)
+	_, err := judge(t.Context(), module{dir: dir, environ: os.Environ(), patterns: []string{"./..."}}, decisions(t), &out, &errs)
 	if err == nil || !strings.Contains(err.Error(), "missing") {
 		t.Errorf("error %v: want the type error", err)
 	}
