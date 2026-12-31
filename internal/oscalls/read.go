@@ -5,9 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
+	"go/build"
+	"go/parser"
+	"go/token"
 	"go/types"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -20,7 +24,7 @@ import (
 
 // use is one place a file names an identifier of a package outside the module.
 type use struct {
-	file string // from the module's root, with /
+	file string // from the repository's root, with /
 	id   string // as the census writes it; <path>.* for a blank or dot import
 	line int
 }
@@ -28,54 +32,148 @@ type use struct {
 // reading is what the types of a module's files said, over every system.
 type reading struct {
 	uses []use
-	// unread are the Go files of the module that no system's build holds.
+	// unread are the Go files of the module that no load held, from the repository's root. When the
+	// patterns are not the whole module, only those in a folder a load read.
 	unread []string
 }
 
 const loadMode = packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedImports |
 	packages.NeedTypes | packages.NeedTypesInfo
 
-// read loads the packages matching patterns in dir once for each of ports, with their tests, and
-// returns each use once however many systems build its file. A package that does not load or type is
-// an error: what was not read has passed nothing.
-func read(ctx context.Context, dir string, ports []census.Port, patterns []string) (*reading, error) {
+// read loads the packages matching patterns in dir once for each of ports, with their tests and cgo
+// off, under environ, and returns each use once however many systems build its file. A package that
+// does not load or type is an error: what was not read has passed nothing.
+//
+// A file those loads leave unread and a build with cgo holds is read by one more load, with cgo on,
+// for the machine's own system: Linux in CI. That load needs a C compiler. When it fails on the whole
+// module that is an error; on part of it the files stay unread.
+func read(ctx context.Context, dir string, environ []string, ports []census.Port, patterns []string) (*reading, error) {
 	root, err := filepath.Abs(dir)
+	if err == nil {
+		root, err = filepath.EvalSymlinks(root)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("the module's folder %s: %w", dir, err)
+	}
+	l := &loader{root: root, environ: environ, seen: map[use]map[int]bool{}, built: map[string]bool{}}
+	for _, port := range ports {
+		if err := l.load(ctx, port, patterns); err != nil {
+			return nil, err
+		}
+	}
+	if err := l.withCgo(ctx, wholeModule(patterns)); err != nil {
+		return nil, err
+	}
+	return l.reading(patterns)
+}
+
+// loader loads the packages of the module at root and gathers what their types say.
+type loader struct {
+	root    string
+	environ []string
+	// seen holds the offsets each use stands at.
+	seen  map[use]map[int]bool
+	built map[string]bool
+}
+
+func (l *loader) load(ctx context.Context, port census.Port, patterns []string, env ...string) error {
+	pkgs, err := packages.Load(&packages.Config{
+		Context: ctx, Dir: l.root, Mode: loadMode, Tests: true,
+		Env: slices.Concat(l.environ, []string{"GOTOOLCHAIN=local"}, census.ListEnv(port), env),
+	}, patterns...)
+	if err != nil {
+		return fmt.Errorf("loading for %s: %w", port.GOOS, err)
+	}
+	for _, p := range pkgs {
+		if len(p.Errors) > 0 {
+			return fmt.Errorf("loading %s for %s: %w", p.PkgPath, port.GOOS, errors.Join(asErrors(p.Errors)...))
+		}
+	}
+	for _, p := range pkgs {
+		l.uses(p)
+	}
+	return nil
+}
+
+// withCgo loads, with cgo on, the folders that hold an unread file a build with cgo would hold.
+func (l *loader) withCgo(ctx context.Context, whole bool) error {
+	left, err := unread(l.root, l.built, whole)
+	if err != nil {
+		return err
+	}
+	folders, err := cgoFolders(l.root, left)
+	if err != nil || len(folders) == 0 {
+		return err
+	}
+	own := census.Port{GOOS: build.Default.GOOS, GOARCH: build.Default.GOARCH}
+	if err := l.load(ctx, own, folders, "CGO_ENABLED=1"); err != nil && whole {
+		return fmt.Errorf("with cgo on, which needs a C compiler, in %s: %w", strings.Join(folders, " "), err)
+	}
+	return nil
+}
+
+// reading is what the loads gathered, every file named from the repository's root.
+func (l *loader) reading(patterns []string) (*reading, error) {
+	left, err := unread(l.root, l.built, wholeModule(patterns))
 	if err != nil {
 		return nil, err
 	}
-	if root, err = filepath.EvalSymlinks(root); err != nil {
+	// A module with no Go file has nothing to read; one with files and none read has proved nothing.
+	if len(l.built) == 0 && len(left) > 0 {
+		return nil, fmt.Errorf("no package matches %s, and the module has Go files", strings.Join(patterns, " "))
+	}
+	prefix, err := fromRepository(l.root)
+	if err != nil {
 		return nil, err
 	}
-	seen, built := map[use]map[int]bool{}, map[string]bool{}
-	for _, port := range ports {
-		pkgs, err := packages.Load(&packages.Config{
-			Context: ctx, Dir: root, Mode: loadMode, Tests: true,
-			Env: append(append(os.Environ(), "GOTOOLCHAIN=local"), census.ListEnv(port)...),
-		}, patterns...)
-		if err != nil {
-			return nil, fmt.Errorf("loading for %s: %w", port.GOOS, err)
-		}
-		for _, p := range pkgs {
-			if len(p.Errors) > 0 {
-				return nil, fmt.Errorf("loading %s for %s: %w", p.PkgPath, port.GOOS, errors.Join(asErrors(p.Errors)...))
-			}
-			usesOf(p, root, seen, built)
-		}
-	}
 	out := &reading{}
-	for u, offsets := range seen {
+	for u, offsets := range l.seen {
+		u.file = path.Join(prefix, u.file)
 		for range offsets {
 			out.uses = append(out.uses, u)
 		}
 	}
-	if out.unread, err = unread(root, built); err != nil {
-		return nil, err
-	}
-	// A module with no Go file has nothing to read; one with files and none read has proved nothing.
-	if len(built) == 0 && len(out.unread) > 0 {
-		return nil, fmt.Errorf("no package matches %s, and the module has Go files", strings.Join(patterns, " "))
+	for _, f := range left {
+		out.unread = append(out.unread, path.Join(prefix, f))
 	}
 	return out, nil
+}
+
+// wholeModule reports whether patterns name every package of the module.
+func wholeModule(patterns []string) bool { return slices.Equal(patterns, []string{"./..."}) }
+
+// cgoFolders are the folders, as patterns, of the files of left that a build with cgo on holds on
+// this machine's system.
+func cgoFolders(root string, left []string) ([]string, error) {
+	with := build.Default
+	with.CgoEnabled = true
+	var out []string
+	for _, f := range left {
+		folder, name := path.Split(f)
+		ok, err := with.MatchFile(filepath.Join(root, filepath.FromSlash(folder)), name)
+		if err != nil {
+			return nil, fmt.Errorf("the build lines of %s: %w", f, err)
+		}
+		if ok {
+			out = append(out, "./"+path.Clean(folder))
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
+// fromRepository is dir from the root of the repository that holds it, the nearest folder at or above
+// it with a .git, and "." when none has one.
+func fromRepository(dir string) (string, error) {
+	for at := dir; ; at = filepath.Dir(at) {
+		if _, err := os.Lstat(filepath.Join(at, ".git")); err == nil {
+			rel, err := filepath.Rel(at, dir)
+			return filepath.ToSlash(rel), err
+		}
+		if filepath.Dir(at) == at {
+			return ".", nil
+		}
+	}
 }
 
 func asErrors(es []packages.Error) []error {
@@ -86,41 +184,66 @@ func asErrors(es []packages.Error) []error {
 	return out
 }
 
-// usesOf adds the uses of p's files under root to seen, keyed by file, identifier and line, each with
-// the offsets it stands at, and the files to built.
-func usesOf(p *packages.Package, root string, seen map[use]map[int]bool, built map[string]bool) {
+// uses adds the uses of p's files under the root to seen, keyed by file, identifier and line, and the
+// files to built.
+func (l *loader) uses(p *packages.Package) {
 	owners := fieldOwners(p)
-	add := func(n ast.Node, id string) {
-		at := p.Fset.Position(n.Pos())
-		rel, err := filepath.Rel(root, at.Filename)
-		if err != nil || !filepath.IsLocal(rel) {
-			return
-		}
-		u := use{file: filepath.ToSlash(rel), id: id, line: at.Line}
-		if seen[u] == nil {
-			seen[u] = map[int]bool{}
-		}
-		seen[u][at.Offset] = true
-	}
 	for _, f := range p.Syntax {
 		name := p.Fset.Position(f.Package).Filename
-		if rel, err := filepath.Rel(root, name); err == nil {
-			built[filepath.ToSlash(rel)] = true
+		if rel, err := filepath.Rel(l.root, name); err == nil {
+			l.built[filepath.ToSlash(rel)] = true
 		}
-		for _, im := range f.Imports {
-			if path, err := strconv.Unquote(im.Path.Value); err == nil && im.Name != nil && (im.Name.Name == "_" || im.Name.Name == ".") {
-				add(im, path+".*")
-			}
-		}
+		l.imports(written(p.Fset, f, name))
 		ast.Inspect(f, func(n ast.Node) bool {
 			if ident, ok := n.(*ast.Ident); ok {
 				if id := identifier(p.TypesInfo.Uses[ident], owners[ident]); id != "" {
-					add(ident, id)
+					l.add(p.Fset, ident, id)
 				}
 			}
 			return true
 		})
 	}
+}
+
+// written is f as its author wrote it, with its set of positions: f itself, or, when what was loaded
+// is what cgo made of the file name, the imports of name. cgo adds a blank import of unsafe, which is
+// no use of the author's.
+func written(fset *token.FileSet, f *ast.File, name string) (*token.FileSet, *ast.File) {
+	if fset.File(f.Pos()).Name() == name {
+		return fset, f
+	}
+	own := token.NewFileSet()
+	parsed, err := parser.ParseFile(own, name, nil, parser.ImportsOnly)
+	if err != nil {
+		return fset, f
+	}
+	return own, parsed
+}
+
+// imports adds f's blank and dot imports, each a use of its whole package.
+func (l *loader) imports(fset *token.FileSet, f *ast.File) {
+	for _, im := range f.Imports {
+		if im.Name == nil || (im.Name.Name != "_" && im.Name.Name != ".") {
+			continue
+		}
+		if imported, err := strconv.Unquote(im.Path.Value); err == nil {
+			l.add(fset, im, imported+".*")
+		}
+	}
+}
+
+// add adds the use of id at n, when n stands in a file under the root.
+func (l *loader) add(fset *token.FileSet, n ast.Node, id string) {
+	at := fset.Position(n.Pos())
+	rel, err := filepath.Rel(l.root, at.Filename)
+	if err != nil || !filepath.IsLocal(rel) {
+		return
+	}
+	u := use{file: filepath.ToSlash(rel), id: id, line: at.Line}
+	if l.seen[u] == nil {
+		l.seen[u] = map[int]bool{}
+	}
+	l.seen[u][at.Offset] = true
 }
 
 // identifier is obj's name as the census writes it, "" for what is no exported identifier of a
@@ -165,9 +288,23 @@ func namedOf(t types.Type) string {
 }
 
 // fieldOwners is, for each identifier of p that names a field, the named type that declares the
-// field: of a selector, through any embedded fields, and of a key of a composite literal.
+// field.
 func fieldOwners(p *packages.Package) map[*ast.Ident]string {
 	out := map[*ast.Ident]string{}
+	selectorOwners(p, out)
+	for _, f := range p.Syntax {
+		ast.Inspect(f, func(n ast.Node) bool {
+			if lit, ok := n.(*ast.CompositeLit); ok {
+				keyOwners(p, lit, out)
+			}
+			return true
+		})
+	}
+	return out
+}
+
+// selectorOwners adds the owners of the fields selected, through any embedded fields.
+func selectorOwners(p *packages.Package, out map[*ast.Ident]string) {
 	for sel, s := range p.TypesInfo.Selections {
 		if s.Kind() != types.FieldVal {
 			continue
@@ -179,27 +316,21 @@ func fieldOwners(p *packages.Package) map[*ast.Ident]string {
 		}
 		out[sel.Sel] = namedOf(t)
 	}
-	for _, f := range p.Syntax {
-		ast.Inspect(f, func(n ast.Node) bool {
-			lit, ok := n.(*ast.CompositeLit)
-			if !ok {
-				return true
-			}
-			t := p.TypesInfo.TypeOf(lit)
-			if t == nil || structOf(t) == nil {
-				return true
-			}
-			for _, e := range lit.Elts {
-				if kv, ok := e.(*ast.KeyValueExpr); ok {
-					if key, ok := kv.Key.(*ast.Ident); ok {
-						out[key] = namedOf(t)
-					}
-				}
-			}
-			return true
-		})
+}
+
+// keyOwners adds the owner of the fields that are keys of lit.
+func keyOwners(p *packages.Package, lit *ast.CompositeLit, out map[*ast.Ident]string) {
+	t := p.TypesInfo.TypeOf(lit)
+	if t == nil || structOf(t) == nil {
+		return
 	}
-	return out
+	for _, e := range lit.Elts {
+		if kv, ok := e.(*ast.KeyValueExpr); ok {
+			if key, ok := kv.Key.(*ast.Ident); ok {
+				out[key] = namedOf(t)
+			}
+		}
+	}
 }
 
 // structOf is the struct t is or points to, nil for another type.
@@ -208,39 +339,56 @@ func structOf(t types.Type) *types.Struct {
 	if p, ok := u.(*types.Pointer); ok {
 		u = p.Elem().Underlying()
 	}
-	s, _ := u.(*types.Struct)
-	return s
+	if s, ok := u.(*types.Struct); ok {
+		return s
+	}
+	return nil
 }
 
 // unread are the Go files under root that built does not hold, leaving out what the go tool never
-// builds: testdata, vendor, names that start with . or _, and other modules.
-func unread(root string, built map[string]bool) ([]string, error) {
+// builds: testdata, vendor, names that start with . or _, and other modules. When whole is false,
+// only the files in a folder where built holds one.
+func unread(root string, built map[string]bool, whole bool) ([]string, error) {
+	folders := map[string]bool{}
+	for f := range built {
+		folders[path.Dir(f)] = true
+	}
 	var out []string
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || path == root {
+	err := filepath.WalkDir(root, func(at string, d fs.DirEntry, err error) error {
+		if err != nil || at == root {
 			return err
 		}
 		name := d.Name()
-		skip := strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
 		if d.IsDir() {
-			_, mod := os.Lstat(filepath.Join(path, "go.mod"))
-			if skip || name == "testdata" || name == "vendor" || mod == nil {
+			if outside(at, name) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if skip || !strings.HasSuffix(name, ".go") {
+		if hidden(name) || !strings.HasSuffix(name, ".go") {
 			return nil
 		}
-		rel, err := filepath.Rel(root, path)
+		rel, err := filepath.Rel(root, at)
 		if err != nil {
-			return err
+			return fmt.Errorf("naming %s: %w", at, err)
 		}
-		if rel = filepath.ToSlash(rel); !built[rel] {
+		if rel = filepath.ToSlash(rel); !built[rel] && (whole || folders[path.Dir(rel)]) {
 			out = append(out, rel)
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, fmt.Errorf("looking for unread files: %w", err)
+	}
 	slices.Sort(out)
-	return out, err
+	return out, nil
+}
+
+// hidden reports whether the go tool builds nothing named name.
+func hidden(name string) bool { return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") }
+
+// outside reports whether the folder at, named name, holds no file of the module.
+func outside(at, name string) bool {
+	_, err := os.Lstat(filepath.Join(at, "go.mod"))
+	return err == nil || hidden(name) || name == "testdata" || name == "vendor"
 }

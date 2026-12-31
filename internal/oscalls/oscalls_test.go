@@ -18,7 +18,11 @@ func plant(t *testing.T, files map[string]string) string {
 	dir := t.TempDir()
 	files["go.mod"] = "module plant\n\ngo 1.27.4\n"
 	for name, text := range files {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+		at := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(at, []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -73,28 +77,29 @@ func TestEveryDifferingIdentifierIsDecided(t *testing.T) {
 func TestPlantsAreRefused(t *testing.T) {
 	t.Parallel()
 	dir := plant(t, map[string]string{
-		"a.go": "package a\n\nimport \"os\"\n\nfunc F() { f, _ := os.Open(\"x\"); _ = f.Close() }\n",
+		"a.go": "package a\n\nimport \"os\"\n\nfunc F() { _ = os.Chown(\"x\", 0, 0) }\n",
 		"a_test.go": "package a\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\n" +
 			"func TestF(t *testing.T) { remove := os.Remove; _ = remove(\"x\") }\n",
 		"a_windows.go": "package a\n\nimport x \"os\"\n\nfunc g() {\n\t_ = x.Chmod(\"x\", 0)\n\t_ = x.ProcAttr{Sys: nil}\n}\n",
 		"b.go":         "//go:build never\n\npackage a\n",
 	})
 	var out, errs bytes.Buffer
-	n, err := judge(t.Context(), dir, []string{"./..."}, decisions(t, "os.Open"), &out, &errs)
+	n, err := judge(t.Context(), module{dir, os.Environ(), []string{"./..."}}, decisions(t, "os.Chown"), &out, &errs)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
-		"a.go os.Open",
+		"a.go os.Chown",
 		"a_test.go os.Remove",
 		"a_windows.go os.Chmod",
 		"a_windows.go os.ProcAttr",
 		"a_windows.go os.ProcAttr.Sys",
+		"b.go unread",
 	}
 	if got := rows(out.String()); !slices.Equal(got, want) || n != len(want) {
 		t.Errorf("refused %d uses %q, want %q\n%s", n, got, want, errs.String())
 	}
-	for _, say := range []string{"a_windows.go:6: os.Chmod", "not read, no system builds it: b.go", "undecided at go"} {
+	for _, say := range []string{"a_windows.go:6: os.Chmod", "b.go: not read: no load builds it", "undecided at go"} {
 		if !strings.Contains(errs.String(), say) {
 			t.Errorf("stderr does not say %q:\n%s", say, errs.String())
 		}
@@ -110,7 +115,7 @@ func TestReadByTypes(t *testing.T) {
 			"func F(f *os.File, b box) { _ = f.Chmod(0); _ = b.Sys }\n",
 	})
 	var out, errs bytes.Buffer
-	if _, err := judge(t.Context(), dir, []string{"./..."}, decisions(t), &out, &errs); err != nil {
+	if _, err := judge(t.Context(), module{dir, os.Environ(), []string{"./..."}}, decisions(t), &out, &errs); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"a.go os.File.Chmod", "a.go os.ProcAttr", "a.go os.ProcAttr.Sys", "a.go os/user.*"}
@@ -119,13 +124,68 @@ func TestReadByTypes(t *testing.T) {
 	}
 }
 
+// A file only a build with cgo holds is read, and what cgo adds to it is no use.
+func TestReadsWithCgoOn(t *testing.T) {
+	t.Parallel()
+	dir := plant(t, map[string]string{
+		"a.go": "package a\n",
+		"b.go": "//go:build cgo\n\npackage a\n\nimport \"C\"\n\nimport \"os\"\n\nvar _ = os.Chmod\n",
+	})
+	var out, errs bytes.Buffer
+	if _, err := judge(t.Context(), module{dir, os.Environ(), []string{"./..."}}, decisions(t), &out, &errs); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := rows(out.String()), []string{"b.go os.Chmod"}; !slices.Equal(got, want) {
+		t.Errorf("refused %q, want %q\n%s", got, want, errs.String())
+	}
+}
+
+// Without a C compiler a file that needs one is an error on the whole module, and on part of it is
+// named and refuses nothing.
+func TestNoCompiler(t *testing.T) {
+	t.Parallel()
+	environ := append(os.Environ(), "CC="+filepath.Join(t.TempDir(), "no-compiler"))
+	dir := plant(t, map[string]string{
+		"a.go": "package a\n",
+		"b.go": "//go:build cgo\n\npackage a\n\nimport \"C\"\n",
+	})
+	var out, errs bytes.Buffer
+	if _, err := judge(t.Context(), module{dir, environ, []string{"./..."}}, decisions(t), &out, &errs); err == nil {
+		t.Errorf("the whole module passed with b.go unread:\n%s", errs.String())
+	}
+	errs.Reset()
+	n, err := judge(t.Context(), module{dir, environ, []string{"."}}, decisions(t), &out, &errs)
+	if err != nil || n != 0 || !strings.Contains(errs.String(), "b.go: not read") {
+		t.Errorf("part of the module: %d refused, error %v, stderr %q: want none, and b.go named", n, err, errs.String())
+	}
+}
+
+// A file is named from the repository's root, not the module's.
+func TestPathsAreFromTheRepositorysRoot(t *testing.T) {
+	t.Parallel()
+	repo := plant(t, map[string]string{
+		".git/HEAD":  "",
+		"sub/go.mod": "module sub\n\ngo 1.27.4\n",
+		"sub/a.go":   "package a\n\nimport \"os\"\n\nvar _ = os.Chmod\n",
+		"sub/b.go":   "//go:build never\n\npackage a\n",
+	})
+	var out, errs bytes.Buffer
+	if _, err := judge(t.Context(), module{filepath.Join(repo, "sub"), os.Environ(), []string{"./..."}}, decisions(t), &out, &errs); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := rows(out.String()), []string{"sub/a.go os.Chmod", "sub/b.go unread"}; !slices.Equal(got, want) {
+		t.Errorf("refused %q, want %q\n%s", got, want, errs.String())
+	}
+}
+
 // A module that does not type is an error, not a pass.
 func TestUnreadableModuleIsNoPass(t *testing.T) {
 	t.Parallel()
 	dir := plant(t, map[string]string{"a.go": "package a\n\nfunc F() { missing() }\n"})
 	var out, errs bytes.Buffer
-	if code := Run(t.Context(), []string{"-C", dir}, &out, &errs); code != 1 || !strings.Contains(errs.String(), "missing") {
-		t.Errorf("exit %d, stderr %q: want 1 and the type error", code, errs.String())
+	_, err := judge(t.Context(), module{dir, os.Environ(), []string{"./..."}}, decisions(t), &out, &errs)
+	if err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Errorf("error %v: want the type error", err)
 	}
 }
 
