@@ -19,7 +19,7 @@ jobs:
           cache: false
       - name: the tests as they are
         run: |
-          go test -count=1 -timeout 15m ./internal/hook/ ./cmd/... > out.txt 2>&1 || bad=1
+          go test -count=1 -timeout 15m ./internal/oscode/... ./cmd/... > out.txt 2>&1 || bad=1
           grep -E '^ *--- FAIL|^(ok|FAIL)|_test\.go:[0-9]+:|^#|\.go:[0-9]+:[0-9]+:|^panic' out.txt | cut -c1-300 | head -200
           test -z "$bad"
   break:
@@ -27,8 +27,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { break: n-cut, pkg: hook, test: TestTheShimsPushIsRefusedPastItsBudget }
-          - { break: n-ended, pkg: hook, test: TestACheckThatEndedPastTheBudgetIsNotCalledNoFinding }
+          - { break: f-twin, pkg: oscode/words, test: TestHomeSetAloneInATestIsAHit }
+          - { break: f-loop, pkg: oscode/words, test: TestHomeSetAloneInATestIsAHit }
+          - { break: f-exe, pkg: oscode/words, test: TestABuildWithNoExeIsAHit }
+          - { break: f-folder, pkg: oscode/words, test: TestABuildWithNoExeIsAHit }
+          - { break: f-var, pkg: oscode/words, test: TestABuildWithNoExeIsAHit }
+          - { break: f-scan, pkg: oscode/words, test: TestTheScanReadsAScriptForABuild }
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

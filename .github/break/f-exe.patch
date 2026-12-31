@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/forms.go b/internal/oscode/words/forms.go
+index 123e143..00e9eb5 100644
+--- a/internal/oscode/words/forms.go
++++ b/internal/oscode/words/forms.go
+@@ -109,7 +109,7 @@ var (
+ 	// variable is one in a name, the shell's or go-task's.
+ 	variable = regexp.MustCompile(`\$\{?(\w+)\}?|\{\{\s*\.(\w+)\s*\}\}`)
+ 	// exeNamed is a name with the system's own ending: go-task's word for it, go's, or written out.
+-	exeNamed = regexp.MustCompile(`\bexeExt\b|\bGOEXE\b|\.exe\b`)
++	exeNamed = regexp.MustCompile(`\bGOEXE\b|\.exe\b`)
+ )
+ 
+ // shellWord is one word of a command: a template and a quoted text are whole, spaces and all.
