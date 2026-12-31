@@ -1,5 +1,5 @@
 diff --git a/internal/oscode/fall/check.go b/internal/oscode/fall/check.go
-index 72c6df0..f502469 100644
+index 538d3ec..9d27be8 100644
 --- a/internal/oscode/fall/check.go
 +++ b/internal/oscode/fall/check.go
 @@ -158,7 +158,7 @@ func (r repo) held(ctx context.Context, q Request) (held, error) {
@@ -8,6 +8,6 @@ index 72c6df0..f502469 100644
  	}
 -	h := held{list: List{}, doors: q.Doors}
 +	h := held{list: List{}}
- 	text, there, err := At(ctx, r.git, r.root, mb, q.File)
- 	if err != nil {
+ 	if h.changes, err = r.changes(ctx, mb); err != nil {
  		return held{}, err
+ 	}

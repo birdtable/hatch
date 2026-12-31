@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/fall/check.go b/internal/oscode/fall/check.go
+index 538d3ec..3ebbad0 100644
+--- a/internal/oscode/fall/check.go
++++ b/internal/oscode/fall/check.go
+@@ -164,7 +164,7 @@ func (r repo) held(ctx context.Context, q Request) (held, error) {
+ 	}
+ 	text, there, err := At(ctx, r.git, r.root, mb, q.File)
+ 	// A renamed list is held to what it held, or a rename would take any list whole.
+-	if old := h.changes.Moved[q.File]; err == nil && !there && old != "" {
++	if old := h.changes.Moved[q.File]; err == nil && !there && old != "" && mb == "" {
+ 		text, there, err = At(ctx, r.git, r.root, mb, old)
+ 	}
+ 	if err != nil {

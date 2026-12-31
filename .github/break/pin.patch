@@ -1,5 +1,5 @@
 diff --git a/internal/oscode/fall/check.go b/internal/oscode/fall/check.go
-index 72c6df0..f464051 100644
+index 538d3ec..559fe24 100644
 --- a/internal/oscode/fall/check.go
 +++ b/internal/oscode/fall/check.go
 @@ -135,7 +135,7 @@ func pinned(data []byte) string {

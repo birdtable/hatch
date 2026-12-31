@@ -1,5 +1,5 @@
 diff --git a/internal/oscode/fall/check.go b/internal/oscode/fall/check.go
-index 72c6df0..ade5a8b 100644
+index 538d3ec..2536f79 100644
 --- a/internal/oscode/fall/check.go
 +++ b/internal/oscode/fall/check.go
 @@ -109,7 +109,7 @@ func parseChanges(out string) Changes {
