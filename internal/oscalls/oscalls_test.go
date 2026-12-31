@@ -233,3 +233,51 @@ func TestAPartialRunOfAOneSystemFolder(t *testing.T) {
 		}
 	}
 }
+
+func TestALineCommentHidesNothing(t *testing.T) {
+	t.Parallel()
+	const head = "package a\n\nimport \"os\"\n\n"
+	dir := plant(t, map[string]string{
+		"a/away.go":  head + "//line /elsewhere/x.go:1\nvar _ = os.Chown\n",
+		"a/other.go": head + "//line away.go:1\nvar _ = os.Chown\n",
+		"a/top.go":   "//line /elsewhere/y.go:1\n" + head + "var _ = os.Chown\n",
+	})
+	var out, errs bytes.Buffer
+	if _, err := judge(t.Context(), module{dir, os.Environ(), []string{"./..."}}, decisions(t), &out, &errs); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"a/away.go os.Chown", "a/other.go os.Chown", "a/top.go os.Chown"}
+	if got := rows(out.String()); !slices.Equal(got, want) || !strings.Contains(errs.String(), "a/away.go:6: os.Chown") {
+		t.Errorf("%q, want %q, at the line the use stands on\n%s", got, want, errs.String())
+	}
+
+	// What cgo made is read through such comments, so one that leaves its file is no pass.
+	dir = plant(t, map[string]string{
+		"cg/a.go": "package cg\n\nimport \"C\"\n\nimport \"os\"\n\n//line /elsewhere/x.go:1\nvar _ = os.Chown\n",
+	})
+	out.Reset()
+	_, err := judge(t.Context(), module{dir, os.Environ(), []string{"./..."}}, decisions(t), &out, &errs)
+	if err == nil || !strings.Contains(err.Error(), "//line") {
+		t.Errorf("a cgo file: %v, %q", err, out.String())
+	}
+}
+
+func TestAnImportedTestdataPackageIsRead(t *testing.T) {
+	t.Parallel()
+	const chown = "\n\nimport \"os\"\n\nvar _ = os.Chown\n"
+	dir := plant(t, map[string]string{
+		"a/a.go":              "package a\n\nimport \"plant/testdata/osx\"\n\nvar _ = osx.F\n",
+		"testdata/osx/o.go":   "package osx\n\nimport (\n\t\"os\"\n\t\"plant/_under\"\n)\n\nvar _ = os.Chown\n\nvar F = under.F\n",
+		"testdata/osx/n.go":   "//go:build never\n\npackage osx" + chown,
+		"_under/u.go":         "package under" + chown + "\nvar F = 1\n",
+		"testdata/alone/x.go": "package alone" + chown,
+	})
+	var out, errs bytes.Buffer
+	if _, err := judge(t.Context(), module{dir, os.Environ(), []string{"./..."}}, decisions(t), &out, &errs); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"_under/u.go os.Chown", "testdata/osx/n.go unread", "testdata/osx/o.go os.Chown"}
+	if got := rows(out.String()); !slices.Equal(got, want) || strings.Contains(errs.String(), "alone") {
+		t.Errorf("%q, want %q and nothing of testdata/alone\n%s", got, want, errs.String())
+	}
+}

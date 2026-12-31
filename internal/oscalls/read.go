@@ -39,12 +39,13 @@ type reading struct {
 }
 
 const loadMode = packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedImports |
-	packages.NeedTypes | packages.NeedTypesInfo
+	packages.NeedTypes | packages.NeedTypesInfo | packages.NeedModule
 
 // read loads the packages matching patterns in dir once for each of ports, with their tests and cgo
 // off, under environ, and returns each use once however many systems build its file. A package that
 // does not load or type is an error: what was not read has passed nothing. A folder a pattern names
 // with no file for one system is no error: the other systems' loads, or the unread files, answer for it.
+// On the whole module, a package of it that only an import reaches, as one in testdata, is read too.
 //
 // A file those loads leave unread and a build with cgo holds is read by one more load, with cgo on,
 // for the machine's own system: Linux in CI. That load needs a C compiler. When it fails on the whole
@@ -57,13 +58,13 @@ func read(ctx context.Context, dir string, environ []string, ports []census.Port
 	if err != nil {
 		return nil, fmt.Errorf("the module's folder %s: %w", dir, err)
 	}
-	l := &loader{root: root, environ: environ, seen: map[use]map[int]bool{}, built: map[string]bool{}, excluded: map[string]bool{}}
+	l := &loader{root: root, environ: environ, seen: map[use]map[int]bool{}, built: map[string]bool{}, excluded: map[string]bool{}, whole: wholeModule(patterns)}
 	for _, port := range ports {
 		if err := l.load(ctx, port, patterns); err != nil {
 			return nil, err
 		}
 	}
-	if err := l.withCgo(ctx, wholeModule(patterns)); err != nil {
+	if err := l.withCgo(ctx); err != nil {
 		return nil, err
 	}
 	return l.reading(patterns)
@@ -78,35 +79,88 @@ type loader struct {
 	built map[string]bool
 	// excluded are the folders, from root, that a load was asked for and had no file of for its system.
 	excluded map[string]bool
+	// whole says that the patterns are the whole module.
+	whole bool
 }
 
 func (l *loader) load(ctx context.Context, port census.Port, patterns []string, env ...string) error {
-	pkgs, err := packages.Load(&packages.Config{
+	conf := packages.Config{
 		Context: ctx, Dir: l.root, Mode: loadMode, Tests: true,
-		Env: slices.Concat(l.environ, []string{"GOTOOLCHAIN=local"}, census.ListEnv(port), env),
-	}, patterns...)
+		// GOPACKAGESDRIVER=off: no program on PATH answers in place of the go command.
+		Env: slices.Concat(l.environ, []string{"GOTOOLCHAIN=local", "GOPACKAGESDRIVER=off"}, census.ListEnv(port), env),
+	}
+	pkgs, err := packages.Load(&conf, patterns...)
+	if err == nil && l.whole {
+		pkgs, err = imported(conf, pkgs)
+	}
 	if err != nil {
 		return fmt.Errorf("loading for %s: %w", port.GOOS, err)
 	}
 	for _, p := range pkgs {
-		if noFileFor(p) {
-			for _, f := range p.IgnoredFiles {
-				if rel, err := filepath.Rel(l.root, f); err == nil {
-					l.excluded[path.Dir(filepath.ToSlash(rel))] = true
-				}
-			}
-			continue
-		}
-		if len(p.Errors) > 0 {
-			return fmt.Errorf("loading %s for %s: %w", p.PkgPath, port.GOOS, errors.Join(asErrors(p.Errors)...))
+		if err := l.failed(p); err != nil {
+			return fmt.Errorf("loading %s for %s: %w", p.PkgPath, port.GOOS, err)
 		}
 	}
 	for _, p := range pkgs {
 		if !noFileFor(p) {
-			l.uses(p)
+			if err := l.uses(p); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+// failed is what kept p from loading. A folder with no file for the system loaded is none: it goes to
+// excluded.
+func (l *loader) failed(p *packages.Package) error {
+	if noFileFor(p) {
+		for _, f := range p.IgnoredFiles {
+			if rel, err := filepath.Rel(l.root, f); err == nil {
+				l.excluded[path.Dir(filepath.ToSlash(rel))] = true
+			}
+		}
+		return nil
+	}
+	return errors.Join(asErrors(p.Errors)...)
+}
+
+// imported is pkgs and every package of their module that one of them imports and pkgs does not hold,
+// and what those import of it, without their tests: ./... leaves out a testdata folder and one that
+// starts with _, and a package in one that is imported is built all the same.
+func imported(conf packages.Config, pkgs []*packages.Package) ([]*packages.Package, error) {
+	conf.Tests = false
+	have := map[string]bool{}
+	for _, p := range pkgs {
+		have[p.PkgPath] = true
+	}
+	for from := pkgs; ; {
+		var want []string
+		module := ""
+		for _, p := range from {
+			if p.Module == nil {
+				continue
+			}
+			module = p.Module.Path
+			for name := range p.Imports {
+				if !have[name] && strings.HasPrefix(name, module+"/") {
+					have[name] = true
+					want = append(want, name)
+				}
+			}
+		}
+		if len(want) == 0 {
+			return pkgs, nil
+		}
+		slices.Sort(want)
+		more, err := packages.Load(&conf, want...)
+		if err != nil {
+			return nil, fmt.Errorf("loading %s: %w", strings.Join(want, " "), err)
+		}
+		// A module below this one can carry its name as a prefix: its go.mod is counted by itself.
+		from = slices.DeleteFunc(more, func(p *packages.Package) bool { return p.Module != nil && p.Module.Path != module })
+		pkgs = append(pkgs, from...)
+	}
 }
 
 // noFileFor reports whether p did not load only because its folder's build lines leave out every
@@ -121,8 +175,8 @@ func noFileFor(p *packages.Package) bool {
 }
 
 // withCgo loads, with cgo on, the folders that hold an unread file a build with cgo would hold.
-func (l *loader) withCgo(ctx context.Context, whole bool) error {
-	left, err := unread(l.root, l.built, l.excluded, whole)
+func (l *loader) withCgo(ctx context.Context) error {
+	left, err := unread(l.root, l.built, l.excluded, l.whole)
 	if err != nil {
 		return err
 	}
@@ -131,7 +185,7 @@ func (l *loader) withCgo(ctx context.Context, whole bool) error {
 		return err
 	}
 	own := census.Port{GOOS: build.Default.GOOS, GOARCH: build.Default.GOARCH}
-	if err := l.load(ctx, own, folders, "CGO_ENABLED=1"); err != nil && whole {
+	if err := l.load(ctx, own, folders, "CGO_ENABLED=1"); err != nil && l.whole {
 		return fmt.Errorf("with cgo on, which needs a C compiler, in %s: %w", strings.Join(folders, " "), err)
 	}
 	return nil
@@ -211,23 +265,60 @@ func asErrors(es []packages.Error) []error {
 
 // uses adds the uses of p's files under the root to seen, keyed by file, identifier and line, and the
 // files to built.
-func (l *loader) uses(p *packages.Package) {
+//
+// A //line comment moves what a position says, so a file the author wrote is named and counted by
+// where it stands. Only what cgo made of one is read through those comments, which are how it names
+// its source, and there a position that leaves that source is refused.
+func (l *loader) uses(p *packages.Package) error {
 	owners := fieldOwners(p)
+	source := map[string]bool{}
+	for _, name := range p.GoFiles {
+		source[name] = true
+	}
 	for _, f := range p.Syntax {
-		name := p.Fset.Position(f.Package).Filename
+		name, made := p.Fset.File(f.Pos()).Name(), false
+		if !source[name] {
+			named := p.Fset.Position(f.Package).Filename
+			if named == name {
+				continue // cgo's own file, made of no source
+			}
+			if !source[named] {
+				return fmt.Errorf("%s: a //line comment names it, and it is no file of %s", named, p.PkgPath)
+			}
+			name, made = named, true
+		}
 		if rel, err := filepath.Rel(l.root, name); err == nil {
 			l.built[filepath.ToSlash(rel)] = true
 		}
 		l.imports(written(p.Fset, f, name))
-		ast.Inspect(f, func(n ast.Node) bool {
-			if ident, ok := n.(*ast.Ident); ok {
-				if id := identifier(p.TypesInfo.Uses[ident], owners[ident]); id != "" {
-					l.add(p.Fset, ident, id)
-				}
-			}
-			return true
-		})
+		if err := l.idents(p, f, owners, name, made); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+// idents adds the uses the identifiers of f, the file name of p, make. made says that f is what cgo
+// made of name.
+func (l *loader) idents(p *packages.Package, f *ast.File, owners map[*ast.Ident]string, name string, made bool) error {
+	var moved error
+	ast.Inspect(f, func(n ast.Node) bool {
+		ident, ok := n.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		id := identifier(p.TypesInfo.Uses[ident], owners[ident])
+		if id == "" {
+			return true
+		}
+		at := p.Fset.PositionFor(ident.Pos(), made)
+		if made && at.Filename != name {
+			moved = fmt.Errorf("%s: a //line comment moves the use of %s to %s", name, id, at.Filename)
+		}
+		l.add(at, id)
+		return true
+	})
+	return moved
 }
 
 // written is f as its author wrote it, with its set of positions: f itself, or, when what was loaded
@@ -252,14 +343,13 @@ func (l *loader) imports(fset *token.FileSet, f *ast.File) {
 			continue
 		}
 		if imported, err := strconv.Unquote(im.Path.Value); err == nil {
-			l.add(fset, im, imported+".*")
+			l.add(fset.PositionFor(im.Pos(), false), imported+".*")
 		}
 	}
 }
 
-// add adds the use of id at n, when n stands in a file under the root.
-func (l *loader) add(fset *token.FileSet, n ast.Node, id string) {
-	at := fset.Position(n.Pos())
+// add adds the use of id at at, when that is in a file under the root.
+func (l *loader) add(at token.Position, id string) {
 	rel, err := filepath.Rel(l.root, at.Filename)
 	if err != nil || !filepath.IsLocal(rel) {
 		return
@@ -371,13 +461,11 @@ func structOf(t types.Type) *types.Struct {
 }
 
 // unread are the Go files under root that built does not hold, leaving out what the go tool never
-// builds: testdata, vendor, names that start with . or _, and other modules. When whole is false,
-// only the files in a folder where built holds one.
+// builds by itself: testdata, vendor, names that start with . or _, and other modules. A testdata or
+// _ folder that a load was in all the same, being imported, is looked in. When whole is false, only
+// the files in a folder where built holds one.
 func unread(root string, built, excluded map[string]bool, whole bool) ([]string, error) {
-	folders := maps.Clone(excluded)
-	for f := range built {
-		folders[path.Dir(f)] = true
-	}
+	folders := readFolders(built, excluded)
 	var out []string
 	err := filepath.WalkDir(root, func(at string, d fs.DirEntry, err error) error {
 		if err != nil || at == root {
@@ -405,8 +493,48 @@ func unread(root string, built, excluded map[string]bool, whole bool) ([]string,
 	if err != nil {
 		return nil, fmt.Errorf("looking for unread files: %w", err)
 	}
+	if whole {
+		out, err = unreadLeftOut(root, folders, built, out)
+	}
 	slices.Sort(out)
+	return out, err
+}
+
+// readFolders are the folders a load was in.
+func readFolders(built, excluded map[string]bool) map[string]bool {
+	folders := maps.Clone(excluded)
+	for f := range built {
+		folders[path.Dir(f)] = true
+	}
+	return folders
+}
+
+// unreadLeftOut adds to out the Go files built does not hold in those of folders that ./... leaves
+// out.
+func unreadLeftOut(root string, folders, built map[string]bool, out []string) ([]string, error) {
+	for folder := range folders {
+		if !left(folder) {
+			continue
+		}
+		entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(folder)))
+		if err != nil {
+			return nil, fmt.Errorf("reading %s: %w", folder, err)
+		}
+		for _, e := range entries {
+			rel := path.Join(folder, e.Name())
+			if !e.IsDir() && !hidden(e.Name()) && strings.HasSuffix(rel, ".go") && !built[rel] {
+				out = append(out, rel)
+			}
+		}
+	}
 	return out, nil
+}
+
+// left reports whether ./... leaves out the folder, from the root, though an import can reach it.
+func left(folder string) bool {
+	return slices.ContainsFunc(strings.Split(folder, "/"), func(name string) bool {
+		return name == "testdata" || strings.HasPrefix(name, "_")
+	})
 }
 
 // hidden reports whether the go tool builds nothing named name.
