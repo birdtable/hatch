@@ -1,0 +1,16 @@
+diff --git a/internal/oscalls/deps.go b/internal/oscalls/deps.go
+index 7cffa35..0a1daec 100644
+--- a/internal/oscalls/deps.go
++++ b/internal/oscalls/deps.go
+@@ -51,10 +51,7 @@ func (s *sources) parse(fset *token.FileSet, filename string, src []byte) (*ast.
+ // mayBeBare reports whether the type checker takes fn without its body: it refuses a generic
+ // function, an init and a main that has none.
+ func mayBeBare(fn *ast.FuncDecl) bool {
+-	if fn.Type.TypeParams.NumFields() > 0 {
+-		return false
+-	}
+-	return fn.Recv != nil || fn.Name.Name != "init" && fn.Name.Name != "main"
++	return fn != nil
+ }
+ 
+ var unusedImport = regexp.MustCompile(`^".*" imported( as \S+)? and not used$`)

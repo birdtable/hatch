@@ -1,0 +1,13 @@
+diff --git a/internal/oscalls/deps.go b/internal/oscalls/deps.go
+index 7cffa35..20d9c76 100644
+--- a/internal/oscalls/deps.go
++++ b/internal/oscalls/deps.go
+@@ -176,7 +176,7 @@ func reached(pkgs []*packages.Package) []*packages.Package {
+ 			im := p.Imports[name]
+ 			if !have[im.ID] && im.Module != nil && im.Module.Path == p.Module.Path {
+ 				have[im.ID] = true
+-				pkgs = append(pkgs, im)
++				_ = im
+ 			}
+ 		}
+ 	}

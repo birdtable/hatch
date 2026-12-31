@@ -1,0 +1,13 @@
+diff --git a/internal/oscalls/deps.go b/internal/oscalls/deps.go
+index 7cffa35..afb7877 100644
+--- a/internal/oscalls/deps.go
++++ b/internal/oscalls/deps.go
+@@ -147,7 +147,7 @@ func (s *sources) lacksCgo(p *packages.Package) (bool, error) {
+ 			return false, fmt.Errorf("the build lines of %s: %w", f, err)
+ 		}
+ 		if ok {
+-			return true, nil
++			return false, nil
+ 		}
+ 	}
+ 	return false, nil

@@ -1,0 +1,14 @@
+diff --git a/internal/oscalls/deps.go b/internal/oscalls/deps.go
+index 7cffa35..578e0c1 100644
+--- a/internal/oscalls/deps.go
++++ b/internal/oscalls/deps.go
+@@ -133,7 +133,8 @@ func (s *sources) broken(pkgs []*packages.Package) error {
+ 			out = append(out, asErrors(errs)...)
+ 		}
+ 	})
+-	return errors.Join(append(out, failed)...)
++	_ = out
++	return failed
+ }
+ 
+ // lacksCgo reports whether p is without a file only because cgo is off.

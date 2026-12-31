@@ -1,0 +1,39 @@
+# A one-off check, never merged: each new test of the loader against a break of what it guards.
+name: calls-load-break
+on:
+  push:
+    branches: [calls-load-break]
+permissions:
+  contents: read
+jobs:
+  break:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { break: unread, test: TestADependencyThatDoesNotTypeIsNoPass }
+          - { break: direct, test: TestADependencyThatDoesNotTypeIsNoPass }
+          - { break: nocgo, test: TestADependencyIsTypedByItsDeclarations }
+          - { break: noimporter, test: TestADependencyIsTypedByItsDeclarations }
+          - { break: noexcuse, test: TestADependencyIsTypedByItsDeclarations }
+          - { break: anyfile, test: TestADependencyThatDoesNotTypeIsNoPass }
+          - { break: allbare, test: TestADependencyIsTypedByItsDeclarations }
+          - { break: noreach, test: TestAnImportedTestdataPackageIsRead }
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: the test against the break
+        env:
+          BREAK: ${{ matrix.break }}
+          TEST: ${{ matrix.test }}
+        run: |
+          git apply ".github/break/$BREAK.patch"
+          go test -count=1 -v -timeout 10m -run "^$TEST\$" ./internal/oscalls > out.txt 2>&1 || true
+          grep -E '^ *--- |^(ok|FAIL)|_test\.go:[0-9]+:|^#|\.go:[0-9]+:[0-9]+:' out.txt | cut -c1-200

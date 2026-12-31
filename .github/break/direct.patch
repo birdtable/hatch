@@ -1,0 +1,30 @@
+diff --git a/internal/oscalls/deps.go b/internal/oscalls/deps.go
+index 7cffa35..3c79652 100644
+--- a/internal/oscalls/deps.go
++++ b/internal/oscalls/deps.go
+@@ -117,7 +117,14 @@ func (s *sources) broken(pkgs []*packages.Package) error {
+ 	var out []error
+ 	var failed error
+ 	// Visit calls a package after its imports.
+-	packages.Visit(pkgs, nil, func(p *packages.Package) {
++	var direct []*packages.Package
++	for _, p := range pkgs {
++		for _, im := range p.Imports {
++			direct = append(direct, im)
++		}
++	}
++	for _, p := range direct {
++		func(p *packages.Package) {
+ 		errs := s.errorsOf(p)
+ 		if len(errs) == 0 {
+ 			return
+@@ -132,7 +139,8 @@ func (s *sources) broken(pkgs []*packages.Package) error {
+ 		} else if !asked[p] {
+ 			out = append(out, asErrors(errs)...)
+ 		}
+-	})
++		}(p)
++	}
+ 	return errors.Join(append(out, failed)...)
+ }
+ 

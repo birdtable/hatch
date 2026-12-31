@@ -1,0 +1,13 @@
+diff --git a/internal/oscalls/deps.go b/internal/oscalls/deps.go
+index 7cffa35..cc41fe5 100644
+--- a/internal/oscalls/deps.go
++++ b/internal/oscalls/deps.go
+@@ -125,7 +125,7 @@ func (s *sources) broken(pkgs []*packages.Package) error {
+ 		cgo, err := s.lacksCgo(p)
+ 		failed = errors.Join(failed, err)
+ 		for _, im := range p.Imports {
+-			cgo = cgo || withoutCgo[im]
++			_ = im
+ 		}
+ 		if cgo {
+ 			withoutCgo[p] = true

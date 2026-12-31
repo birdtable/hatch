@@ -1,0 +1,13 @@
+diff --git a/internal/oscalls/deps.go b/internal/oscalls/deps.go
+index 7cffa35..ad01f82 100644
+--- a/internal/oscalls/deps.go
++++ b/internal/oscalls/deps.go
+@@ -66,7 +66,7 @@ func (s *sources) ofTheCut(e types.Error) bool {
+ 		return false
+ 	}
+ 	_, cut := s.cut.Load(e.Fset.PositionFor(e.Pos, false).Filename)
+-	return cut
++	return cut || true
+ }
+ 
+ // errorsOf are the errors of p that stand.

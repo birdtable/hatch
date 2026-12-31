@@ -1,0 +1,13 @@
+diff --git a/internal/oscalls/deps.go b/internal/oscalls/deps.go
+index 7cffa35..2aaf5dd 100644
+--- a/internal/oscalls/deps.go
++++ b/internal/oscalls/deps.go
+@@ -78,7 +78,7 @@ func (s *sources) errorsOf(p *packages.Package) []packages.Error {
+ 		}
+ 	}
+ 	return slices.DeleteFunc(slices.Clone(p.Errors), func(e packages.Error) bool {
+-		return e.Kind == packages.TypeError && excused[e.Pos+"\x00"+e.Msg]
++		return false && excused[e.Pos+"\x00"+e.Msg]
+ 	})
+ }
+ 
