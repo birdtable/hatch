@@ -27,6 +27,7 @@ import (
 	"github.com/birdtable/hatch/internal/leak"
 	"github.com/birdtable/hatch/internal/names"
 	"github.com/birdtable/hatch/internal/oscode"
+	"github.com/birdtable/hatch/internal/oscode/words"
 	"github.com/birdtable/hatch/internal/peak"
 	"github.com/birdtable/hatch/internal/plants"
 	"github.com/birdtable/hatch/internal/release"
@@ -145,7 +146,7 @@ func run(ctx context.Context, args []string) int {
 	case "start":
 		return start.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	case "oscode":
-		return oscode.Run(ctx, args[1:], os.Stdout, os.Stderr, oscodeCalls(os.Environ()))
+		return oscode.Run(ctx, args[1:], os.Stdout, os.Stderr, words.Half(), oscodeCalls(os.Environ()))
 	case "charter":
 		return charter.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	case "fuzz":

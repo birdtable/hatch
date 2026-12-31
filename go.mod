@@ -14,6 +14,7 @@ require (
 	golang.org/x/mod v0.44.0
 	golang.org/x/tools v0.54.0
 	gotest.tools/gotestsum v1.13.0
+	mvdan.cc/sh/v3 v3.14.1
 )
 
 require (
@@ -30,7 +31,6 @@ require (
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/term v0.47.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
-	mvdan.cc/sh/v3 v3.14.1 // indirect
 )
 
 tool github.com/birdtable/hatch/internal/gates

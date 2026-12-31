@@ -127,10 +127,11 @@ func opened(id string, doors []Door) (string, bool) {
 	return "", false
 }
 
-// Changes are the files the change since the merge base moved and added.
+// Changes are the files the change since the merge base moved, added and removed.
 type Changes struct {
 	Moved map[string]string // the path now to the path at the merge base, which is gone
 	Added []string
+	Gone  []string // removed, or moved and changed too much for git to pair
 }
 
 // above is whether the folder of from holds, or is, the folder of to.
@@ -190,7 +191,7 @@ func overBy(now, base List, c Changes, doors []Door) counts {
 func Grown(now, base List, c Changes, doors ...Door) []string {
 	lost, over := lostBy(now, base, c), overBy(now, base, c, doors)
 	for _, f := range slices.Sorted(slices.Values(c.Added)) {
-		if over[f] != nil && splitOff(f, over[f], lost) {
+		if over[f] != nil && splitOff(f, over[f], lost, c.Moved) {
 			delete(over, f)
 		}
 	}
@@ -204,10 +205,13 @@ func Grown(now, base List, c Changes, doors ...Door) []string {
 }
 
 // splitOff takes what f is over from the one file that lost as much of each id, and says whether one
-// did.
-func splitOff(f string, over map[string]int, lost counts) bool {
+// did. A split file is in that one's folder or below it, and for a moved one its new folder counts too.
+func splitOff(f string, over map[string]int, lost counts, moved map[string]string) bool {
 	for _, from := range slices.Sorted(maps.Keys(lost)) {
 		covers := above(from, f)
+		for to, was := range moved {
+			covers = covers || was == from && above(to, f)
+		}
 		for id, n := range over {
 			covers = covers && lost[from][id] >= n
 		}

@@ -1,0 +1,62 @@
+# What one operating system alone knows, as hatch oscode looks for it. A row is
+# "id | kind | word | match | home | why | instead"; hatch oscode -h lists the matches.
+# home is the folders, comma-separated, where naming the word is no hit; - for none.
+# A project adds rows of its own from a file it names with --words.
+# A "since" line gives the release of hatch the rows after it came in: a change that moves a project's
+# pin past it may list what they find.
+# A row that is out never finds more under the same id: what finds more is a new row, with the release
+# it came in, so that a list can take its hits.
+since v0.35.0
+import-syscall | A | syscall | import | - | the system's calls | the platform library that wraps the call
+import-signal | A | os/signal | import | - | the system's signals | a library that turns them into a context
+import-sys | A | golang.org/x/sys | import | - | one system's calls | the platform library that wraps the call
+code-mode | B | Mode | mode | - | a file's permission bits, which Windows does not have | a library that asks who may read the file
+code-octal | B | 0 | octal | - | a file mode written as a number | a named permission, given to the call that takes it
+code-os.ModePerm | B | os.ModePerm | selector | - | Unix's permission bits | a named permission
+code-fs.ModePerm | B | io/fs.ModePerm | selector | - | Unix's permission bits | a named permission
+code-separator | C | separator | compared | - | which system this is, asked by its separator | filepath.ToSlash and filepath.FromSlash, or path/filepath's own functions
+code-filepath.VolumeName | C | path/filepath.VolumeName | selector | - | Windows's volumes | a library that knows volumes
+code-drive | C | (^|[^A-Za-z0-9%])[A-Za-z]:[\\/]|%[A-Za-z]:(\\|/([^/]|$)) | text | - | a Windows drive | a folder the program is given
+code-share | C | ^\\\\[^\\] | unescaped | - | a Windows share | a folder the program is given
+code-backslashes | C | ^[A-Za-z0-9_.-]+(\\[A-Za-z0-9_.-]+)+$ | unescaped | - | a path joined as Windows joins it | filepath.Join
+path-home | D | /home | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-tmp | D | /tmp | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-opt | D | /opt | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-etc | D | /etc | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-usr | D | /usr | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-var | D | /var | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-proc | D | /proc | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-dev | D | /dev | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-bin | D | /bin | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-sbin | D | /sbin | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-root | D | /root | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-mnt | D | /mnt | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-run | D | /run | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-srv | D | /srv | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-lib | D | /lib | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-nix | D | /nix | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-sys | D | /sys | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-snap | D | /snap | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-private | D | /private | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-Volumes | D | /Volumes | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-Applications | D | /Applications | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-System | D | /System | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-Users | D | /Users | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-Library | D | /Library | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-c | D | /c | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+env-HOME | E | HOME | env | - | a variable one system sets | a library that answers the folder or the shell
+env-USERPROFILE | E | USERPROFILE | env-any | - | a variable one system sets | a library that answers the folder or the shell
+env-HOMEDRIVE | E | HOMEDRIVE | env-any | - | a variable one system sets | a library that answers the folder or the shell
+env-HOMEPATH | E | HOMEPATH | env-any | - | a variable one system sets | a library that answers the folder or the shell
+env-APPDATA | E | APPDATA | env-any | - | a variable one system sets | a library that answers the folder or the shell
+env-LOCALAPPDATA | E | LOCALAPPDATA | env-any | - | a variable one system sets | a library that answers the folder or the shell
+env-PROGRAMDATA | E | PROGRAMDATA | env-any | - | a variable one system sets | a library that answers the folder or the shell
+env-TMPDIR | E | TMPDIR | env | - | a variable one system sets | a library that answers the folder or the shell
+env-TEMP | E | TEMP | env | - | a variable one system sets | a library that answers the folder or the shell
+env-TMP | E | TMP | env | - | a variable one system sets | a library that answers the folder or the shell
+env-PATHEXT | E | PATHEXT | env-any | - | a variable one system sets | a library that answers the folder or the shell
+env-SHELL | E | SHELL | env | - | a variable one system sets | a library that answers the folder or the shell
+env-XDG | E | XDG_ | envs | - | variables Linux sets | a library that answers the folder
+end-exe | F | .exe | suffix | - | Windows's name for a program | a library that names a program for the system it runs on
+end-bat | F | .bat | suffix | - | a Windows script | a program that runs on every system
+end-cmd | F | .cmd | suffix | - | a Windows script | a program that runs on every system

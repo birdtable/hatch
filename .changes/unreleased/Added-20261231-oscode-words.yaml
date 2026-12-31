@@ -1,0 +1,4 @@
+kind: Added
+body: |-
+    `hatch oscode words` finds, on Linux, the code that knows one operating system by what it says: imports of one system's calls, file modes, separators, paths, variables and program names in Go, and `TMPDIR` set without `TMP` and `TEMP` in shell scripts, Taskfiles and workflows. A project adds rows of its own with `--words` and holds what is not yet mended in a list that only falls with `--list`.
+time: 2026-12-31T13:40:00Z
