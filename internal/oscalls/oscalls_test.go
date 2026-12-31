@@ -281,3 +281,16 @@ func TestAnImportedTestdataPackageIsRead(t *testing.T) {
 		t.Errorf("%q, want %q and nothing of testdata/alone\n%s", got, want, errs.String())
 	}
 }
+
+func TestNoDriverAnswersForTheGoCommand(t *testing.T) {
+	t.Parallel()
+	dir := plant(t, map[string]string{"a.go": "package a\n\nimport \"os\"\n\nvar _ = os.Chown\n"})
+	environ := append(os.Environ(), "GOPACKAGESDRIVER="+filepath.Join(dir, "none"))
+	var out, errs bytes.Buffer
+	if _, err := judge(t.Context(), module{dir, environ, []string{"./..."}}, decisions(t), &out, &errs); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"a.go os.Chown"}; !slices.Equal(rows(out.String()), want) {
+		t.Errorf("%q, want %q", rows(out.String()), want)
+	}
+}
