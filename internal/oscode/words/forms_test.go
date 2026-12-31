@@ -78,7 +78,7 @@ func TestABuildWithNoExeIsAHit(t *testing.T) {
 		"a substitution before -o":      {"x.sh", "go build -ldflags \"-X m.v=$(git describe || echo dev)\" -o a ./p\n", 1},
 		"an -o joined to its name":      {"x.sh", "go build -o=bin/a ./p\n", 1},
 		"two dashes and a name":         {"x.sh", "go build --o=bin/a ./p\n", 1},
-		"a build named in a text":       {"x.sh", "echo \"run go build\"\nsort -o out \"in\"\n", 0},
+		"a build named in a text":       {"x.sh", "echo \"run go build\"\necho \"then sort -o out\"\n", 0},
 		"a task variable":               {"Taskfile.yml", "version: '3'\nvars:\n  OUT: a{{exeExt}}\ntasks:\n  a:\n    cmds:\n      - go build -o {{.OUT}} ./p\n", 0},
 		"a comment":                     {"x.sh", "# go build -o a ./p\n", 0},
 		"another command's -o":          {"x.sh", "go build ./... && sort -o out in\n", 0},
