@@ -13,7 +13,9 @@ import (
 	"fmt"
 	"go/version"
 	"regexp"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/birdtable/hatch/internal/census"
@@ -37,6 +39,22 @@ const hand = "hand"
 
 // release is the field of a line that says from which Go release the census finds its name.
 var release = regexp.MustCompile(`^go1\.[0-9]+$`)
+
+// ahead is how many releases past the Go hatch is built with a line may name: further is a mistype,
+// and a line that names one is never read as stale.
+const ahead = 2
+
+// tooFar says the release from is more than ahead past the Go named own. It says no where either
+// does not read as a release.
+func tooFar(from, own string) bool {
+	minor := func(v string) (int, bool) {
+		n, err := strconv.Atoi(strings.TrimPrefix(version.Lang(v), "go1."))
+		return n, err == nil
+	}
+	f, fine := minor(from)
+	o, known := minor(own)
+	return fine && known && f > o+ahead
+}
 
 // decision is one line of calls.txt.
 type decision struct {
@@ -70,13 +88,13 @@ func parse(text string) (map[string]decision, error) {
 			continue
 		}
 		f := strings.Fields(line)
-		from, at := "", 2
+		at := 2
 		if len(f) > 1 && f[1] != allow {
 			at = 3
 		}
-		if len(f) > at && release.MatchString(f[at]) {
-			from = f[at]
-			f = slices.Delete(f, at, at+1)
+		f, from, err := releaseAt(f, at, runtime.Version())
+		if err != nil {
+			return nil, fmt.Errorf("line %d: %w", n, err)
 		}
 		byHand := len(f) > at && f[at] == hand
 		if byHand {
@@ -98,6 +116,19 @@ func parse(text string) (map[string]decision, error) {
 		return nil, fmt.Errorf("the decisions hold no line")
 	}
 	return out, nil
+}
+
+// releaseAt takes the go release out of the field at of a line, where it has one: the other fields,
+// and the release, which may be at most ahead past own.
+func releaseAt(f []string, at int, own string) ([]string, string, error) {
+	if len(f) <= at || !release.MatchString(f[at]) {
+		return f, "", nil
+	}
+	from := f[at]
+	if tooFar(from, own) {
+		return nil, "", fmt.Errorf("%s is more than %d releases past %s, which hatch is built with", from, ahead, own)
+	}
+	return slices.Delete(f, at, at+1), from, nil
 }
 
 // decisionOf reads the fields of a line, its marks taken out.

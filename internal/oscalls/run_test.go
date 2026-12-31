@@ -205,15 +205,15 @@ func TestGoReleaseOfAModfile(t *testing.T) {
 func TestAReportIsNotRed(t *testing.T) {
 	t.Parallel()
 	dir := committed(t, map[string]string{
-		"a.go":    "package a\n\nimport \"os\"\n\nvar _ = os.Link\n",
-		"own.txt": "os.Link ban copy the file\n",
+		"a.go":    "package a\n\nimport \"os\"\n\nvar _ = os.Chmod\n",
+		"own.txt": "os.Chmod ban copy the file\n",
 	})
 	red, out, errs := run(t, Request{Dir: dir})
-	if red || out != "" || !strings.Contains(errs, "a.go:5: os.Link: reported, not red") ||
+	if red || out != "" || !strings.Contains(errs, "a.go:5: os.Chmod: reported, not red") ||
 		!strings.Contains(errs, "1 uses reported in 1 lines") {
 		t.Errorf("a report: red %v, %q\n%s", red, out, errs)
 	}
-	if red, out, errs := run(t, Request{Dir: dir, Project: "own.txt"}); !red || !slices.Equal(rows(out), []string{"a.go os.Link"}) {
+	if red, out, errs := run(t, Request{Dir: dir, Project: "own.txt"}); !red || !slices.Equal(rows(out), []string{"a.go os.Chmod"}) {
 		t.Errorf("a report the project bans: red %v, %q\n%s", red, out, errs)
 	}
 }
@@ -318,9 +318,9 @@ func TestABanThatNamesNothingIsSaid(t *testing.T) {
 
 func TestAProjectsBanStandsOverAnAllowAndAReport(t *testing.T) {
 	t.Parallel()
-	const uses = "package a\n\nimport \"os\"\n\nvar (\n\t_ = os.Hostname\n\t_ = os.Link\n)\n"
-	want := []string{"a.go os.Hostname", "a.go os.Link"}
-	for _, bans := range []string{"os.Hostname ban no\nos.Link ban no\n", "os.* ban no\n"} {
+	const uses = "package a\n\nimport \"os\"\n\nvar (\n\t_ = os.Hostname\n\t_ = os.Chmod\n)\n"
+	want := []string{"a.go os.Hostname", "a.go os.Chmod"}
+	for _, bans := range []string{"os.Hostname ban no\nos.Chmod ban no\n", "os.* ban no\n"} {
 		dir := committed(t, map[string]string{"a.go": uses, "own.txt": bans})
 		red, out, errs := run(t, Request{Dir: dir, Project: "own.txt"})
 		if !red || !slices.Equal(rows(out), want) || !strings.Contains(errs, " 0 undecided") {
