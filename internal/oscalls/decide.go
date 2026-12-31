@@ -21,20 +21,24 @@ import (
 var calls string
 
 const (
-	ban   = "ban"
-	allow = "allow"
+	ban = "ban"
+	// report is a ban that is not red yet: nothing of ours does what the call does.
+	report = "report"
+	allow  = "allow"
 )
 
 // decision is one line of calls.txt.
 type decision struct {
 	name, kind string
-	// since is the hatch version a ban came in.
+	// since is the hatch version a ban or a report came in.
 	since string
-	// text is what to call instead for a ban, and why it is safe for an allow.
+	// text is what to call instead for a ban or a report, and why it is safe for an allow.
 	text string
+	// was is the kind of hatch's line a project's ban stands over.
+	was string
 }
 
-// parse reads a decisions file: <name> ban <version> <instead>, or <name> allow <why>, the names in
+// parse reads a decisions file: <name> ban|report <version> <instead>, or <name> allow <why>, the names in
 // byte order, each once.
 func parse(text string) (map[string]decision, error) {
 	out := map[string]decision{}
@@ -48,12 +52,12 @@ func parse(text string) (map[string]decision, error) {
 		f := strings.Fields(line)
 		var d decision
 		switch {
-		case len(f) >= 4 && f[1] == ban && strings.HasPrefix(f[2], "v"):
-			d = decision{name: f[0], kind: ban, since: f[2], text: strings.Join(f[3:], " ")}
+		case len(f) >= 4 && (f[1] == ban || f[1] == report) && strings.HasPrefix(f[2], "v"):
+			d = decision{name: f[0], kind: f[1], since: f[2], text: strings.Join(f[3:], " ")}
 		case len(f) >= 3 && f[1] == allow && !strings.HasSuffix(f[0], ".*"):
 			d = decision{name: f[0], kind: allow, text: strings.Join(f[2:], " ")}
 		default:
-			return nil, fmt.Errorf("line %d: %q is no <name> ban <version> <instead> and no <name> allow <why>", n, line)
+			return nil, fmt.Errorf("line %d: %q is no <name> ban|report <version> <instead> and no <name> allow <why>", n, line)
 		}
 		if d.name <= prev {
 			return nil, fmt.Errorf("line %d: %s is not after %s in byte order: each name once, sorted", n, d.name, prev)
@@ -70,7 +74,10 @@ func parse(text string) (map[string]decision, error) {
 // undecided are the identifiers of c that have no decision, each with why it differs: none by its own
 // name, none for its package, and not only reaching what is allowed.
 func undecided(c *census.Census, ds map[string]decision) map[string]string {
-	settled := c.Settled(func(path, name string) bool { return ds[path+"."+name].kind == allow })
+	settled := c.Settled(func(path, name string) bool {
+		d := ds[path+"."+name]
+		return d.kind == allow || d.was == allow
+	})
 	out := map[string]string{}
 	for _, id := range c.Differ {
 		path, _ := census.Split(id.Name)
