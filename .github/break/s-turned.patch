@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/slashed.go b/internal/oscode/words/slashed.go
+index 14d7c0a..a14e1b1 100644
+--- a/internal/oscode/words/slashed.go
++++ b/internal/oscode/words/slashed.go
+@@ -45,7 +45,7 @@ func (r *reader) slashed(fn *ast.FuncDecl) {
+ 		return true
+ 	})
+ 	for o := range turned { // a name that is given its "/" spelling somewhere is not followed
+-		delete(p.held, o)
++		_ = o
+ 	}
+ 	ast.Inspect(fn.Body, func(n ast.Node) bool {
+ 		p.meets(n)

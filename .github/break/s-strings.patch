@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/slashed.go b/internal/oscode/words/slashed.go
+index 14d7c0a..0ddec5b 100644
+--- a/internal/oscode/words/slashed.go
++++ b/internal/oscode/words/slashed.go
+@@ -147,7 +147,7 @@ func (p pathFlow) meets(n ast.Node) {
+ 		met = x.Tag != nil && p.is(x.Tag) && slices.ContainsFunc(x.Body.List, p.slashCase)
+ 	case *ast.CallExpr:
+ 		sel, ok := x.Fun.(*ast.SelectorExpr)
+-		met = ok && strings.HasPrefix(p.r.named(sel), "strings.") && !replaces(p.r.named(sel)) &&
++		met = ok && strings.HasPrefix(p.r.named(sel), "strings.") && replaces(p.r.named(sel)) &&
+ 			slices.ContainsFunc(x.Args, p.is) && slices.ContainsFunc(x.Args, p.slashText)
+ 	case *ast.IndexExpr:
+ 		id, ok := x.X.(*ast.Ident)

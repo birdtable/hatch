@@ -27,12 +27,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { break: e-equal, pkg: words, test: TestASystemsErrorWordsAreAHitOnlyWhereTheyAreMatched }
-          - { break: e-call, pkg: words, test: TestASystemsErrorWordsAreAHitOnlyWhereTheyAreMatched }
-          - { break: e-case, pkg: words, test: TestASystemsErrorWordsAreAHitOnlyWhereTheyAreMatched }
-          - { break: e-bytes, pkg: words, test: TestASystemsErrorWordsAreAHitOnlyWhereTheyAreMatched }
-          - { break: e-matched, pkg: words, test: TestASystemsErrorWordsAreAHitOnlyWhereTheyAreMatched }
-          - { break: e-own, pkg: words, test: TestASystemsErrorWordsAreAHitOnlyWhereTheyAreMatched }
+          - { break: s-equal, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-switch, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-strings, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-map, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-turned, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-before, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-convert, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
