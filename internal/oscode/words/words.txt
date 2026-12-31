@@ -87,3 +87,6 @@ error-refused | error | connection refused | error | - | an error's words, which
 error-refused-windows | error | actively refused it | error | - | an error's words, which another system says differently | errors.Is(err, syscall.ECONNREFUSED)
 error-in-use | error | being used by another process | error | - | an error's words, which another system says differently | an error your own code returns where it opens the file
 error-killed | error | signal: killed | error | - | an error's words, which another system says differently | the ended process's state, or the context's error
+
+# A system's path beside a text with "/", as far as one function shows.
+path-compared | C | filepath | slashed | - | a system's path holds another separator on Windows, so this text does not meet it | filepath.ToSlash on the path, or filepath.FromSlash on the text

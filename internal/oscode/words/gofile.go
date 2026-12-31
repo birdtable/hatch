@@ -219,6 +219,8 @@ func (r *reader) node(n ast.Node) bool {
 		}
 	case *ast.SelectorExpr:
 		r.byMatch(matchSelector, r.named(x), x)
+	case *ast.FuncDecl:
+		r.slashed(x)
 	case *ast.CallExpr:
 		r.call(x)
 	case *ast.SwitchStmt:
@@ -238,6 +240,9 @@ func (r *reader) node(n ast.Node) bool {
 
 func (r *reader) call(x *ast.CallExpr) {
 	r.errorCall(x)
+	if sel, ok := x.Fun.(*ast.SelectorExpr); ok && len(x.Args) == 1 {
+		r.byMatch(matchConvert, r.named(sel), x) // a conversion reads as a call of one value
+	}
 	if sel, ok := x.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Perm" && len(x.Args) == 0 && !r.permOf(sel.X) {
 		r.byMatch(matchMode, "Mode", x) // a file's mode, asked at once or through a name it was given
 	}
