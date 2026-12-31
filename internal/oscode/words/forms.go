@@ -113,7 +113,7 @@ var (
 )
 
 // shellWord is one word of a command: a template and a quoted text are whole, spaces and all.
-const shellWord = `(?:\{\{.*?\}\}|"(?:\{\{.*?\}\}|[^"])*"|'[^']*'|[^\s"'])+`
+const shellWord = `(?:\$\((?:[^()\n]|\([^()\n]*\))*\)|\{\{.*?\}\}|"(?:\{\{.*?\}\}|[^"])*"|'[^']*'|[^\s"'])+`
 
 // outputHits is a hit for each program a Taskfile or a shell script builds under a name that gets no
 // .exe: the name has no ending of the system's, nor has what the variable it is was given. A folder is
@@ -168,7 +168,7 @@ func ends(text string, at int, name string) bool {
 
 // shellEnds is whether the last value the shell gave v in before has the ending.
 func shellEnds(before, v string) bool {
-	set := regexp.MustCompile(`(?:^|[\s;(&])`+v+`=(\$\([^\n]*?\)(?:\s|;|$)|`+shellWord+`)`).FindAllStringSubmatch(before, -1)
+	set := regexp.MustCompile(`(?:^|[\s;(&])`+v+`=(`+shellWord+`)`).FindAllStringSubmatch(before, -1)
 	return len(set) > 0 && exeNamed.MatchString(set[len(set)-1][1])
 }
 

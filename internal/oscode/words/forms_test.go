@@ -65,6 +65,7 @@ func TestABuildWithNoExeIsAHit(t *testing.T) {
 		"a folder":               {"x.sh", "go build -o bin/ ./...\n", 0},
 		"the null device":        {"x.sh", "go build -o /dev/null ./...\n", 0},
 		"a shell variable":       {"x.sh", "out=a$(go env GOEXE)\ngo build -o \"$out\" ./p\n", 0},
+		"a command in the name":  {"x.sh", "go build -o a$(go env GOEXE) ./p\n", 0},
 		"a task variable":        {"Taskfile.yml", "version: '3'\nvars:\n  OUT: a{{exeExt}}\ntasks:\n  a:\n    cmds:\n      - go build -o {{.OUT}} ./p\n", 0},
 		"a comment":              {"x.sh", "# go build -o a ./p\n", 0},
 		"another command's -o":   {"x.sh", "go build ./... && sort -o out in\n", 0},
