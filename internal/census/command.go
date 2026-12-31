@@ -53,19 +53,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "census: takes no arguments but -C, and was given %q\n", set.Args())
 		return 2
 	}
-	goTool, err := inDir(*dir)
-	if err != nil {
-		return failed(stderr, err)
-	}
-	env, err := goTool(ctx, nil, "env", "GOROOT", "GOVERSION")
-	if err != nil {
-		return failed(stderr, err)
-	}
-	root, version, ok := strings.Cut(strings.TrimSpace(string(env)), "\n")
-	if !ok || strings.TrimSpace(root) == "" || strings.TrimSpace(version) == "" {
-		return failed(stderr, fmt.Errorf("go env GOROOT GOVERSION gave %q, not two lines", env))
-	}
-	c, err := Take(ctx, goTool, os.DirFS(strings.TrimSpace(root)))
+	c, version, err := OfDir(ctx, *dir)
 	if err != nil {
 		return failed(stderr, err)
 	}
@@ -73,7 +61,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return failed(stderr, err)
 	}
 	if _, err := fmt.Fprintf(stderr, "%s: %d packages and %d identifiers read for %d ports; %d differ by system\n",
-		strings.TrimSpace(version), c.Packages, c.Read, len(c.Ports), len(c.Differ)); err != nil {
+		version, c.Packages, c.Read, len(c.Ports), len(c.Differ)); err != nil {
 		return 1
 	}
 	return 0
@@ -112,4 +100,22 @@ func inDir(dir string) (Go, error) {
 		}
 		return res.Stdout, nil
 	}, nil
+}
+
+// OfDir takes the census of the go on PATH run in dir, as Run does, and is the go's version with it.
+func OfDir(ctx context.Context, dir string) (*Census, string, error) {
+	goTool, err := inDir(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	env, err := goTool(ctx, nil, "env", "GOROOT", "GOVERSION")
+	if err != nil {
+		return nil, "", err
+	}
+	root, version, ok := strings.Cut(strings.TrimSpace(string(env)), "\n")
+	if !ok || strings.TrimSpace(root) == "" || strings.TrimSpace(version) == "" {
+		return nil, "", fmt.Errorf("go env GOROOT GOVERSION gave %q, not two lines", env)
+	}
+	c, err := Take(ctx, goTool, os.DirFS(strings.TrimSpace(root)))
+	return c, strings.TrimSpace(version), err
 }
