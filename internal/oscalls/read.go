@@ -136,7 +136,7 @@ func imported(conf packages.Config, pkgs []*packages.Package) ([]*packages.Packa
 	conf.Tests = false
 	have := map[string]bool{}
 	for _, p := range pkgs {
-		have[p.PkgPath] = true
+		have[p.ID] = true
 	}
 	for from := pkgs; ; {
 		var want []string
@@ -146,9 +146,10 @@ func imported(conf packages.Config, pkgs []*packages.Package) ([]*packages.Packa
 				continue
 			}
 			module = p.Module.Path
-			for name := range p.Imports {
-				if !have[name] && strings.HasPrefix(name, module+"/") {
-					have[name] = true
+			for name, im := range p.Imports {
+				// By ID: an external test of t has the path t_test, which a folder can have too.
+				if !have[im.ID] && strings.HasPrefix(name, module+"/") {
+					have[im.ID] = true
 					want = append(want, name)
 				}
 			}
@@ -465,12 +466,13 @@ func structOf(t types.Type) *types.Struct {
 }
 
 // unread are the Go files under root that built does not hold, leaving out what the go tool never
-// builds by itself: testdata, vendor, names that start with . or _, and other modules. A testdata or
-// _ folder that a load was in all the same, being imported, is looked in. When whole is false, only
-// the files in a folder where built holds one.
+// builds by itself: testdata, vendor, names that start with . or _, linked folders and other modules.
+// A folder that a load was in all the same, being imported or named, is looked in, whatever its name.
+// When whole is false, only the files in a folder where built holds one.
 func unread(root string, built, excluded map[string]bool, whole bool) ([]string, error) {
 	folders := readFolders(built, excluded)
 	var out []string
+	entered := map[string]bool{".": true}
 	err := filepath.WalkDir(root, func(at string, d fs.DirEntry, err error) error {
 		if err != nil || at == root {
 			return err
@@ -480,7 +482,7 @@ func unread(root string, built, excluded map[string]bool, whole bool) ([]string,
 			if outside(at, name) {
 				return filepath.SkipDir
 			}
-			return nil
+			return enter(root, at, entered)
 		}
 		if hidden(name) || !strings.HasSuffix(name, ".go") {
 			return nil
@@ -497,9 +499,7 @@ func unread(root string, built, excluded map[string]bool, whole bool) ([]string,
 	if err != nil {
 		return nil, fmt.Errorf("looking for unread files: %w", err)
 	}
-	if whole {
-		out, err = unreadLeftOut(root, folders, built, out)
-	}
+	out, err = unreadLeftOut(root, folders, entered, built, out)
 	slices.Sort(out)
 	return out, err
 }
@@ -513,11 +513,21 @@ func readFolders(built, excluded map[string]bool) map[string]bool {
 	return folders
 }
 
-// unreadLeftOut adds to out the Go files built does not hold in those of folders that ./... leaves
-// out.
-func unreadLeftOut(root string, folders, built map[string]bool, out []string) ([]string, error) {
+// enter adds the folder at to those the walk of root was in.
+func enter(root, at string, entered map[string]bool) error {
+	rel, err := filepath.Rel(root, at)
+	if err != nil {
+		return fmt.Errorf("naming %s: %w", at, err)
+	}
+	entered[filepath.ToSlash(rel)] = true
+	return nil
+}
+
+// unreadLeftOut adds to out the Go files built does not hold in those of folders that the walk did
+// not enter.
+func unreadLeftOut(root string, folders, entered, built map[string]bool, out []string) ([]string, error) {
 	for folder := range folders {
-		if !left(folder) {
+		if entered[folder] {
 			continue
 		}
 		entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(folder)))
@@ -534,18 +544,12 @@ func unreadLeftOut(root string, folders, built map[string]bool, out []string) ([
 	return out, nil
 }
 
-// left reports whether ./... leaves out the folder, from the root, though an import can reach it.
-func left(folder string) bool {
-	return slices.ContainsFunc(strings.Split(folder, "/"), func(name string) bool {
-		return name == "testdata" || strings.HasPrefix(name, "_")
-	})
-}
-
 // hidden reports whether the go tool builds nothing named name.
 func hidden(name string) bool { return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") }
 
 // outside reports whether the folder at, named name, holds no file of the module.
 func outside(at, name string) bool {
-	_, err := os.Lstat(filepath.Join(at, "go.mod"))
-	return err == nil || hidden(name) || name == "testdata" || name == "vendor"
+	// A folder named go.mod makes no module: the go command asks for a file.
+	mod, err := os.Lstat(filepath.Join(at, "go.mod"))
+	return err == nil && !mod.IsDir() || hidden(name) || name == "testdata" || name == "vendor"
 }

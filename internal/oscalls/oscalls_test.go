@@ -251,15 +251,19 @@ func TestALineCommentHidesNothing(t *testing.T) {
 		t.Errorf("%q, want %q, at the line the use stands on\n%s", got, want, errs.String())
 	}
 
-	// What cgo made is read through such comments, so one that leaves its file is no pass.
-	dir = plant(t, map[string]string{
-		"cg/a.go": "package cg\n\nimport \"C\"\n\nimport \"os\"\n\n//line /elsewhere/x.go:1\nvar _ = os.Chown\n",
-	})
-	for _, pattern := range []string{"./...", "./cg"} {
-		out.Reset()
-		_, err := judge(t.Context(), module{dir, os.Environ(), []string{pattern}}, decisions(t), &out, &errs)
-		if err == nil || !strings.Contains(err.Error(), "//line") {
-			t.Errorf("a cgo file, %s: %v, %q", pattern, err, out.String())
+	// What cgo made is read through such comments, so one that leaves its file is no pass: below the
+	// package clause or above it, on the whole module or one folder.
+	for where, text := range map[string]string{
+		"below": "package cg\n\nimport \"C\"\n\nimport \"os\"\n\n//line /elsewhere/x.go:1\nvar _ = os.Chown\n",
+		"above": "//line /elsewhere/y.go:1\npackage cg\n\nimport \"C\"\n\nimport \"os\"\n\nvar _ = os.Chown\n",
+	} {
+		dir = plant(t, map[string]string{"cg/a.go": text})
+		for _, pattern := range []string{"./...", "./cg"} {
+			out.Reset()
+			_, err := judge(t.Context(), module{dir, os.Environ(), []string{pattern}}, decisions(t), &out, &errs)
+			if err == nil || !strings.Contains(err.Error(), "//line") {
+				t.Errorf("a cgo file, %s the package clause, %s: %v, %q", where, pattern, err, out.String())
+			}
 		}
 	}
 }
@@ -294,5 +298,40 @@ func TestNoDriverAnswersForTheGoCommand(t *testing.T) {
 	}
 	if want := []string{"a.go os.Chown"}; !slices.Equal(rows(out.String()), want) {
 		t.Errorf("%q, want %q", rows(out.String()), want)
+	}
+}
+
+func TestAnImportedFolderIsLookedIn(t *testing.T) {
+	t.Parallel()
+	const chown = "\n\nimport \"os\"\n\nvar _ = os.Chown\n"
+	const never = "//go:build never\n\npackage "
+	dir := plant(t, map[string]string{
+		"a/a.go": "package a\n\nimport (\n\tgm \"plant/gm\"\n\thid \"plant/.hid\"\n\tlink \"plant/link\"\n)\n\n" +
+			"var _ = gm.F + hid.F + link.F\n",
+		".hid/p.go":       "package hid\n\nconst F = 1\n",
+		".hid/c.go":       "package hid\n\nimport \"C\"" + chown,
+		"_real/p.go":      "package link\n\nconst F = 1\n",
+		"_real/n.go":      never + "link\n",
+		"gm/p.go":         "package gm\n\nconst F = 1\n",
+		"gm/n.go":         never + "gm\n",
+		"gm/go.mod/x.txt": "a folder, not a file\n",
+		// The external test of t has the path plant/t_test, as this linked folder does.
+		"t/t.go":      "package t\n",
+		"t/t_test.go": "package t_test\n",
+		"_tt/p.go":    "package tt" + chown + "\nconst F = 1\n",
+		"u/u.go":      "package u\n\nimport tt \"plant/t_test\"\n\nvar _ = tt.F\n",
+	})
+	for link, to := range map[string]string{"link": "_real", "t_test": "_tt"} {
+		if err := os.Symlink(to, filepath.Join(dir, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out, errs bytes.Buffer
+	if _, err := judge(t.Context(), module{dir, os.Environ(), []string{"./..."}}, decisions(t), &out, &errs); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{".hid/c.go os.Chown", "gm/n.go unread", "link/n.go unread", "t_test/p.go os.Chown"}
+	if got := rows(out.String()); !slices.Equal(got, want) {
+		t.Errorf("%q, want %q\n%s", got, want, errs.String())
 	}
 }
