@@ -23,6 +23,8 @@ jobs:
           - { break: base, pkg: fall, test: TestCheckHoldsTheListToTheMergeBase }
           - { break: absent, pkg: fall, test: TestCheckRefusesAListItCannotHold }
           - { break: moves, pkg: fall, test: TestGitsNameStatusIsRead }
+          - { break: unread, pkg: fall, test: TestTheCountIsExact }
+          - { break: kept, pkg: fall, test: TestRewriteOnlyLowersUnlessADoorIsOpen }
           - { break: half, pkg: ".", test: TestRunRunsTheHalfItIsNamed }
     runs-on: ubuntu-latest
     timeout-minutes: 20

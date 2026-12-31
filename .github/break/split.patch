@@ -1,8 +1,8 @@
 diff --git a/internal/oscode/fall/fall.go b/internal/oscode/fall/fall.go
-index 6682a16..675b682 100644
+index cc33d78..ddf07a1 100644
 --- a/internal/oscode/fall/fall.go
 +++ b/internal/oscode/fall/fall.go
-@@ -203,7 +203,7 @@ func splitOff(f string, over map[string]int, lost counts) bool {
+@@ -204,7 +204,7 @@ func splitOff(f string, over map[string]int, lost counts) bool {
  	for _, from := range slices.Sorted(maps.Keys(lost)) {
  		covers := above(from, f)
  		for id, n := range over {

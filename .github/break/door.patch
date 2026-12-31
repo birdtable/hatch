@@ -1,8 +1,8 @@
 diff --git a/internal/oscode/fall/fall.go b/internal/oscode/fall/fall.go
-index 6682a16..9c0f50e 100644
+index cc33d78..5ba42a6 100644
 --- a/internal/oscode/fall/fall.go
 +++ b/internal/oscode/fall/fall.go
-@@ -119,7 +119,7 @@ type Door func(id string) (why string, open bool)
+@@ -120,7 +120,7 @@ type Door func(id string) (why string, open bool)
  
  func opened(id string, doors []Door) (string, bool) {
  	for _, d := range doors {

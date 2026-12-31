@@ -1,8 +1,8 @@
 diff --git a/internal/oscode/fall/fall.go b/internal/oscode/fall/fall.go
-index 6682a16..e6f129f 100644
+index cc33d78..c8ee162 100644
 --- a/internal/oscode/fall/fall.go
 +++ b/internal/oscode/fall/fall.go
-@@ -171,7 +171,7 @@ func overBy(now, base List, c Changes, doors []Door) counts {
+@@ -172,7 +172,7 @@ func overBy(now, base List, c Changes, doors []Door) counts {
  		if from, ok := c.Moved[k.File]; ok && was == 0 {
  			was = base[Key{from, k.ID}].Count
  		}
