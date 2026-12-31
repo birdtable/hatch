@@ -2,7 +2,6 @@ package hook
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -29,12 +28,11 @@ func builtinKeep() []string {
 // builtin is the push check hatch hook pre-push runs when its line gives no task: what it runs, and in how long.
 // A change to it reaches a library by a move of its pin.
 type builtin struct {
-	program func() (string, error)        // the running hatch
-	warm    []string                      // run first and outside the budget: it builds what a check would else build cold
-	checks  [][]string                    // runs of hatch, in order on each pushed tree, the first red ending the push
-	gofmt   []string                      // run after checks, its program looked for on PATH: it lists what gofmt would change
-	budget  time.Duration                 // the time the checks of one push may take together
-	since   func(time.Time) time.Duration // time.Since, which a test swaps
+	program func() (string, error) // the running hatch
+	warm    []string               // run first and outside the budget: it builds what a check would else build cold
+	checks  [][]string             // runs of hatch, in order on each pushed tree, the first red ending the push
+	gofmt   []string               // run after checks, its program looked for on PATH: it lists what gofmt would change
+	budget  time.Duration          // the time the checks of one push may take together
 }
 
 // The codes of a red gofmt step: a file listed or not parsed, and no gofmt to run.
@@ -53,7 +51,6 @@ func pushCheck() builtin {
 		checks:  [][]string{{"leak", "--names-list-env", namesVar}},
 		gofmt:   []string{"gofmt", "-l", "."},
 		budget:  time.Minute, // room for a busy computer: what ends at it hangs
-		since:   time.Since,
 	}
 }
 
@@ -107,31 +104,17 @@ func (h *hook) check(ctx context.Context, dir string, env []string) int {
 	for _, s := range steps {
 		bounded, cancel := context.WithTimeout(ctx, h.left)
 		start := time.Now()
-		h.cut = false
 		code := s.run(bounded)
 		cancel()
-		h.left -= h.b.since(start)
+		h.left -= time.Since(start)
 		if h.left <= 0 {
-			return refuse("%s", h.overrun(s.name, code))
+			return refuse("the push check ran past its %s at %s: time ran out, which is not a finding, so what it had left to check is unchecked. Push again when this computer has less to do", h.b.budget, s.name)
 		}
 		if code != exitDone {
 			return code
 		}
 	}
 	return exitDone
-}
-
-// overrun is what a push past its budget is told. Only a check the budget cut off is said to have found
-// nothing: one that ended by itself answered.
-func (h *hook) overrun(name string, code int) string {
-	past := fmt.Sprintf("the push check ran past its %s at %s", h.b.budget, name)
-	switch {
-	case h.cut:
-		return past + ": time ran out, which is not a finding, so what it had left to check is unchecked. Push again when this computer has less to do"
-	case code != exitDone:
-		return fmt.Sprintf("%s, which had ended with %d: what it said is above, and what came after it is unchecked", past, code)
-	}
-	return past + ": time ran out, so what came after it is unchecked. Push again when this computer has less to do"
 }
 
 // gofmt runs h.b.gofmt at dir with env. It is green only when gofmt is on env's PATH, ends with 0 and lists no
@@ -154,7 +137,6 @@ func (h *hook) gofmt(ctx context.Context, dir string, env []string) int {
 		MaxOutput: maxOutput,
 		Drain:     proc.DefaultDrain,
 	})
-	h.cut = errors.Is(err, context.DeadlineExceeded)
 	code, why := taskEnd(res, err)
 	if why != "" {
 		say("gofmt %s", why)

@@ -1,4 +1,0 @@
-kind: Added
-body: |-
-    `hatch oscode words` finds a system's path compared with text that holds `/`, within one function. A project can also name a type for paths kept with slashes, with a `convert` row in its words file: a conversion to it outside the type's own folder is red. A project whose code does the first is red until it is mended or listed.
-time: 2026-12-31T17:10:00Z

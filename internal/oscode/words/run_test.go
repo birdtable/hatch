@@ -73,22 +73,22 @@ func TestAHitIsRedUntilTheListHoldsItAndTheListOnlyFalls(t *testing.T) {
 func TestAProjectsNewRowMayBeListedAndAnOldOneMayNot(t *testing.T) {
 	t.Parallel()
 	dir := repo(t)
-	const row = "ours-oursctl | F | oursctl | first | - | a program of one system | a library that starts services\n"
+	const row = "ours-launchctl | F | launchctl | first | - | a program of one system | a library that starts services\n"
 	put(t, dir, "words.txt", "# ours\n")
-	put(t, dir, "p/b.go", "package p\n\nvar B = \"oursctl\"\n")
+	put(t, dir, "p/b.go", "package p\n\nvar B = \"launchctl\"\n")
 	put(t, dir, "list.tsv", "p/a.go\tpath-tmp\t1\tthere at the start\n")
 	commit(t, dir)
 	args := []string{"--words", "words.txt", "--list", "list.tsv"}
 	ran(t, dir, oscode.Green, args)
 
 	put(t, dir, "words.txt", row)
-	ran(t, dir, oscode.Red, args, "ours-oursctl")
+	ran(t, dir, oscode.Red, args, "ours-launchctl")
 	ran(t, dir, oscode.Green, append([]string{"--write", "more"}, args...))
 	commit(t, dir)
 
 	// The row is old now and takes no higher count, under its words file's old name too.
-	put(t, dir, "p/b.go", "package p\n\nvar B = \"oursctl\"\nvar C = \"oursctl\"\n")
-	put(t, dir, "list.tsv", "p/a.go\tpath-tmp\t1\tthere at the start\np/b.go\tours-oursctl\t2\tmore\n")
+	put(t, dir, "p/b.go", "package p\n\nvar B = \"launchctl\"\nvar C = \"launchctl\"\n")
+	put(t, dir, "list.tsv", "p/a.go\tpath-tmp\t1\tthere at the start\np/b.go\tours-launchctl\t2\tmore\n")
 	ran(t, dir, oscode.Red, args, "1 more than the merge base")
 	testgit.Out(t, dir, "mv", "words.txt", "rows.txt")
 	ran(t, dir, oscode.Red, []string{"--words", "rows.txt", "--list", "list.tsv"}, "1 more than the merge base")

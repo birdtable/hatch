@@ -1,5 +1,5 @@
 diff --git a/internal/oscode/words/run.go b/internal/oscode/words/run.go
-index 21b53a8..1bc757f 100644
+index 3e6aca3..427b225 100644
 --- a/internal/oscode/words/run.go
 +++ b/internal/oscode/words/run.go
 @@ -228,7 +228,7 @@ func (t tree) scan(table []word, files []string) result {

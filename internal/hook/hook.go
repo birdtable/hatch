@@ -347,7 +347,6 @@ type hook struct {
 	stdout, stderr io.Writer
 	b              builtin       // the built-in push check, when c.builtin
 	left           time.Duration // what is left of b.budget for this push
-	cut            bool          // the last run was ended by its context's deadline
 }
 
 // newHook finds git, the top of the work tree, the allowlisted environment and
@@ -815,7 +814,6 @@ func (h *hook) run(ctx context.Context, dir, program string, args, env []string)
 		MaxOutput: maxOutput,
 		Drain:     proc.DefaultDrain,
 	})
-	h.cut = errors.Is(err, context.DeadlineExceeded)
 	code, why := taskEnd(res, err)
 	if why != "" {
 		fmt.Fprintf(h.stderr, "hatch hook %s: the task %s\n", h.c.name, why)
