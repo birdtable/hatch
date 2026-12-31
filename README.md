@@ -77,6 +77,7 @@ The first command is a Go example test in this repository, so it runs on every c
 | `hatch age` | Refuses a Go module version younger than the window you set. |
 | `hatch tools` | Fetches the release programs you pin by sha256 and checks that each one in place is the pinned program. |
 | `hatch fuzz` | Finds every fuzz target and runs each one for a bounded time. |
+| `hatch oscode` | Finds code that knows one operating system, with a list of what is not yet mended that only falls. |
 | `hatch each` | Runs one command for each system you name, all together, with `GOOS` and `GOARCH` set. |
 | `hatch peak` | Runs a program and reports the memory peak of it and everything it starts. |
 | `hatch start` | Runs a built program several times and holds the best run to a limit. |
