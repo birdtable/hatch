@@ -1,0 +1,13 @@
+diff --git a/internal/hook/hook.go b/internal/hook/hook.go
+index 141d4d4..9e0177a 100644
+--- a/internal/hook/hook.go
++++ b/internal/hook/hook.go
+@@ -815,7 +815,7 @@ func (h *hook) run(ctx context.Context, dir, program string, args, env []string)
+ 		MaxOutput: maxOutput,
+ 		Drain:     proc.DefaultDrain,
+ 	})
+-	h.cut = errors.Is(err, context.DeadlineExceeded)
++	h.cut = errors.Is(err, context.Canceled)
+ 	code, why := taskEnd(res, err)
+ 	if why != "" {
+ 		fmt.Fprintf(h.stderr, "hatch hook %s: the task %s\n", h.c.name, why)

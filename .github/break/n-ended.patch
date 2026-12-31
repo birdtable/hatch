@@ -1,0 +1,13 @@
+diff --git a/internal/hook/builtin.go b/internal/hook/builtin.go
+index b984702..cc4e7e9 100644
+--- a/internal/hook/builtin.go
++++ b/internal/hook/builtin.go
+@@ -126,7 +126,7 @@ func (h *hook) check(ctx context.Context, dir string, env []string) int {
+ func (h *hook) overrun(name string, code int) string {
+ 	past := fmt.Sprintf("the push check ran past its %s at %s", h.b.budget, name)
+ 	switch {
+-	case h.cut:
++	case true:
+ 		return past + ": time ran out, which is not a finding, so what it had left to check is unchecked. Push again when this computer has less to do"
+ 	case code != exitDone:
+ 		return fmt.Sprintf("%s, which had ended with %d: what it said is above, and what came after it is unchecked", past, code)
