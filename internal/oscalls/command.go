@@ -31,6 +31,7 @@ type found struct {
 	open    map[string]string
 	version string
 	differ  int
+	census  *census.Census
 }
 
 // refusal is a line of stdout without its count.
@@ -60,7 +61,7 @@ func find(ctx context.Context, m module, ds map[string]decision, stderr io.Write
 	if err != nil {
 		return nil, err
 	}
-	f := &found{judged: map[string]bool{}, open: undecided(c, ds), version: version, differ: len(c.Differ)}
+	f := &found{judged: map[string]bool{}, open: undecided(c, ds), version: version, differ: len(c.Differ), census: c}
 	var met map[string]bool
 	f.counts, f.reported, met = refusals(r.uses, ds, f.open, version, stderr)
 	for _, file := range r.files {
@@ -79,6 +80,20 @@ func find(ctx context.Context, m module, ds map[string]decision, stderr io.Write
 		}
 	}
 	return f, nil
+}
+
+// unmet are those of bans that no use met and that are no name the census holds: each may be misspelt,
+// and then bans nothing.
+func (f *found) unmet(bans map[string]decision) []string {
+	return slices.DeleteFunc(stale(f.census, bans), func(name string) bool {
+		for k := range f.counts {
+			path, _ := census.Split(k.id)
+			if k.id == name || path+".*" == name {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // sum says the totals, refused being the uses that stand.

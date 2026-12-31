@@ -245,6 +245,18 @@ func TestAMovedProjectFileOpensNothing(t *testing.T) {
 	}
 }
 
+func TestABanThatNamesNothingIsSaid(t *testing.T) {
+	t.Parallel()
+	dir := committed(t, map[string]string{
+		"a.go":    "package a\n\nimport \"strings\"\n\nvar _ = strings.ToUpper\n",
+		"own.txt": "strings.ToUpper ban no\nstrings.ToUper ban no\n",
+	})
+	_, _, errs := run(t, Request{Dir: dir, Project: "own.txt"})
+	if !strings.Contains(errs, "bans strings.ToUper,") || strings.Contains(errs, "bans strings.ToUpper,") {
+		t.Errorf("a misspelt ban beside a met one:\n%s", errs)
+	}
+}
+
 func TestAProjectsBanStandsOverAnAllowAndAReport(t *testing.T) {
 	t.Parallel()
 	const uses = "package a\n\nimport \"os\"\n\nvar (\n\t_ = os.Hostname\n\t_ = os.Link\n)\n"
