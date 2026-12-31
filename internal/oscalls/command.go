@@ -87,7 +87,7 @@ func find(ctx context.Context, m module, ds map[string]decision, stderr io.Write
 // unmet are those of bans that no use met and that are no name the census holds: each may be misspelt,
 // and then bans nothing.
 func (f *found) unmet(bans map[string]decision) []string {
-	return slices.DeleteFunc(stale(f.census, bans), func(name string) bool {
+	return slices.DeleteFunc(stale(f.census, bans, ""), func(name string) bool {
 		for k := range f.counts {
 			path, _ := census.Split(k.id)
 			if k.id == name || path+".*" == name {
