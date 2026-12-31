@@ -115,7 +115,7 @@ var (
 )
 
 // shellWord is one word of a command: a template and a quoted text are whole, spaces and all.
-const shellWord = `(?:\$\((?:[^()\n]|\([^()\n]*\))*\)|\{\{.*?\}\}|"(?:\{\{.*?\}\}|[^"])*"|'[^']*'|\\.|[^\s"';&|()<>\\])+`
+const shellWord = `(?:\$\((?:[^()\n]|\([^()\n]*\))*\)|\{\{.*?\}\}|"(?:\{\{.*?\}\}|\\\n|[^"\n])*"|'[^'\n]*'|\\.|[^\s"';&|()<>\\])+`
 
 // outputHits is a hit for each program a Taskfile or a shell script builds under a name that gets no
 // .exe: the name has no ending of the system's, nor has what the variable it is was given. A folder is
@@ -166,7 +166,7 @@ func outputName(rest string) (string, bool) {
 		case put:
 			return w, true
 		}
-		if v, ok := strings.CutPrefix(strings.TrimPrefix(w, "-"), "-o="); ok {
+		if flag, v, ok := strings.Cut(w, "="); ok && (flag == "-o" || flag == "--o") {
 			return v, true
 		}
 		put = w == "-o" || w == "--o"
