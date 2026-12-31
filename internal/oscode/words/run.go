@@ -228,6 +228,7 @@ func (t tree) scan(table []word, files []string) result {
 			}
 			out.hits = append(out.hits, hits...)
 			out.notes = append(out.notes, notes...)
+			out.hits = append(out.hits, outputHits(table, rel, src)...)
 		}
 	}
 	hits, notes := scanGo(table, goFiles)

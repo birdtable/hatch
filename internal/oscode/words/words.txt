@@ -60,3 +60,6 @@ env-XDG | E | XDG_ | envs | - | variables Linux sets | a library that answers th
 end-exe | F | .exe | suffix | - | Windows's name for a program | a library that names a program for the system it runs on
 end-bat | F | .bat | suffix | - | a Windows script | a program that runs on every system
 end-cmd | F | .cmd | suffix | - | a Windows script | a program that runs on every system
+since v0.36.0
+test-home | code | HOME USERPROFILE | home | - | the person's home on Unix alone, so on Windows the test reads the home of whoever runs it | USERPROFILE set beside it
+build-exe | program | go build -o | output | - | a program with no .exe, which Windows does not start | {{exeExt}} or $(go env GOEXE) at the end of its name, or a folder ending in / for go to name it in

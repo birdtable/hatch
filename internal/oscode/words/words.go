@@ -123,6 +123,12 @@ func row(l, since string) (word, error) {
 	if f[4] != "-" {
 		w.home = strings.Split(f[4], ",")
 	}
+	if w.match == matchHome {
+		if len(strings.Fields(w.word)) != 2 {
+			return word{}, errors.New(`matches as home, whose word is "SET TWIN"`)
+		}
+		return w, nil
+	}
 	re, err := pattern(w.match, w.word)
 	w.re = re
 	return w, err
@@ -177,7 +183,7 @@ func pattern(match, text string) (*regexp.Regexp, error) {
 		return compile(text)
 	case matchFile, matchBuild:
 		return compile(`^(?:` + text + `)$`)
-	case matchImport, matchSelector, matchName, matchCompared, matchMode, matchOctal:
+	case matchImport, matchSelector, matchName, matchCompared, matchMode, matchOctal, matchOutput:
 		return nil, nil //nolint:nilnil // no pattern is the answer, not a missing one
 	}
 	return nil, fmt.Errorf("has %q, which is no way to match", match)
