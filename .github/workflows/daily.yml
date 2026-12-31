@@ -4,6 +4,8 @@
 # other jobs do nothing where main has not moved since the last green night.
 # The stress is task release, ten times at once on hosted Windows runners, the proof of a Windows-only intermittent
 # red in it: an extra-check of go-nightly with repeat 10. A red is kept as found, never rerun away.
+# go-ahead runs the test that every identifier differing by system is decided, under Go's newest release and under
+# its release candidate, every day, also where main has not moved: there it is Go that moves.
 # By hand, a test name in "run" is a flake hunt alone: that test, count times, on the one system os.
 name: daily
 on:
@@ -82,6 +84,76 @@ jobs:
       count: ${{ inputs.count }}
       systems: ${{ format('["{0}"]', inputs.os) }}
       fetch-depth: 0
+  # A red here makes the whole run red, and tree-proof takes only a green run as proof; the release takes its proof
+  # from labelled runs alone (proof-sources: label), so where that changes, a new Go would hold a release back.
+  # It stays out of nightly-verdict: a new Go takes nothing from the proof of this tree.
+  go-ahead:
+    if: ${{ !inputs.run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: birdtable/ci/actions/setup-go-lib@main
+      # go.dev lists every release, the newest first: what stands above the newest stable one is the candidate. The
+      # text is data: it is used only in the form of a Go version.
+      - name: which Go
+        id: go
+        shell: bash
+        run: |
+          list=$(curl -fsSL --retry 3 --max-time 60 'https://go.dev/dl/?mode=json&include=all')
+          newest=$(jq -r 'map(select(.stable))[0].version' <<<"$list")
+          first=$(jq -r '.[0].version' <<<"$list")
+          release='^go[0-9]+\.[0-9]+(\.[0-9]+)?$'
+          candidate='^go[0-9]+\.[0-9]+(\.[0-9]+)?rc[0-9]+$'
+          beta='^go[0-9]+\.[0-9]+(\.[0-9]+)?beta[0-9]+$'
+          if ! [[ $newest =~ $release ]]; then
+            echo "::error title=go-ahead::go.dev's newest stable release does not read as a Go version"
+            exit 1
+          fi
+          ahead=
+          if [[ $first =~ $candidate ]]; then
+            ahead=$first
+          elif [[ $first =~ $release || $first =~ $beta ]]; then
+            echo "go-ahead: no release candidate newer than $newest" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error title=go-ahead::go.dev's first entry does not read as a Go version"
+            exit 1
+          fi
+          {
+            echo "newest=$newest"
+            echo "candidate=$ahead"
+          } >>"$GITHUB_OUTPUT"
+      # GOTOOLCHAIN fetches that Go and checks it against Go's checksum database; go.mod is not written. A -run
+      # pattern that matches nothing is green, so green needs the test's own pass line.
+      - name: every differing identifier is decided
+        shell: bash
+        env:
+          NEWEST: ${{ steps.go.outputs.newest }}
+          CANDIDATE: ${{ steps.go.outputs.candidate }}
+        run: |
+          test=TestEveryDifferingIdentifierIsDecided
+          failed=0
+          for version in "$NEWEST" ${CANDIDATE:+"$CANDIDATE"}; do
+            log=$RUNNER_TEMP/$version.log
+            ran=0
+            GOTOOLCHAIN=$version go test -v -count=1 -run "^$test\$" ./internal/oscalls >"$log" 2>&1 || ran=$?
+            echo "::group::$version"
+            cat "$log"
+            echo "::endgroup::"
+            if [ "$ran" = 0 ] && grep -q -- "^--- PASS: $test " "$log"; then
+              echo "go-ahead: $version green" | tee -a "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            failed=1
+            names=$(grep -oE '[^ ]+ differs by system' "$log" | cut -d' ' -f1 | paste -sd' ' - || true)
+            echo "go-ahead: $version red, with no decision: ${names:-none named, see the log}" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "::error title=go-ahead::$test is not green under $version"
+          done
+          exit "$failed"
   nightly-verdict:
     if: always() && !inputs.run
     needs: nightly
@@ -93,7 +165,7 @@ jobs:
           proof: true
   report:
     if: always() && !inputs.run
-    needs: nightly
+    needs: [nightly, go-ahead]
     runs-on: ubuntu-latest
     permissions:
       issues: write
@@ -101,6 +173,10 @@ jobs:
     steps:
       - uses: birdtable/ci/actions/nightly-report@main
         with:
-          result: ${{ needs.nightly.result }}
+          # One result a night: red when either job is, and a go-ahead that did not end green is never read as green.
+          result: >-
+            ${{ (needs.nightly.result == 'failure' || needs.go-ahead.result == 'failure') && 'failure'
+            || needs.go-ahead.result != 'success' && needs.go-ahead.result
+            || needs.nightly.result }}
           moved: ${{ needs.nightly.outputs.moved }}
           vuln: ${{ needs.nightly.outputs.vuln }}
