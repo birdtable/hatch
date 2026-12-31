@@ -23,8 +23,8 @@ func TestASystemsPathBesideASlashIsAHit(t *testing.T) {
 		"turned first":     {"p := filepath.ToSlash(filepath.Join(a, a))\n_ = p == \"x/y\"", nil},
 		"turned after":     {"p := filepath.Join(a, a)\np = filepath.ToSlash(p)\n_ = p == \"x/y\"", nil},
 		"the text turned":  {"p := filepath.Join(a, a)\n_ = p == filepath.FromSlash(\"x/y\")", nil},
-		"turned by hand":   {"p := t.TempDir()\\n_ = strings.ReplaceAll(p, \"x\\\\\", \"/\")", nil},
-		"before it is one": {"p := a\\n_ = strings.HasPrefix(p, \"~/\")\\np = filepath.Join(a, p)", nil},
+		"turned by hand":   {"p := t.TempDir()\n_ = strings.ReplaceAll(p, \"x\\\\\", \"/\")", nil},
+		"before it is one": {"p := a\n_ = strings.HasPrefix(p, \"~/\")\np = filepath.Join(a, p)", nil},
 		"no slash":         {"p := filepath.Join(a, a)\n_ = p == \"x\"", nil},
 		"a conversion":     {"_ = model.Root(a)", []int{4}},
 	} {
