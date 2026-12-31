@@ -33,6 +33,8 @@ type use struct {
 // reading is what the types of a module's files said, over every system.
 type reading struct {
 	uses []use
+	// files are the Go files a load held, from the repository's root.
+	files []string
 	// unread are the Go files of the module that no load held, from the repository's root. When the
 	// patterns are not the whole module, only those in a folder a load read.
 	unread []string
@@ -47,23 +49,24 @@ const loadMode = packages.NeedName | packages.NeedFiles | packages.NeedSyntax | 
 // with no file for one system is no error: the other systems' loads, or the unread files, answer for it.
 // On the whole module, a package of it that only an import reaches, as one in testdata, is read too.
 //
-// A file those loads leave unread and a build with cgo holds is read by one more load, with cgo on,
+// Where tags are given and a file is left unread, each system is loaded once more with them, which
+// only adds. A file those loads leave unread and a build with cgo holds is read by one more load, with cgo on,
 // for the machine's own system: Linux in CI. That load needs a C compiler. When it fails on the whole
 // module that is an error; on part of it the files stay unread, unless a //line comment moved a use,
 // which is an error on any run.
-func read(ctx context.Context, dir string, environ []string, ports []census.Port, patterns []string) (*reading, error) {
-	root, err := filepath.Abs(dir)
-	if err == nil {
-		root, err = filepath.EvalSymlinks(root)
-	}
+func read(ctx context.Context, dir string, environ []string, ports []census.Port, patterns, tags []string) (*reading, error) {
+	root, err := resolved(dir)
 	if err != nil {
-		return nil, fmt.Errorf("the module's folder %s: %w", dir, err)
+		return nil, err
 	}
 	l := &loader{root: root, environ: environ, seen: map[use]map[int]bool{}, built: map[string]bool{}, excluded: map[string]bool{}, whole: wholeModule(patterns)}
 	for _, port := range ports {
 		if err := l.load(ctx, port, patterns); err != nil {
 			return nil, err
 		}
+	}
+	if err := l.withTags(ctx, ports, patterns, tags); err != nil {
+		return nil, err
 	}
 	if err := l.withCgo(ctx); err != nil {
 		return nil, err
@@ -74,6 +77,18 @@ func read(ctx context.Context, dir string, environ []string, ports []census.Port
 // errMoved is a //line comment taking a use out of the file cgo made it of.
 var errMoved = errors.New("a //line comment moves a use")
 
+// resolved is the module's folder as git names it: absolute, with no link in it.
+func resolved(dir string) (string, error) {
+	out, err := filepath.Abs(dir)
+	if err == nil {
+		out, err = filepath.EvalSymlinks(out)
+	}
+	if err != nil {
+		return "", fmt.Errorf("the module's folder %s: %w", dir, err)
+	}
+	return out, nil
+}
+
 // loader loads the packages of the module at root and gathers what their types say.
 type loader struct {
 	root    string
@@ -81,15 +96,43 @@ type loader struct {
 	// seen holds the offsets each use stands at.
 	seen  map[use]map[int]bool
 	built map[string]bool
+	// tags are the project's own build tags, once a load has needed them.
+	tags []string
 	// excluded are the folders, from root, that a load was asked for and had no file of for its system.
 	excluded map[string]bool
 	// whole says that the patterns are the whole module.
 	whole bool
 }
 
+// withTags loads each port again with tags, when a file is still unread.
+func (l *loader) withTags(ctx context.Context, ports []census.Port, patterns, tags []string) error {
+	if len(tags) == 0 {
+		return nil
+	}
+	left, err := unread(l.root, l.built, l.excluded, wholeModule(patterns))
+	if err != nil || len(left) == 0 {
+		return err
+	}
+	l.tags = tags
+	for _, port := range ports {
+		if err := l.load(ctx, port, patterns); err != nil {
+			return fmt.Errorf("with the tags %s: %w", strings.Join(tags, ","), err)
+		}
+	}
+	return nil
+}
+
+// flags are the go tool's build flags of a load.
+func (l *loader) flags() []string {
+	if len(l.tags) == 0 {
+		return nil
+	}
+	return []string{"-tags=" + strings.Join(l.tags, ",")}
+}
+
 func (l *loader) load(ctx context.Context, port census.Port, patterns []string, env ...string) error {
 	conf := packages.Config{
-		Context: ctx, Dir: l.root, Mode: loadMode, Tests: true,
+		Context: ctx, Dir: l.root, Mode: loadMode, Tests: true, BuildFlags: l.flags(),
 		// GOPACKAGESDRIVER=off: no program on PATH answers in place of the go command.
 		Env: slices.Concat(l.environ, []string{"GOTOOLCHAIN=local", "GOPACKAGESDRIVER=off"}, census.ListEnv(port), env),
 	}
@@ -185,7 +228,7 @@ func (l *loader) withCgo(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	folders, err := cgoFolders(l.root, left)
+	folders, err := cgoFolders(l.root, left, l.tags)
 	if err != nil || len(folders) == 0 {
 		return err
 	}
@@ -217,6 +260,9 @@ func (l *loader) reading(patterns []string) (*reading, error) {
 			out.uses = append(out.uses, u)
 		}
 	}
+	for f := range l.built {
+		out.files = append(out.files, path.Join(prefix, f))
+	}
 	for _, f := range left {
 		out.unread = append(out.unread, path.Join(prefix, f))
 	}
@@ -228,9 +274,10 @@ func wholeModule(patterns []string) bool { return slices.Equal(patterns, []strin
 
 // cgoFolders are the folders, as patterns, of the files of left that a build with cgo on holds on
 // this machine's system.
-func cgoFolders(root string, left []string) ([]string, error) {
+func cgoFolders(root string, left, tags []string) ([]string, error) {
 	with := build.Default
 	with.CgoEnabled = true
+	with.BuildTags = tags
 	var out []string
 	for _, f := range left {
 		folder, name := path.Split(f)
