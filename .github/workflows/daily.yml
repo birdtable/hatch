@@ -89,71 +89,20 @@ jobs:
   # It stays out of nightly-verdict: a new Go takes nothing from the proof of this tree.
   go-ahead:
     if: ${{ !inputs.run }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        go: [newest, candidate]
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: birdtable/ci/actions/setup-go-lib@main
-      # go.dev lists every release, the newest first: what stands above the newest stable one is the candidate. The
-      # text is data: it is used only in the form of a Go version.
-      - name: which Go
-        id: go
-        shell: bash
-        run: |
-          list=$(curl -fsSL --retry 3 --max-time 60 'https://go.dev/dl/?mode=json&include=all')
-          newest=$(jq -r 'map(select(.stable))[0].version' <<<"$list")
-          first=$(jq -r '.[0].version' <<<"$list")
-          release='^go[0-9]+\.[0-9]+(\.[0-9]+)?$'
-          candidate='^go[0-9]+\.[0-9]+(\.[0-9]+)?rc[0-9]+$'
-          beta='^go[0-9]+\.[0-9]+(\.[0-9]+)?beta[0-9]+$'
-          if ! [[ $newest =~ $release ]]; then
-            echo "::error title=go-ahead::go.dev's newest stable release does not read as a Go version"
-            exit 1
-          fi
-          ahead=
-          if [[ $first =~ $candidate ]]; then
-            ahead=$first
-          elif [[ $first =~ $release || $first =~ $beta ]]; then
-            echo "go-ahead: no release candidate newer than $newest" | tee -a "$GITHUB_STEP_SUMMARY"
-          else
-            echo "::error title=go-ahead::go.dev's first entry does not read as a Go version"
-            exit 1
-          fi
-          {
-            echo "newest=$newest"
-            echo "candidate=$ahead"
-          } >>"$GITHUB_OUTPUT"
-      # GOTOOLCHAIN fetches that Go and checks it against Go's checksum database; go.mod is not written. A -run
-      # pattern that matches nothing is green, so green needs the test's own pass line.
-      - name: every differing identifier is decided
-        shell: bash
-        env:
-          NEWEST: ${{ steps.go.outputs.newest }}
-          CANDIDATE: ${{ steps.go.outputs.candidate }}
-        run: |
-          test=TestEveryDifferingIdentifierIsDecided
-          failed=0
-          for version in "$NEWEST" ${CANDIDATE:+"$CANDIDATE"}; do
-            log=$RUNNER_TEMP/$version.log
-            ran=0
-            GOTOOLCHAIN=$version go test -v -count=1 -run "^$test\$" ./internal/oscalls >"$log" 2>&1 || ran=$?
-            echo "::group::$version"
-            cat "$log"
-            echo "::endgroup::"
-            if [ "$ran" = 0 ] && grep -q -- "^--- PASS: $test " "$log"; then
-              echo "go-ahead: $version green" | tee -a "$GITHUB_STEP_SUMMARY"
-              continue
-            fi
-            failed=1
-            names=$(grep -oE '[^ ]+ differs by system' "$log" | cut -d' ' -f1 | paste -sd' ' - || true)
-            echo "go-ahead: $version red, with no decision: ${names:-none named, see the log}" | tee -a "$GITHUB_STEP_SUMMARY"
-            echo "::error title=go-ahead::$test is not green under $version"
-          done
-          exit "$failed"
+    uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@main
+    with:
+      test: ^TestEveryDifferingIdentifierIsDecided$
+      packages: ./internal/oscalls
+      count: '1'
+      # Red where the package has no passing test: a -run pattern that matches nothing is green in Go.
+      every-package: true
+      prepare: .github/ci/go-${{ matrix.go }}.sh
   nightly-verdict:
     if: always() && !inputs.run
     needs: nightly
