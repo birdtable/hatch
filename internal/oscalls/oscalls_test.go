@@ -204,3 +204,27 @@ func TestParseRefuses(t *testing.T) {
 		}
 	}
 }
+
+// A run on named folders reads one whose files are all of one system, or all of cgo, and names one
+// no load can build.
+func TestAPartialRunOfAOneSystemFolder(t *testing.T) {
+	t.Parallel()
+	const use = "package a\n\nimport \"os\"\n\nvar _ = os.Chmod\n"
+	dir := plant(t, map[string]string{
+		"win/a_windows.go": use,
+		"cg/a.go":          "//go:build cgo\n\npackage a\n\nimport \"C\"\n\nimport \"os\"\n\nvar _ = os.Chmod\n",
+		"none/a.go":        "//go:build never\n\n" + use,
+	})
+	for folder, want := range map[string]string{
+		"win": "win/a_windows.go os.Chmod", "cg": "cg/a.go os.Chmod", "none": "none/a.go unread",
+	} {
+		var out, errs bytes.Buffer
+		if _, err := judge(t.Context(), module{dir: dir, environ: os.Environ(), patterns: []string{"./" + folder}}, decisions(t), &out, &errs); err != nil {
+			t.Errorf("%s: %v", folder, err)
+			continue
+		}
+		if got := rows(out.String()); !slices.Equal(got, []string{want}) {
+			t.Errorf("%s: %q, want %q\n%s", folder, got, want, errs.String())
+		}
+	}
+}
