@@ -67,7 +67,9 @@ type temps struct {
 	seen  map[*yaml.Node]bool // the env: keys that have given their hit
 	// given is, for a script, the hits each of its lines has given.
 	given  map[*yaml.Node]map[int]int
-	walked int // the pairs and merged mappings read in this file
+	walked int             // the pairs and merged mappings read in this file
+	known  map[string]bool // the listed commands and the declared tools
+	parted map[int]bool    // the lines a template's else parts
 }
 
 func (t *temps) add(line int) {
@@ -153,6 +155,7 @@ func (t *temps) script(src string, off int, beside map[string]bool) error {
 	if err != nil {
 		return fmt.Errorf("%s: the script at line %d does not parse: %w", t.rel, off+1, err)
 	}
+	t.commandWords(f, off)
 	shell := map[string]bool{} // set for the whole script
 	maps.Copy(shell, beside)
 	var sets []setting
@@ -312,8 +315,14 @@ func (t *temps) block(n *yaml.Node, beside map[string]bool) error {
 	if n.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
 		off = n.Line // the text starts below its mark
 	}
+	line := off
+	for text := range strings.Lines(n.Value) {
+		if line++; otherwise.MatchString(text) {
+			t.parted[line] = true
+		}
+	}
 	src := control.ReplaceAllString(otherwise.ReplaceAllString(n.Value, " ; "), " ")
-	return t.once(n, func() error { return t.script(templated.ReplaceAllString(src, "x"), off, beside) })
+	return t.once(n, func() error { return t.script(templated.ReplaceAllString(src, templateWord), off, beside) })
 }
 
 // steps reads the steps of a job or of a composite action. shell is their default, on their runner.
@@ -414,9 +423,13 @@ func (t *temps) taskfile(root *yaml.Node) error {
 	return nil
 }
 
-// scanTemps reads a script, a Taskfile or a workflow for TMPDIR set alone.
-func scanTemps(rel string, src []byte) ([]hit, []string, error) {
-	t := &temps{rel: rel, seen: map[*yaml.Node]bool{}, given: map[*yaml.Node]map[int]int{}}
+// scanTemps reads a script, a Taskfile or a workflow for TMPDIR set alone and for commands that not
+// every image has. tools are those the project declares.
+func scanTemps(rel string, src []byte, tools ...string) ([]hit, []string, error) {
+	t := &temps{rel: rel, seen: map[*yaml.Node]bool{}, given: map[*yaml.Node]map[int]int{}, known: map[string]bool{}, parted: map[int]bool{}}
+	for _, c := range slices.Concat(commands(), tools) {
+		t.known[c] = true
+	}
 	workflow, taskfile := isWorkflow(rel), isTaskfile(rel)
 	if !workflow && !taskfile {
 		if !isShell(rel, src) {

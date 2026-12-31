@@ -176,3 +176,18 @@ func TestAFileThatDoesNotParseIsRed(t *testing.T) {
 	commit(t, dir)
 	ran(t, dir, oscode.Red, []string{"q/bad.go"}, "q/bad.go does not parse")
 }
+
+func TestADeclaredToolPassesAndADeadLineDoesNot(t *testing.T) {
+	t.Parallel()
+	dir := repo(t)
+	put(t, dir, "p/a.go", "package p\n") // the fixture's own hit is not this test's
+	put(t, dir, "x.sh", "cygpath -u a\n")
+	put(t, dir, "w.txt", "tool | cygpath | the Windows script calls it\n")
+	commit(t, dir)
+	out := ran(t, dir, 0, []string{"--words", "w.txt"})
+	if strings.Contains(out, "script-tool") {
+		t.Error(out)
+	}
+	put(t, dir, "w.txt", "tool | cygpath | used\ntool | echo | listed\ntool | go | pinned\ntool | nothing | dead\n")
+	ran(t, dir, 1, []string{"--words", "w.txt"}, "tool echo is on every one", "tool go is Go's", "tool nothing: no script")
+}
