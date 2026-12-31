@@ -1,0 +1,94 @@
+# A trial, never merged: three ways for hatch oscode calls to load a module, each with an empty build
+# cache and its modules already downloaded, on one public module and on hatch itself.
+name: calls-load-trial
+on:
+  push:
+    branches: [calls-load-trial]
+permissions:
+  contents: read
+env:
+  GOTOOLCHAIN: local
+jobs:
+  measure:
+    name: ${{ matrix.form }} ${{ matrix.run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        form: [main, deps, drop]
+        run: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.form == 'main' && '5c8f0b4f0a9b539d80d37a0cfe767f878764dd9c' || github.sha }}
+          path: hatch
+          fetch-depth: 0
+      # hatch as the tree read is one and the same for every form
+      - uses: actions/checkout@v4
+        with:
+          ref: 5c8f0b4f0a9b539d80d37a0cfe767f878764dd9c
+          path: subject
+      - uses: actions/checkout@v4
+        with:
+          repository: birdtable/gragas
+          ref: e1de9ef90a55102a2b3c8bd0965fadc6775939a1
+          path: gragas
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.27.5
+          cache: false
+      - name: build the check and download the modules
+        run: |
+          flags=
+          if [ "${{ matrix.form }}" != main ]; then
+            flags="-X github.com/birdtable/hatch/internal/oscalls.loadForm=${{ matrix.form }}"
+          fi
+          go -C hatch build -ldflags "$flags" -o "$RUNNER_TEMP/check" ./cmd/hatch
+          go -C subject mod download
+          go -C gragas mod download
+      - name: measure
+        run: |
+          out="$GITHUB_WORKSPACE/out"
+          mkdir -p "$out"
+          used() { awk '/^MemTotal/ {t=$2} /^MemAvailable/ {a=$2} END {print int((t-a)/1024)}' /proc/meminfo; }
+          run() {
+            tree=$1
+            shift
+            export GOCACHE="$RUNNER_TEMP/cold-$tree"
+            before=$(used)
+            : > "$RUNNER_TEMP/samples"
+            (while true; do used >> "$RUNNER_TEMP/samples"; sleep 0.2; done) &
+            sampler=$!
+            status=0
+            (cd "$tree" && /usr/bin/time -v -o "$out/$tree.time" "$RUNNER_TEMP/check" oscode calls "$@") > "$out/$tree.stdout" 2> "$out/$tree.stderr" || status=$?
+            kill "$sampler"
+            echo "$status" > "$out/$tree.exit"
+            peak=$(sort -n "$RUNNER_TEMP/samples" | tail -1)
+            echo "RESULT ${{ matrix.form }} ${{ matrix.run }} $tree exit=$status seconds=$(awk '/Elapsed/ {print $NF}' "$out/$tree.time") largest_process_MB=$(awk '/Maximum resident/ {print int($NF/1024)}' "$out/$tree.time") machine_peak_MB=$((peak - before)) lines=$(wc -l < "$out/$tree.stdout")"
+          }
+          run gragas -project gate/oscode-project.txt -list gate/oscode-calls.txt
+          run subject
+          # every use, with no list to spare one: what the forms are compared on
+          status=0
+          (cd gragas && "$RUNNER_TEMP/check" oscode calls) > "$out/gragas-all.stdout" 2> "$out/gragas-all.stderr" || status=$?
+          echo "$status" > "$out/gragas-all.exit"
+          rm "$out"/*.time
+      - uses: actions/upload-artifact@v4
+        with:
+          name: out-${{ matrix.form }}-${{ matrix.run }}
+          path: out
+  compare:
+    needs: measure
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+      - name: every output is main's
+        run: |
+          for d in out-*; do
+            for f in out-main-1/*; do
+              cmp "$f" "$d/${f#out-main-1/}"
+            done
+          done
+          echo SAME
