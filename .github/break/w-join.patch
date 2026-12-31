@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/gofile.go b/internal/oscode/words/gofile.go
+index 5a93b0d..6cc7f47 100644
+--- a/internal/oscode/words/gofile.go
++++ b/internal/oscode/words/gofile.go
+@@ -244,7 +244,7 @@ func (r *reader) binary(x *ast.BinaryExpr) bool {
+ 		}
+ 	case token.ADD:
+ 		var named []string
+-		if v, ok := r.fold(x, 0, &named); ok {
++		if v, ok := r.fold(x, 0, &named); ok && len(named) < 0 {
+ 			r.text(v, x, named)
+ 			return false
+ 		}

@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/words.go b/internal/oscode/words/words.go
+index bbe3a2c..a380169 100644
+--- a/internal/oscode/words/words.go
++++ b/internal/oscode/words/words.go
+@@ -119,7 +119,7 @@ func pattern(match, text string) (*regexp.Regexp, error) {
+ 		return compile(`(?i)^` + q + `(\.exe)?($|\s)`)
+ 	case "env", "env-any", "envs":
+ 		if match == "env-any" {
+-			fold = `(?i)`
++			fold = ``
+ 		}
+ 		if match == "envs" {
+ 			name = q + `[A-Z_]*`

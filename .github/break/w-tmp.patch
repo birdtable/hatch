@@ -1,5 +1,5 @@
 diff --git a/internal/oscode/words/shell.go b/internal/oscode/words/shell.go
-index dbc9a7b..72dbbf0 100644
+index 99ce4e4..908d7f2 100644
 --- a/internal/oscode/words/shell.go
 +++ b/internal/oscode/words/shell.go
 @@ -70,7 +70,7 @@ func (t *temps) add(line int) {

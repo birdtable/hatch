@@ -1,8 +1,8 @@
 diff --git a/internal/oscode/words/gofile.go b/internal/oscode/words/gofile.go
-index 1feedc5..cb1820c 100644
+index 5a93b0d..b5e4061 100644
 --- a/internal/oscode/words/gofile.go
 +++ b/internal/oscode/words/gofile.go
-@@ -267,7 +267,7 @@ func (r *reader) literal(x *ast.BasicLit) {
+@@ -278,7 +278,7 @@ func (r *reader) text(v string, n ast.Node, named []string) {
  // program wrote, as a shell's word or git's +++ line.
  func (r *reader) devNull(e ast.Expr) {
  	if lit, ok := e.(*ast.BasicLit); ok && lit.Kind == token.STRING {

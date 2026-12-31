@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/gofile.go b/internal/oscode/words/gofile.go
+index 5a93b0d..43e8ce5 100644
+--- a/internal/oscode/words/gofile.go
++++ b/internal/oscode/words/gofile.go
+@@ -309,7 +309,7 @@ const deepest = 16
+ // declares, a parenthesised one, or a + of such. The value of each constant it goes through is added
+ // to named. A constant of another package is not followed.
+ func (r *reader) fold(e ast.Expr, depth int, named *[]string) (string, bool) {
+-	if depth > deepest {
++	if depth > 1<<30 {
+ 		return "", false
+ 	}
+ 	switch x := e.(type) {

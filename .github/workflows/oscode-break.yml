@@ -45,6 +45,8 @@ jobs:
           - { break: clean, pkg: fall, test: TestCheckRefusesAListItCannotHold }
           - { break: movedsplit, pkg: fall, test: TestTheListOnlyFalls }
           - { break: doors, pkg: fall, test: TestCheckHoldsTheListToTheMergeBase }
+          - { break: half, pkg: ".", test: TestRunRunsTheHalfItIsNamed }
+          - { break: folder, pkg: fall, test: TestTheListOnlyFalls }
           - { break: w-import, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
           - { break: w-mode, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
           - { break: w-octal, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
@@ -66,8 +68,11 @@ jobs:
           - { break: w-parse, pkg: words, test: TestAFileThatDoesNotParseIsRed }
           - { break: w-unlisted, pkg: words, test: TestAHitIsRedUntilTheListHoldsItAndTheListOnlyFalls }
           - { break: w-at, pkg: words, test: TestAWordsFileGitCannotReadOpensNothing }
+          - { break: w-join, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
+          - { break: w-once, pkg: words, test: TestAJoinedConstantsWordIsCountedOnce }
+          - { break: w-deep, pkg: words, test: TestAJoinedConstantsWordIsCountedOnce }
+          - { break: w-anycase, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
           - { break: w-own, pkg: words, test: TestAProjectsNewRowMayBeListedAndAnOldOneMayNot }
-          - { break: half, pkg: ".", test: TestRunRunsTheHalfItIsNamed }
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
