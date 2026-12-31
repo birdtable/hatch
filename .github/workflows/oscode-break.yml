@@ -6,6 +6,22 @@ on:
 permissions:
   contents: read
 jobs:
+  whole:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: the tests as they are
+        run: |
+          go test -count=1 -timeout 15m ./internal/oscode/... ./cmd/... > out.txt 2>&1 || bad=1
+          grep -E '^ *--- FAIL|^(ok|FAIL)|_test\.go:[0-9]+:|^#|\.go:[0-9]+:[0-9]+:|^panic' out.txt | cut -c1-300 | head -200
+          test -z "$bad"
   break:
     strategy:
       fail-fast: false
