@@ -74,7 +74,7 @@ linters:
         # cli.config.7: flag parsing lives in cmd/ and the command packages only.
         cli-flags:
           # slot cli-flags begin
-          files: ["$all", "!**/cmd/**", "!**/internal/oscode/**"]
+          files: ["$all", "!**/cmd/**", "!**/internal/oscode/words/**"]
           # per-project: also "!**/<command package>/**"
           # slot cli-flags end
           deny:

@@ -276,7 +276,7 @@ func (t tree) ownDoor(ctx context.Context, file, base string, own []word) (fall.
 		return nil, fmt.Errorf("no merge base of %s and HEAD to hold the list to (fetch it, or give --base): %w", base, err)
 	}
 	var was []word
-	text, there, err := fall.At(ctx, t.git, t.root, mb, file)
+	text, there, err := fall.Held(ctx, t.git, t.root, mb, file)
 	if err != nil {
 		return nil, fmt.Errorf("the words file: %w", err)
 	}

@@ -84,6 +84,14 @@ func TestAProjectsNewRowMayBeListedAndAnOldOneMayNot(t *testing.T) {
 	put(t, dir, "words.txt", row)
 	ran(t, dir, oscode.Red, args, "ours-launchctl")
 	ran(t, dir, oscode.Green, append([]string{"--write", "more"}, args...))
+	commit(t, dir)
+
+	// The row is old now and takes no higher count, under its words file's old name too.
+	put(t, dir, "p/b.go", "package p\n\nvar B = \"launchctl\"\nvar C = \"launchctl\"\n")
+	put(t, dir, "list.tsv", "p/a.go\tpath-tmp\t1\tthere at the start\np/b.go\tours-launchctl\t2\tmore\n")
+	ran(t, dir, oscode.Red, args, "1 more than the merge base")
+	testgit.Out(t, dir, "mv", "words.txt", "rows.txt")
+	ran(t, dir, oscode.Red, []string{"--words", "rows.txt", "--list", "list.tsv"}, "1 more than the merge base")
 }
 
 // A words file git cannot read at the merge base opens the list for no row.

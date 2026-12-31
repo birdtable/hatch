@@ -45,7 +45,8 @@ type word struct {
 func (w word) texts() bool { return w.re != nil && w.match != matchFile && w.match != matchBuild }
 
 // holds is whether v holds what the row's pattern asks for. An unescaped row passes over a value
-// that is an escape spelled out, such as a\tb or \\x1b, which is no path.
+// that is an escape spelled out, such as a\tb or \\x1b, which is no path. A value that starts with
+// two backslashes and has more further on is a share, whatever its letters.
 func (w word) holds(v string) bool {
 	return w.re.MatchString(v) && (w.match != matchPath || !escapes(v))
 }
@@ -63,7 +64,11 @@ func escapes(v string) bool {
 	if suffixed.MatchString(v) {
 		return false
 	}
-	for _, at := range backslashes.FindAllStringIndex(v, -1) {
+	runs := backslashes.FindAllStringIndex(v, -1)
+	if len(runs) > 1 && strings.HasPrefix(v, `\\`) {
+		return false
+	}
+	for _, at := range runs {
 		if !escape.MatchString(v[at[1]:]) {
 			return false
 		}
@@ -76,30 +81,25 @@ func escapes(v string) bool {
 func table(texts ...[]byte) ([]word, error) {
 	var out []word
 	seen := map[string]bool{}
-	for _, text := range texts {
+	for i, text := range texts {
 		since := ""
 		err := lines(text, func(l string) error {
 			if v, ok := strings.CutPrefix(l, sinceLine); ok {
+				// A project's row under a release of hatch would be open at every move of the pin.
+				if i > 0 {
+					return errors.New("is a since line, which a project's file does not have")
+				}
 				since = v
 				return nil
 			}
-			f := strings.Split(l, " | ")
-			if len(f) != 7 || slices.Contains(f, "") {
-				return errors.New(`is not "id | kind | word | match | home | why | instead"`)
-			}
-			w := word{id: f[0], kind: f[1], word: f[2], match: f[3], why: f[5], use: f[6], since: since}
-			if f[4] != "-" {
-				w.home = strings.Split(f[4], ",")
+			w, err := row(l, since)
+			if err != nil {
+				return err
 			}
 			if seen[w.id] {
 				return errors.New("gives an id a second time")
 			}
 			seen[w.id] = true
-			re, err := pattern(w.match, w.word)
-			if err != nil {
-				return err
-			}
-			w.re = re
 			out = append(out, w)
 			return nil
 		})
@@ -108,6 +108,21 @@ func table(texts ...[]byte) ([]word, error) {
 		}
 	}
 	return out, nil
+}
+
+// row reads one row of a table, under the release its since line names.
+func row(l, since string) (word, error) {
+	f := strings.Split(l, " | ")
+	if len(f) != 7 || slices.Contains(f, "") {
+		return word{}, errors.New(`is not "id | kind | word | match | home | why | instead"`)
+	}
+	w := word{id: f[0], kind: f[1], word: f[2], match: f[3], why: f[5], use: f[6], since: since}
+	if f[4] != "-" {
+		w.home = strings.Split(f[4], ",")
+	}
+	re, err := pattern(w.match, w.word)
+	w.re = re
+	return w, err
 }
 
 // lines hands each row of text to read, # comments and blank lines left out, and names the line of an
