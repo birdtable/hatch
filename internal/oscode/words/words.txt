@@ -16,31 +16,31 @@ code-filepath.VolumeName | C | path/filepath.VolumeName | selector | - | Windows
 code-drive | C | (^|[^A-Za-z0-9%])[A-Za-z]:[\\/]|%[A-Za-z]:(\\|/([^/]|$)) | text | - | a Windows drive | a folder the program is given
 code-share | C | ^\\\\[^\\] | text | - | a Windows share | a folder the program is given
 code-backslashes | C | ^[A-Za-z0-9_.-]+(\\[A-Za-z0-9_.-]+)+$ | text | - | a path joined as Windows joins it | filepath.Join
-path-home | D | /home | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-tmp | D | /tmp | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-opt | D | /opt | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-etc | D | /etc | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-usr | D | /usr | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-var | D | /var | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-proc | D | /proc | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-dev | D | /dev | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-bin | D | /bin | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-sbin | D | /sbin | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-root | D | /root | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-mnt | D | /mnt | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-run | D | /run | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-srv | D | /srv | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-lib | D | /lib | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-nix | D | /nix | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-sys | D | /sys | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-snap | D | /snap | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-private | D | /private | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-Volumes | D | /Volumes | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-Applications | D | /Applications | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-System | D | /System | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-Users | D | /Users | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-Library | D | /Library | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
-path-c | D | /c | rooted | - | a path one system has | a folder the program is given, os.TempDir, or a file under testdata
+path-home | D | /home | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-tmp | D | /tmp | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-opt | D | /opt | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-etc | D | /etc | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-usr | D | /usr | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-var | D | /var | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-proc | D | /proc | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-dev | D | /dev | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-bin | D | /bin | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-sbin | D | /sbin | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-root | D | /root | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-mnt | D | /mnt | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-run | D | /run | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-srv | D | /srv | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-lib | D | /lib | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-nix | D | /nix | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-sys | D | /sys | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-snap | D | /snap | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-private | D | /private | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-Volumes | D | /Volumes | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-Applications | D | /Applications | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-System | D | /System | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-Users | D | /Users | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-Library | D | /Library | rooted | - | a path one system has | a folder the program is given, or a file under testdata
+path-c | D | /c | rooted | - | a path one system has | a folder the program is given, or a file under testdata
 env-HOME | E | HOME | env | - | a variable one system sets | a library that answers the folder or the shell
 env-USERPROFILE | E | USERPROFILE | env | - | a variable one system sets | a library that answers the folder or the shell
 env-HOMEDRIVE | E | HOMEDRIVE | env | - | a variable one system sets | a library that answers the folder or the shell
