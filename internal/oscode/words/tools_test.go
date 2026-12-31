@@ -43,6 +43,14 @@ func TestACommandNamedByAVariableIsNotChecked(t *testing.T) {
 	}
 }
 
+func TestAWordAfterATemplatesElseIsNotTakenForACommand(t *testing.T) {
+	t.Parallel()
+	hits, notes, err := scanTemps("Taskfile.yml", []byte("version: '3'\ntasks:\n  a:\n    cmds:\n      - 'x={{if .P}}1{{else}}v0.0.0{{end}}'\n"))
+	if err != nil || len(hits) != 0 || len(notes) != 1 {
+		t.Errorf("hits %+v, notes %q, err %v, want one note and no hit", hits, notes, err)
+	}
+}
+
 // The list is what every image has, so on each image of the three-system run each command of it is
 // found by bash.
 func TestTheListedCommandsAreOnThisImage(t *testing.T) {

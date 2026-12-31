@@ -3,6 +3,8 @@ package words
 import (
 	_ "embed"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -14,11 +16,44 @@ import (
 
 const toolID = "script-tool"
 
+// ownTool marks a project's line "tool | name | reason": a command the project means to call.
+const ownTool = "declared:"
+
+// declare spares the hits of the tools the project's words file declares. On a run of the whole tree
+// a line that spares nothing is a problem, so that none stays dead.
+func declare(got result, own []word, file string, whole bool) result {
+	used := map[string]bool{}
+	for _, w := range own {
+		if w.match == ownTool {
+			used[w.word] = false
+		}
+	}
+	got.hits = slices.DeleteFunc(got.hits, func(h hit) bool {
+		if _, ok := used[h.text]; !ok || h.id != toolID {
+			return false
+		}
+		used[h.text] = true
+		return true
+	})
+	for _, name := range slices.Sorted(maps.Keys(used)) {
+		switch {
+		case slices.Contains(commands(), name):
+			got.broken = append(got.broken, fmt.Sprintf("%s: tool %s is on every one of the three systems, so its line is dead", file, name))
+		case slices.Contains(got.pinned, name):
+			got.broken = append(got.broken, fmt.Sprintf("%s: tool %s is Go's or one tools.yaml declares, so its line is dead", file, name))
+		case whole && !used[name]:
+			got.broken = append(got.broken, fmt.Sprintf("%s: tool %s: no script the check reads calls it, so its line is dead", file, name))
+		}
+	}
+	return got
+}
+
 func toolWord() word {
 	return word{
 		id: toolID, since: "v0.36.0", kind: "tool",
 		why: "a command that not every one of the Linux, macOS and Windows images has",
-		use: "a command all three have, a file of the repository, or a tool tools.yaml declares",
+		use: "a command all three have, a file of the repository, or a tool tools.yaml or the words file declares" +
+			" (a function of a sourced file is not known here, so it is no tool to declare)",
 	}
 }
 

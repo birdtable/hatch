@@ -34,7 +34,8 @@ git tracks; with changed files (as git names them, from the root) it reads each 
 its whole package.
 
   --dir DIR          a folder of the work tree (default ".")
-  --words FILE       the project's own rows, added to the built-in table: "id | kind | word | match | home | why | instead"
+  --words FILE       the project's own rows, added to the built-in table: "id | kind | word | match | home | why | instead",
+                     and its own tools: "tool | name | reason"
   --list FILE        the places not yet mended: file, id, count and reason, tab-split. Exact, and it only falls
   --base REV         what the list is held to, at its merge base with HEAD (default "origin/main")
   --write REASON     rewrite the list first: counts are lowered and dead lines dropped. The first list,
@@ -189,6 +190,7 @@ type result struct {
 	hits   []hit
 	broken []string // files that could not be read or parsed
 	notes  []string // what was not read, and why
+	pinned []string // the tools tools.yaml declares, and Go's
 }
 
 func (t tree) scan(table []word, files []string) result {
@@ -201,6 +203,7 @@ func (t tree) scan(table []word, files []string) result {
 	if err != nil {
 		out.broken = append(out.broken, err.Error())
 	}
+	out.pinned = tools
 	var goFiles []goFile
 	for _, rel := range files {
 		if skipped(rel) {
@@ -313,7 +316,7 @@ func check(ctx context.Context, o options, out printer) (int, error) {
 		return 0, fmt.Errorf("the tracked files cannot be listed: %w", err)
 	}
 	files, seen := chosen(tracked, o.changed)
-	got := t.scan(table, files)
+	got := declare(t.scan(table, files), own, o.words, len(o.changed) == 0)
 	got.notes = append(got.notes, t.unknown(ctx, o.base, o.changed, tracked)...)
 	held, err := t.hold(ctx, o, table, own, got.hits, seen)
 	if err != nil {
