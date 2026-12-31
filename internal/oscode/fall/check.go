@@ -1,0 +1,227 @@
+package fall
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/semver"
+
+	"github.com/birdtable/go-files/write"
+	"github.com/birdtable/hatch/internal/gitrun"
+	"github.com/birdtable/hatch/internal/shim"
+)
+
+// A Request is one half's list and what it found.
+type Request struct {
+	Dir    string // a folder of the work tree
+	File   string // the list, from the root; "" spares nothing
+	Base   string // the list is held to its text at the merge base of this and HEAD
+	Write  string // when set, the list is rewritten first; the reason for each line of a first list
+	Found  map[Key]int
+	Judged func(file string) bool // whether the run read the file; nil is every file
+	Since  func(id string) string // the hatch release an id came in, "" for one that was always there
+	Doors  []Door                 // the half's own, beside the one for a move of the hatch pin
+}
+
+// A Result is what the list says of what was found.
+type Result struct {
+	Spared   map[Key]bool // the keys whose hits are not to be reported
+	Problems []string     // each is red
+	Notes    []string
+}
+
+type repo struct {
+	git  gitrun.Git
+	root string
+}
+
+func open(ctx context.Context, dir string) (repo, error) {
+	git, err := gitrun.Open(10*time.Second, gitrun.MaxListing)
+	if err != nil {
+		return repo{}, fmt.Errorf("git cannot be run: %w", err)
+	}
+	root, err := git.Top(ctx, dir)
+	if err != nil {
+		return repo{}, fmt.Errorf("%s is in no work tree: %w", dir, gitrun.Bare(err))
+	}
+	return repo{git, root}, nil
+}
+
+// read is a list file of the work tree; there is false where there is none.
+func (r repo) read(rel string) (l List, there bool, err error) {
+	data, err := os.ReadFile(filepath.Join(r.root, filepath.FromSlash(rel)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return List{}, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("the list %s cannot be read: %w", rel, gitrun.Bare(err))
+	}
+	l, err = Parse(data)
+	return l, true, err
+}
+
+// at is the text of rel at the commit mb; there is false where it has none.
+func (r repo) at(ctx context.Context, mb, rel string) (text []byte, there bool, err error) {
+	expr := mb + ":" + rel
+	if !r.git.Has(ctx, r.root, expr) {
+		return nil, false, nil
+	}
+	s, err := r.git.Blob(ctx, r.root, expr)
+	if err != nil {
+		return nil, false, fmt.Errorf("%s at the merge base cannot be read: %w", rel, err)
+	}
+	return []byte(s), true, nil
+}
+
+// changes are the files moved and added since rev, in the work tree.
+func (r repo) changes(ctx context.Context, rev string) (Changes, error) {
+	out, err := r.git.Read(ctx, r.root, []string{"diff", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "-M", "--end-of-options"}, gitrun.Expr, rev)
+	if err != nil {
+		return Changes{}, fmt.Errorf("the moved files cannot be listed: %w", err)
+	}
+	return parseChanges(out), nil
+}
+
+// parseChanges reads git's name-status entries: a status and a name, and two names for a move.
+func parseChanges(out string) Changes {
+	c := Changes{Moved: map[string]string{}}
+	parts := strings.Split(out, "\x00")
+	for i := 0; i+1 < len(parts); i += 2 {
+		switch status := parts[i]; {
+		case strings.HasPrefix(status, "R") && i+2 < len(parts):
+			c.Moved[parts[i+2]] = parts[i+1]
+			i++
+		case status == "A":
+			c.Added = append(c.Added, parts[i+1])
+		}
+	}
+	return c
+}
+
+// pinned is the version of hatch a modfile pins, "" where it pins none.
+func pinned(data []byte) string {
+	f, err := modfile.ParseLax(shim.PinPath, data, nil)
+	if err != nil {
+		return ""
+	}
+	for _, m := range f.Require {
+		if m.Mod.Path == "github.com/birdtable/hatch" {
+			return m.Mod.Version
+		}
+	}
+	return ""
+}
+
+// pinDoor is open, in a change that moves the hatch pin up, for the ids that came in after the
+// release pinned before it.
+func pinDoor(was, now string, since func(string) string) Door {
+	moved := was != "" && now != "" && semver.Compare(now, was) > 0
+	return func(id string) (string, bool) {
+		if !moved || since == nil {
+			return "", false
+		}
+		v := since(id)
+		return "found by hatch " + v, v != "" && semver.Compare(v, was) > 0
+	}
+}
+
+// A held is the list at the merge base, and what opens it.
+type held struct {
+	list    List
+	there   bool
+	changes Changes
+	doors   []Door
+}
+
+func (r repo) held(ctx context.Context, q Request) (held, error) {
+	mb, err := r.git.MergeBase(ctx, r.root, q.Base, "HEAD")
+	if err != nil {
+		return held{}, fmt.Errorf("no merge base of %s and HEAD to hold the list to (fetch it, or name another): %w", q.Base, err)
+	}
+	h := held{list: List{}, doors: q.Doors}
+	text, there, err := r.at(ctx, mb, q.File)
+	if err != nil {
+		return held{}, err
+	}
+	if h.there = there; there {
+		if h.list, err = Parse(text); err != nil {
+			return held{}, fmt.Errorf("at the merge base, %w", err)
+		}
+	}
+	if h.changes, err = r.changes(ctx, mb); err != nil {
+		return held{}, err
+	}
+	was, _, err := r.at(ctx, mb, shim.PinPath)
+	if err != nil {
+		return held{}, err
+	}
+	now, err := os.ReadFile(filepath.Join(r.root, filepath.FromSlash(shim.PinPath)))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return held{}, fmt.Errorf("%s cannot be read: %w", shim.PinPath, gitrun.Bare(err))
+	}
+	h.doors = append(h.doors, pinDoor(pinned(was), pinned(now), q.Since))
+	return h, nil
+}
+
+// judged counts a file that is gone as judged: its lines hold nothing.
+func (r repo) judged(read func(string) bool) func(string) bool {
+	return func(file string) bool {
+		if read == nil || read(file) {
+			return true
+		}
+		_, err := os.Lstat(filepath.Join(r.root, filepath.FromSlash(file)))
+		return errors.Is(err, fs.ErrNotExist)
+	}
+}
+
+// Check holds what was found to the list: exact counts, and nothing more than the merge base had. A
+// merge base with no list takes the first one whole.
+func Check(ctx context.Context, q Request) (Result, error) {
+	if q.File == "" {
+		return Result{Spared: map[Key]bool{}}, nil
+	}
+	r, err := open(ctx, q.Dir)
+	if err != nil {
+		return Result{}, err
+	}
+	list, there, err := r.read(q.File)
+	if err != nil {
+		return Result{}, err
+	}
+	h, err := r.held(ctx, q)
+	if err != nil {
+		return Result{}, err
+	}
+	judged := r.judged(q.Judged)
+	if q.Write != "" {
+		old, first := list, ""
+		switch {
+		case !there && h.there:
+			old = h.list
+		case !h.there && !there:
+			first = q.Write
+		}
+		list = old.Rewrite(q.Found, judged, h.changes.Moved, first, h.doors...)
+		full := filepath.Join(r.root, filepath.FromSlash(q.File))
+		if err := write.File(full, list.Format(), write.Shared()); err != nil {
+			return Result{}, fmt.Errorf("the list %s cannot be written: %w", q.File, gitrun.Bare(err))
+		}
+	} else if !there {
+		return Result{}, fmt.Errorf("the list %s is not there", q.File)
+	}
+	var out Result
+	out.Spared, out.Problems = list.Hold(q.Found, judged)
+	if h.there {
+		out.Problems = append(out.Problems, Grown(list, h.list, h.changes, h.doors...)...)
+	} else {
+		out.Notes = append(out.Notes, q.File+" is not at the merge base, so it is taken whole")
+	}
+	return out, nil
+}
