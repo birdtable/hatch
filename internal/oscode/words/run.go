@@ -193,6 +193,14 @@ type result struct {
 
 func (t tree) scan(table []word, files []string) result {
 	var out result
+	pins, _, err := t.read("tools.yaml")
+	if err != nil {
+		out.broken = append(out.broken, fmt.Sprintf("tools.yaml cannot be read: %v", err))
+	}
+	tools, err := declaredTools(pins)
+	if err != nil {
+		out.broken = append(out.broken, err.Error())
+	}
 	var goFiles []goFile
 	for _, rel := range files {
 		if skipped(rel) {
@@ -211,7 +219,7 @@ func (t tree) scan(table []word, files []string) result {
 			}
 			goFiles = append(goFiles, f)
 		default:
-			hits, notes, err := scanTemps(rel, src)
+			hits, notes, err := scanTemps(rel, src, tools...)
 			if err != nil {
 				out.broken = append(out.broken, err.Error())
 			}
@@ -321,7 +329,7 @@ func (t tree) hold(ctx context.Context, o options, table, own []word, hits []hit
 	for _, h := range hits {
 		q.Found[fall.Key{File: h.file, ID: h.id}]++
 	}
-	since := map[string]string{tmpID: tmpWord().since}
+	since := map[string]string{tmpID: tmpWord().since, toolID: toolWord().since}
 	for _, w := range table {
 		since[w.id] = w.since
 	}
@@ -345,7 +353,7 @@ func (t tree) hold(ctx context.Context, o options, table, own []word, hits []hit
 
 // report prints each hit that no line spares, then what else is wrong and what was not read.
 func report(out printer, table []word, got result, held fall.Result) int {
-	words := map[string]word{tmpID: tmpWord()}
+	words := map[string]word{tmpID: tmpWord(), toolID: toolWord()}
 	for _, row := range table {
 		words[row.id] = row
 	}
