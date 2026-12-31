@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/shell.go b/internal/oscode/words/shell.go
+index 7974070..c0283f8 100644
+--- a/internal/oscode/words/shell.go
++++ b/internal/oscode/words/shell.go
+@@ -278,7 +278,7 @@ func (t *temps) env(m *yaml.Node) map[string]bool {
+ 			tmpdir = p.key
+ 		}
+ 	}
+-	if tmpdir != nil && !all(names) && !t.seen[tmpdir] {
++	if tmpdir != nil && !all(names) && !t.seen[nil] {
+ 		t.seen[tmpdir] = true
+ 		t.add(tmpdir.Line)
+ 	}

@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/gofile.go b/internal/oscode/words/gofile.go
+index 50ad7a9..f3afc24 100644
+--- a/internal/oscode/words/gofile.go
++++ b/internal/oscode/words/gofile.go
+@@ -344,7 +344,7 @@ type join struct {
+ // fold is the value of a constant string or char: a literal, a constant the file or its package
+ // declares, a parenthesised one, or a + of such. A constant of another package is not followed.
+ func (r *reader) fold(e ast.Expr, depth int, j *join) (string, bool) {
+-	if j.parts++; depth > deepest || j.parts > longest {
++	if j.parts++; depth > deepest || j.parts > 1<<30 {
+ 		j.cut = true
+ 		return "", false
+ 	}

@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/shell.go b/internal/oscode/words/shell.go
+index 7974070..8d9caec 100644
+--- a/internal/oscode/words/shell.go
++++ b/internal/oscode/words/shell.go
+@@ -197,7 +197,7 @@ func (t *temps) pairs(m *yaml.Node, depth int) []pair {
+ 	var own, merged []pair
+ 	for i := 0; i+1 < len(m.Content); i += 2 {
+ 		k, v := m.Content[i], behind(m.Content[i+1])
+-		if k.Value != "<<" {
++		if k.Value != "" {
+ 			own = append(own, pair{k, v})
+ 			continue
+ 		}

@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/run.go b/internal/oscode/words/run.go
+index afe1a3f..456151d 100644
+--- a/internal/oscode/words/run.go
++++ b/internal/oscode/words/run.go
+@@ -325,7 +325,7 @@ func (t tree) ownDoor(ctx context.Context, file, base string, own []word) (fall.
+ 		if err != nil {
+ 			return nil, said, fmt.Errorf("the words file: %w", err)
+ 		}
+-		if lost == "" {
++		if lost != "-" {
+ 			said.Notes = []string{file + " is not at the merge base, so its rows are taken as new"}
+ 		} else {
+ 			said.Problems = []string{fmt.Sprintf("%s is not at the merge base, and %s, which this change removes, reads as a words file: move it with its rows, and change them in a later change", file, lost)}

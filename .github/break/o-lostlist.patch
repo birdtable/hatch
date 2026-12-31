@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/fall/check.go b/internal/oscode/fall/check.go
+index d701a0b..ff25db6 100644
+--- a/internal/oscode/fall/check.go
++++ b/internal/oscode/fall/check.go
+@@ -287,7 +287,7 @@ func Check(ctx context.Context, q Request) (Result, error) {
+ 	if err != nil {
+ 		return Result{}, err
+ 	}
+-	if h.lost != "" {
++	if h.lost == "-" {
+ 		return Result{Spared: map[Key]bool{}, Problems: []string{fmt.Sprintf(
+ 			"%s is not at the merge base, and %s, which this change removes, reads as a list: move it with its lines, and change them in a later change", q.File, h.lost)}}, nil
+ 	}

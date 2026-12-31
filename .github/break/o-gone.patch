@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/fall/check.go b/internal/oscode/fall/check.go
+index d701a0b..3d35a8a 100644
+--- a/internal/oscode/fall/check.go
++++ b/internal/oscode/fall/check.go
+@@ -164,7 +164,7 @@ func parseChanges(out string) Changes {
+ 			i++
+ 		case status == "A":
+ 			c.Added = append(c.Added, parts[i+1])
+-		case status == "D":
++		case status == "X":
+ 			c.Gone = append(c.Gone, parts[i+1])
+ 		}
+ 	}
