@@ -115,6 +115,31 @@ func Held(ctx context.Context, git gitrun.Git, root, rev, rel string) (text []by
 	return At(ctx, git, root, rev, cmp.Or(c.Moved[rel], rel))
 }
 
+// Lost is a file the change since rev removed whose text at rev reads says is one, "" where there is
+// none. Git pairs a moved file with its old name only where enough of it stayed.
+func Lost(ctx context.Context, git gitrun.Git, root, rev string, reads func([]byte) bool) (string, error) {
+	c, err := repo{git, root}.changes(ctx, rev)
+	if err != nil {
+		return "", err
+	}
+	for _, rel := range c.Gone {
+		text, there, err := At(ctx, git, root, rev, rel)
+		if err != nil {
+			return "", err
+		}
+		if there && reads(text) {
+			return rel, nil
+		}
+	}
+	return "", nil
+}
+
+// isList is whether text is a list with a line.
+func isList(text []byte) bool {
+	l, err := Parse(text)
+	return err == nil && len(l) > 0
+}
+
 // changes are the files moved and added from rev to the index, which holds the files a half reads. No
 // verb of go-gitrun pairs a moved file with its old path, so this is diff-index run as it stands.
 func (r repo) changes(ctx context.Context, rev string) (Changes, error) {
@@ -139,6 +164,8 @@ func parseChanges(out string) Changes {
 			i++
 		case status == "A":
 			c.Added = append(c.Added, parts[i+1])
+		case status == "D":
+			c.Gone = append(c.Gone, parts[i+1])
 		}
 	}
 	return c
@@ -177,6 +204,7 @@ type held struct {
 	there   bool
 	changes Changes
 	doors   []Door
+	lost    string // a list that is gone, where none is under this one's name
 }
 
 func (r repo) held(ctx context.Context, q Request) (held, error) {
@@ -196,6 +224,11 @@ func (r repo) held(ctx context.Context, q Request) (held, error) {
 	if h.there = there; there {
 		if h.list, err = Parse(text); err != nil {
 			return held{}, fmt.Errorf("at the merge base, %w", err)
+		}
+	}
+	if !there {
+		if h.lost, err = Lost(ctx, r.git, r.root, mb, isList); err != nil {
+			return held{}, err
 		}
 	}
 	was, _, err := At(ctx, r.git, r.root, mb, shim.PinPath)
@@ -253,6 +286,10 @@ func Check(ctx context.Context, q Request) (Result, error) {
 	h, err := r.held(ctx, q)
 	if err != nil {
 		return Result{}, err
+	}
+	if h.lost != "" {
+		return Result{Spared: map[Key]bool{}, Problems: []string{fmt.Sprintf(
+			"%s is not at the merge base, and %s, which this change removes, reads as a list: move it with its lines, and change them in a later change", q.File, h.lost)}}, nil
 	}
 	judged := r.judged(q.Judged)
 	if q.Write != "" {

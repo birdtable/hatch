@@ -173,6 +173,28 @@ func chosen(all, changed []string) (files []string, seen func(string) bool) {
 	return files, seen
 }
 
+// unknown names each changed file that git neither tracks nor held at the merge base, so a name
+// misspelled or not yet added does not pass in silence. A deleted one was held there.
+func (t tree) unknown(ctx context.Context, base string, changed, tracked []string) []string {
+	var out []string
+	mb, noBase := t.git.MergeBase(ctx, t.root, base, "HEAD")
+	for _, c := range changed {
+		if slices.Contains(tracked, c) {
+			continue
+		}
+		there := false
+		if noBase == nil {
+			var err error
+			_, there, err = fall.At(ctx, t.git, t.root, mb, c)
+			there = there && err == nil
+		}
+		if !there {
+			out = append(out, c+": git neither tracks it nor has it at the merge base, so it was not read")
+		}
+	}
+	return out
+}
+
 // A result is what the scan of a tree gave.
 type result struct {
 	hits   []hit
@@ -209,7 +231,9 @@ func (t tree) scan(table []word, files []string) result {
 			out.notes = append(out.notes, notes...)
 		}
 	}
-	out.hits = append(out.hits, scanGo(table, goFiles)...)
+	hits, notes := scanGo(table, goFiles)
+	out.hits = append(out.hits, hits...)
+	out.notes = append(out.notes, notes...)
 	return out
 }
 
@@ -269,26 +293,49 @@ func (t tree) tables(file string) (all, own []word, err error) {
 	return all, all[len(built):], nil
 }
 
-// ownDoor opens the list for the project's rows that its words file did not hold at the merge base.
-func (t tree) ownDoor(ctx context.Context, file, base string, own []word) (fall.Door, error) {
+// isWords is whether text is a project's words file with a row.
+func isWords(text []byte) bool {
+	built, err := table(builtinWords)
+	if err != nil {
+		return false
+	}
+	all, err := table(builtinWords, text)
+	return err == nil && len(all) > len(built)
+}
+
+// ownDoor opens the list for the project's rows that its words file did not hold at the merge base,
+// and says where that file is new or lost its name.
+func (t tree) ownDoor(ctx context.Context, file, base string, own []word) (fall.Door, fall.Result, error) {
+	var said fall.Result
 	mb, err := t.git.MergeBase(ctx, t.root, base, "HEAD")
 	if err != nil {
-		return nil, fmt.Errorf("no merge base of %s and HEAD to hold the list to (fetch it, or give --base): %w", base, err)
+		return nil, said, fmt.Errorf("no merge base of %s and HEAD to hold the list to (fetch it, or give --base): %w", base, err)
 	}
 	var was []word
 	text, there, err := fall.Held(ctx, t.git, t.root, mb, file)
 	if err != nil {
-		return nil, fmt.Errorf("the words file: %w", err)
+		return nil, said, fmt.Errorf("the words file: %w", err)
 	}
 	if there {
 		if was, err = table(text); err != nil {
-			return nil, fmt.Errorf("the words at the merge base: %w", err)
+			return nil, said, fmt.Errorf("the words at the merge base: %w", err)
+		}
+	} else {
+		lost, err := fall.Lost(ctx, t.git, t.root, mb, isWords)
+		if err != nil {
+			return nil, said, fmt.Errorf("the words file: %w", err)
+		}
+		if lost == "" {
+			said.Notes = []string{file + " is not at the merge base, so its rows are taken as new"}
+		} else {
+			said.Problems = []string{fmt.Sprintf("%s is not at the merge base, and %s, which this change removes, reads as a words file: move it with its rows, and change them in a later change", file, lost)}
 		}
 	}
+	lost := len(said.Problems) > 0
 	return func(id string) (string, bool) {
 		named := func(w word) bool { return w.id == id }
-		return "row added in " + file, slices.ContainsFunc(own, named) && !slices.ContainsFunc(was, named)
-	}, nil
+		return "row added in " + file, !lost && slices.ContainsFunc(own, named) && !slices.ContainsFunc(was, named)
+	}, said, nil
 }
 
 func check(ctx context.Context, o options, out printer) (int, error) {
@@ -306,6 +353,7 @@ func check(ctx context.Context, o options, out printer) (int, error) {
 	}
 	files, seen := chosen(tracked, o.changed)
 	got := t.scan(table, files)
+	got.notes = append(got.notes, t.unknown(ctx, o.base, o.changed, tracked)...)
 	if len(o.golden) == 0 {
 		got.notes = append(got.notes, "golden files weren't read: name them with --golden")
 	} else if err := t.golden(ctx, table, o.golden, seen, &got); err != nil {
@@ -330,17 +378,20 @@ func (t tree) hold(ctx context.Context, o options, table, own []word, hits []hit
 		since[w.id] = w.since
 	}
 	q.Since = func(id string) string { return since[id] }
+	var said fall.Result
 	if o.list != "" && o.words != "" {
-		door, err := t.ownDoor(ctx, o.words, o.base, own)
+		door, about, err := t.ownDoor(ctx, o.words, o.base, own)
 		if err != nil {
 			return fall.Result{}, err
 		}
-		q.Doors = []fall.Door{door}
+		q.Doors, said = []fall.Door{door}, about
 	}
 	held, err := fall.Check(ctx, q)
 	if err != nil {
 		return fall.Result{}, fmt.Errorf("%s: %w", o.list, err)
 	}
+	held.Notes = append(held.Notes, said.Notes...)
+	held.Problems = append(held.Problems, said.Problems...)
 	return held, nil
 }
 
