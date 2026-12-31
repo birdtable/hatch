@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/words.txt b/internal/oscode/words/words.txt
+index a49a26c..c020289 100644
+--- a/internal/oscode/words/words.txt
++++ b/internal/oscode/words/words.txt
+@@ -83,7 +83,7 @@ error-canceled | error | context canceled | error | - | an error's words, which
+ error-deadline | error | context deadline exceeded | error | - | an error's words, which another system says differently | errors.Is(err, context.DeadlineExceeded)
+ error-unexpected-eof | error | unexpected EOF | error | - | an error's words, which another system says differently | errors.Is(err, io.ErrUnexpectedEOF)
+ error-broken-pipe | error | broken pipe | error | - | an error's words, which another system says differently | an error your own code returns where it writes, or the platform library that knows a closed pipe on each system
+-error-refused | error | connection refused | error | - | an error's words, which another system says differently | errors.As for a *net.OpError whose Op is dial, which says no connection was made
++error-refused | error | connection refused | error | - | an error's words, which another system says differently | errors.Is(err, syscall.ECONNREFUSED)
+ error-refused-windows | error | actively refused it | error | - | an error's words, which another system says differently | errors.As for a *net.OpError whose Op is dial, which says no connection was made
+ error-in-use | error | being used by another process | error | - | an error's words, which another system says differently | an error your own code returns where it opens the file
+ error-killed | error | signal: killed | error | - | an error's words, which another system says differently | the ended process's state, or the context's error

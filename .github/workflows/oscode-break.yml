@@ -27,13 +27,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { break: f-twin, pkg: oscode/words, test: TestHomeSetAloneInATestIsAHit }
-          - { break: f-loop, pkg: oscode/words, test: TestHomeSetAloneInATestIsAHit }
-          - { break: f-exe, pkg: oscode/words, test: TestABuildWithNoExeIsAHit }
-          - { break: f-folder, pkg: oscode/words, test: TestABuildWithNoExeIsAHit }
-          - { break: f-var, pkg: oscode/words, test: TestABuildWithNoExeIsAHit }
-          - { break: f-word, pkg: oscode/words, test: TestABuildWithNoExeIsAHit }
-          - { break: f-scan, pkg: oscode/words, test: TestTheScanReadsAScriptForABuild }
+          - { break: e-syscall, pkg: oscode/words, test: TestNoErrorRowAdvisesSyscall }
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

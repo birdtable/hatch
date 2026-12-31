@@ -24,6 +24,7 @@ const (
 	matchOctal    = "octal"
 	matchFile     = "file"
 	matchBuild    = "build"
+	matchError    = "error"
 	matchPath     = "unescaped"
 )
 
@@ -42,7 +43,9 @@ type word struct {
 }
 
 // texts is whether the row's pattern is asked of the strings a file holds.
-func (w word) texts() bool { return w.re != nil && w.match != matchFile && w.match != matchBuild }
+func (w word) texts() bool {
+	return w.re != nil && w.match != matchFile && w.match != matchBuild && w.match != matchError
+}
 
 // holds is whether v holds what the row's pattern asks for. An unescaped row passes over a value
 // that is an escape spelled out, such as a\tb or \\x1b, which is no path. A value that starts with
@@ -123,12 +126,6 @@ func row(l, since string) (word, error) {
 	if f[4] != "-" {
 		w.home = strings.Split(f[4], ",")
 	}
-	if w.match == matchHome {
-		if len(strings.Fields(w.word)) != 2 {
-			return word{}, errors.New(`matches as home, whose word is "SET TWIN"`)
-		}
-		return w, nil
-	}
 	re, err := pattern(w.match, w.word)
 	w.re = re
 	return w, err
@@ -177,13 +174,15 @@ func pattern(match, text string) (*regexp.Regexp, error) {
 			name = q + `[A-Z_]*`
 		}
 		return compile(fold + `^` + name + `($|=)|\$\{?` + name + `\b|%` + name + `%`)
+	case matchError:
+		return compile(`(?i)` + q)
 	case "suffix":
 		return compile(`(?i)` + q + `$`)
 	case "text", matchPath:
 		return compile(text)
 	case matchFile, matchBuild:
 		return compile(`^(?:` + text + `)$`)
-	case matchImport, matchSelector, matchName, matchCompared, matchMode, matchOctal, matchOutput:
+	case matchImport, matchSelector, matchName, matchCompared, matchMode, matchOctal:
 		return nil, nil //nolint:nilnil // no pattern is the answer, not a missing one
 	}
 	return nil, fmt.Errorf("has %q, which is no way to match", match)

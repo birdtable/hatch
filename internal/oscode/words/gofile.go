@@ -112,7 +112,7 @@ func scanGo(table []word, files []goFile) ([]hit, []string) {
 	var out []hit
 	var notes []string
 	for _, f := range files {
-		r := &reader{table: table, goFile: f, pkg: pkgs[f.pkg()], skip: map[ast.Node]bool{}, unjoined: map[ast.Node]bool{}}
+		r := &reader{table: table, goFile: f, pkg: pkgs[f.pkg()], skip: map[ast.Node]bool{}, matched: map[ast.Node]bool{}, unjoined: map[ast.Node]bool{}}
 		out = append(out, r.read()...)
 		notes = append(notes, r.notes...)
 	}
@@ -143,7 +143,9 @@ type reader struct {
 	pkg   *goPackage
 	skip  map[ast.Node]bool // nodes that count for nothing where they stand
 	hits  []hit
-	notes []string
+	// The values that text is matched against, which the program therefore does not write there.
+	matched map[ast.Node]bool
+	notes   []string
 	// The parts of a join that was not read whole, which are then read one by one.
 	unjoined map[ast.Node]bool
 }
@@ -179,7 +181,7 @@ func (r *reader) read() []hit {
 	}
 	r.imports()
 	ast.Inspect(r.ast, r.node)
-	return r.hits
+	return r.othersWords()
 }
 
 // imports reads what the file imports, whose paths are then no strings of the program's.
@@ -217,12 +219,11 @@ func (r *reader) node(n ast.Node) bool {
 		}
 	case *ast.SelectorExpr:
 		r.byMatch(matchSelector, r.named(x), x)
-	case *ast.FuncDecl:
-		r.homeAlone(x)
 	case *ast.CallExpr:
 		r.call(x)
 	case *ast.SwitchStmt:
 		r.separatorSwitch(x)
+		r.errorSwitch(x)
 	case *ast.CaseClause:
 		for _, e := range x.List {
 			r.devNull(e)
@@ -236,6 +237,7 @@ func (r *reader) node(n ast.Node) bool {
 }
 
 func (r *reader) call(x *ast.CallExpr) {
+	r.errorCall(x)
 	if sel, ok := x.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Perm" && len(x.Args) == 0 && !r.permOf(sel.X) {
 		r.byMatch(matchMode, "Mode", x) // a file's mode, asked at once or through a name it was given
 	}
@@ -254,6 +256,8 @@ func (r *reader) binary(x *ast.BinaryExpr) bool {
 		r.devNull(x.Y)
 		r.compared(x.X, x.Y, x)
 		r.compared(x.Y, x.X, x)
+		r.errorWords(x.X)
+		r.errorWords(x.Y)
 	case token.AND, token.AND_NOT:
 		if modeCall(x.X) || modeCall(x.Y) {
 			r.byMatch(matchMode, "Mode", x)
