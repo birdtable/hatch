@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/slashed.go b/internal/oscode/words/slashed.go
+index 8c2e4b6..dc6006b 100644
+--- a/internal/oscode/words/slashed.go
++++ b/internal/oscode/words/slashed.go
+@@ -15,7 +15,7 @@ func sources(name string) bool {
+ 	return slices.Contains([]string{
+ 		"path/filepath.Join", "path/filepath.Abs", "path/filepath.Rel", "path/filepath.Clean", "path/filepath.Dir",
+ 		"path/filepath.EvalSymlinks", "path/filepath.FromSlash", "os.Getwd", "os.Executable", "os.TempDir",
+-		"github.com/birdtable/go-testkit.TempDir", "github.com/birdtable/go-testkit.SystemTemp",
++		"x",
+ 	}, name)
+ }
+ 

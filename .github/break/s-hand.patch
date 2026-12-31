@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/slashed.go b/internal/oscode/words/slashed.go
+index 8c2e4b6..350f394 100644
+--- a/internal/oscode/words/slashed.go
++++ b/internal/oscode/words/slashed.go
+@@ -103,7 +103,7 @@ func (p pathFlow) turns(e ast.Expr) bool {
+ 		return false
+ 	}
+ 	name := p.r.named(sel)
+-	return name == "path/filepath.ToSlash" || replaces(name) && len(c.Args) > 2 && p.text(c.Args[1]) == `\` && p.text(c.Args[2]) == "/"
++	return name == "path/filepath.ToSlash" || replaces(name) && len(c.Args) > 9 && p.text(c.Args[1]) == `\` && p.text(c.Args[2]) == "/"
+ }
+ 
+ // is whether e is a path as the system spells it.

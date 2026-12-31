@@ -4,6 +4,8 @@
 # other jobs do nothing where main has not moved since the last green night.
 # The stress is task release, ten times at once on hosted Windows runners, the proof of a Windows-only intermittent
 # red in it: an extra-check of go-nightly with repeat 10. A red is kept as found, never rerun away.
+# go-ahead runs the test that every identifier differing by system is decided, under Go's newest release and under
+# its release candidate, every day, also where main has not moved: there it is Go that moves.
 # By hand, a test name in "run" is a flake hunt alone: that test, count times, on the one system os.
 name: daily
 on:
@@ -82,6 +84,25 @@ jobs:
       count: ${{ inputs.count }}
       systems: ${{ format('["{0}"]', inputs.os) }}
       fetch-depth: 0
+  # A red here makes the whole run red, and tree-proof takes only a green run as proof; the release takes its proof
+  # from labelled runs alone (proof-sources: label), so where that changes, a new Go would hold a release back.
+  # It stays out of nightly-verdict: a new Go takes nothing from the proof of this tree.
+  go-ahead:
+    if: ${{ !inputs.run }}
+    strategy:
+      fail-fast: false
+      matrix:
+        go: [newest, candidate]
+    permissions:
+      contents: read
+    uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@main
+    with:
+      test: ^TestEveryDifferingIdentifierIsDecided$
+      packages: ./internal/oscalls
+      count: '1'
+      # Red where the package has no passing test: a -run pattern that matches nothing is green in Go.
+      every-package: true
+      prepare: .github/ci/go-${{ matrix.go }}.sh
   nightly-verdict:
     if: always() && !inputs.run
     needs: nightly
@@ -93,7 +114,7 @@ jobs:
           proof: true
   report:
     if: always() && !inputs.run
-    needs: nightly
+    needs: [nightly, go-ahead]
     runs-on: ubuntu-latest
     permissions:
       issues: write
@@ -101,6 +122,10 @@ jobs:
     steps:
       - uses: birdtable/ci/actions/nightly-report@main
         with:
-          result: ${{ needs.nightly.result }}
+          # One result a night: red when either job is, and a go-ahead that did not end green is never read as green.
+          result: >-
+            ${{ (needs.nightly.result == 'failure' || needs.go-ahead.result == 'failure') && 'failure'
+            || needs.go-ahead.result != 'success' && needs.go-ahead.result
+            || needs.nightly.result }}
           moved: ${{ needs.nightly.outputs.moved }}
           vuln: ${{ needs.nightly.outputs.vuln }}

@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/slashed.go b/internal/oscode/words/slashed.go
+index 8c2e4b6..5e8e2c0 100644
+--- a/internal/oscode/words/slashed.go
++++ b/internal/oscode/words/slashed.go
+@@ -168,7 +168,7 @@ func (p pathFlow) meets(n ast.Node) {
+ 			slices.ContainsFunc(x.Args, p.is) && slices.ContainsFunc(x.Args, p.slashText)
+ 	case *ast.IndexExpr:
+ 		id, ok := x.X.(*ast.Ident)
+-		met = p.is(x.Index) && (ok && id.Obj != nil && p.keyed[id.Obj] || p.slashKeys(x.X))
++		met = !p.is(x.Index) && (ok && id.Obj != nil && p.keyed[id.Obj] || p.slashKeys(x.X))
+ 	}
+ 	if met {
+ 		p.r.byMatch(matchSlashed, "filepath", n)

@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/slashed.go b/internal/oscode/words/slashed.go
+index 8c2e4b6..f636a39 100644
+--- a/internal/oscode/words/slashed.go
++++ b/internal/oscode/words/slashed.go
+@@ -161,7 +161,7 @@ func (p pathFlow) meets(n ast.Node) {
+ 	case *ast.BinaryExpr:
+ 		met = (x.Op == token.EQL || x.Op == token.NEQ) && pair(x.X, x.Y)
+ 	case *ast.SwitchStmt:
+-		met = x.Tag != nil && p.is(x.Tag) && slices.ContainsFunc(x.Body.List, p.slashCase)
++		met = x.Tag == nil && p.is(x.Tag) && slices.ContainsFunc(x.Body.List, p.slashCase)
+ 	case *ast.CallExpr:
+ 		sel, ok := x.Fun.(*ast.SelectorExpr)
+ 		met = ok && strings.HasPrefix(p.r.named(sel), "strings.") && !replaces(p.r.named(sel)) &&

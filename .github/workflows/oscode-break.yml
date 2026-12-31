@@ -27,19 +27,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { break: f-twin, pkg: oscode/words, test: TestHomeSetAloneInATestIsAHit }
-          - { break: f-loop, pkg: oscode/words, test: TestHomeSetAloneInATestIsAHit }
-          - { break: f-exe, pkg: oscode/words, test: TestABuildWithNoExeIsAHit }
-          - { break: f-folder, pkg: oscode/words, test: TestABuildWithNoExeIsAHit }
-          - { break: f-var, pkg: oscode/words, test: TestABuildWithNoExeIsAHit }
-          - { break: f-word, pkg: oscode/words, test: TestABuildWithNoExeIsAHit }
-          - { break: f-end, pkg: oscode/words, test: TestABuildWithNoExeIsAHit }
-          - { break: f-continued, pkg: oscode/words, test: TestABuildWithNoExeIsAHit }
-          - { break: f-fold, pkg: oscode/words, test: TestABuildWithNoExeIsAHit }
-          - { break: f-quoted, pkg: oscode/words, test: TestABuildWithNoExeIsAHit }
-          - { break: f-joined, pkg: oscode/words, test: TestABuildWithNoExeIsAHit }
-          - { break: f-lines, pkg: oscode/words, test: TestABuildWithNoExeIsAHit }
-          - { break: f-scan, pkg: oscode/words, test: TestTheScanReadsAScriptForABuild }
+          - { break: s-equal, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-switch, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-strings, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-map, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-turned, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-before, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-convert, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-testkit, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-names, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-hand, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

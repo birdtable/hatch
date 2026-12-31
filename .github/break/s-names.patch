@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/slashed.go b/internal/oscode/words/slashed.go
+index 8c2e4b6..5021ecd 100644
+--- a/internal/oscode/words/slashed.go
++++ b/internal/oscode/words/slashed.go
+@@ -57,7 +57,7 @@ func (r *reader) slashed(fn *ast.FuncDecl) {
+ // assigned follows each value to its name. Of a call that answers two, the first is the path.
+ func (p pathFlow) assigned(names, values []ast.Expr, turned map[*object]bool) {
+ 	for i, v := range values {
+-		if i >= len(names) { // a file that does not compile may give more values than names
++		if i > len(names) { // a file that does not compile may give more values than names
+ 			break
+ 		}
+ 		id, ok := names[i].(*ast.Ident)
