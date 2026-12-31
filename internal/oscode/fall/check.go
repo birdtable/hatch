@@ -1,6 +1,7 @@
 package fall
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -80,13 +81,28 @@ func At(ctx context.Context, git gitrun.Git, root, rev, rel string) (text []byte
 		return nil, false, fmt.Errorf("%s at the merge base cannot be looked for: %w", rel, err)
 	}
 	if entry == "" {
-		return nil, false, nil
+		return nil, false, otherCase(ctx, git, root, rev, rel)
 	}
 	s, err := git.Blob(ctx, root, rev+":"+rel)
 	if err != nil {
 		return nil, false, fmt.Errorf("%s at the merge base cannot be read: %w", rel, err)
 	}
 	return []byte(s), true, nil
+}
+
+// otherCase refuses a path git spells in another case: macOS and Windows would open the file, and it
+// would read as one that was not there.
+func otherCase(ctx context.Context, git gitrun.Git, root, rev, rel string) error {
+	all, err := git.Tree(ctx, root, rev, "", true)
+	if err != nil {
+		return fmt.Errorf("%s at the merge base cannot be looked for: %w", rel, err)
+	}
+	for e := range strings.SplitSeq(all, "\x00") {
+		if _, p, ok := strings.Cut(e, "\t"); ok && strings.EqualFold(p, rel) {
+			return fmt.Errorf("%s is %s at the merge base: write the path as git spells it", rel, p)
+		}
+	}
+	return nil
 }
 
 // changes are the files moved and added from rev to the index, which holds the files a half reads. No
@@ -162,11 +178,8 @@ func (r repo) held(ctx context.Context, q Request) (held, error) {
 	if h.changes, err = r.changes(ctx, mb); err != nil {
 		return held{}, err
 	}
-	text, there, err := At(ctx, r.git, r.root, mb, q.File)
 	// A renamed list is held to what it held, or a rename would take any list whole.
-	if old := h.changes.Moved[q.File]; err == nil && !there && old != "" {
-		text, there, err = At(ctx, r.git, r.root, mb, old)
-	}
+	text, there, err := At(ctx, r.git, r.root, mb, cmp.Or(h.changes.Moved[q.File], q.File))
 	if err != nil {
 		return held{}, err
 	}
