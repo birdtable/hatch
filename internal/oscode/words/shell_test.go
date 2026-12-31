@@ -64,3 +64,12 @@ func TestAMappingThatMergesItselfTwiceIsNotRead(t *testing.T) {
 		t.Errorf("err %v, want the file said not read", err)
 	}
 }
+
+// A mapping that merges itself once is read to the depth, and that is said.
+func TestAMappingThatMergesItselfIsNamed(t *testing.T) {
+	t.Parallel()
+	_, notes, err := scanTemps(".github/workflows/a.yml", []byte("on: push\nx: &a\n  <<: *a\nenv: *a\njobs: {}\n"))
+	if err != nil || len(notes) != 1 || !strings.Contains(notes[0], "what is merged here is not read") {
+		t.Errorf("notes %q, err %v, want the merge named", notes, err)
+	}
+}
