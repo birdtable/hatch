@@ -19,7 +19,7 @@ jobs:
           cache: false
       - name: the tests as they are
         run: |
-          go test -count=1 -timeout 15m ./internal/oscode/... ./cmd/... > out.txt 2>&1 || bad=1
+          go test -count=1 -timeout 15m ./internal/hook/ ./cmd/... > out.txt 2>&1 || bad=1
           grep -E '^ *--- FAIL|^(ok|FAIL)|_test\.go:[0-9]+:|^#|\.go:[0-9]+:[0-9]+:|^panic' out.txt | cut -c1-300 | head -200
           test -z "$bad"
   break:
@@ -27,13 +27,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { break: s-equal, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
-          - { break: s-switch, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
-          - { break: s-strings, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
-          - { break: s-map, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
-          - { break: s-turned, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
-          - { break: s-before, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
-          - { break: s-convert, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: t-budget, pkg: hook, test: TestTheBuiltInPushCheckIsLeakAndGofmtInAMinute }
+          - { break: t-words, pkg: hook, test: TestTheShimsPushIsRefusedPastItsBudget }
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -51,5 +46,5 @@ jobs:
           TEST: ${{ matrix.test }}
         run: |
           git apply ".github/break/$BREAK.patch"
-          go test -count=1 -v -timeout 10m -run "^$TEST\$" "./internal/oscode/$PKG" > out.txt 2>&1 || true
+          go test -count=1 -v -timeout 10m -run "^$TEST\$" "./internal/$PKG" > out.txt 2>&1 || true
           grep -E '^ *--- |^(ok|FAIL)|_test\.go:[0-9]+:|^#|\.go:[0-9]+:[0-9]+:' out.txt | cut -c1-200

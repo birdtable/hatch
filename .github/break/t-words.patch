@@ -1,0 +1,13 @@
+diff --git a/internal/hook/builtin.go b/internal/hook/builtin.go
+index c49fb58..6a08970 100644
+--- a/internal/hook/builtin.go
++++ b/internal/hook/builtin.go
+@@ -108,7 +108,7 @@ func (h *hook) check(ctx context.Context, dir string, env []string) int {
+ 		cancel()
+ 		h.left -= time.Since(start)
+ 		if h.left <= 0 {
+-			return refuse("the push check ran past its %s at %s: time ran out, which is not a finding, so what it had left to check is unchecked. Push again when this computer has less to do", h.b.budget, s.name)
++			return refuse("the push check ran past its %s at %s: so what it had left to check is unchecked. Push again when this computer has less to do", h.b.budget, s.name)
+ 		}
+ 		if code != exitDone {
+ 			return code
