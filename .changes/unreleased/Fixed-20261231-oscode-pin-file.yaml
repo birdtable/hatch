@@ -1,4 +1,0 @@
-kind: Fixed
-body: |-
-    A project that pins hatch in `tools/go.mod`, with no `tools/hatch.mod`, can add the lines of new ids to its `hatch oscode` lists when it moves the pin up. A `replace` of hatch in the file the pin is read from is no pin, and a refused line now comes with a note of that file and the pin on both sides.
-time: 2026-12-31T21:40:00Z

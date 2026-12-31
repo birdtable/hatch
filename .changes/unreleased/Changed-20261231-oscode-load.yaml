@@ -1,4 +1,0 @@
-kind: Changed
-body: |-
-    `hatch oscode calls` types the module's dependencies from their source and no longer has the go command compile them for each system: on a large module with an empty build cache the check took about 20 seconds where it took about 5 minutes. A dependency that does not type is red, unless that is for cgo being off; before, the check did not look. The standard library is typed from source too, so a hatch built with an older Go than the go command it runs is red on it: run hatch from the project's pin.
-time: 2026-12-31T21:30:00Z
