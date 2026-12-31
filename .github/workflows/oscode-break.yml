@@ -27,16 +27,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { break: s-equal, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
-          - { break: s-switch, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
-          - { break: s-strings, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
-          - { break: s-map, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
-          - { break: s-turned, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
-          - { break: s-before, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
-          - { break: s-convert, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
-          - { break: s-testkit, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
-          - { break: s-names, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
-          - { break: s-hand, pkg: words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-equal, pkg: oscode/words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-switch, pkg: oscode/words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-strings, pkg: oscode/words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-map, pkg: oscode/words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-turned, pkg: oscode/words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-before, pkg: oscode/words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-convert, pkg: oscode/words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-testkit, pkg: oscode/words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-names, pkg: oscode/words, test: TestASystemsPathBesideASlashIsAHit }
+          - { break: s-hand, pkg: oscode/words, test: TestASystemsPathBesideASlashIsAHit }
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
