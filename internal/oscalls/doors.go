@@ -153,7 +153,8 @@ func newInGo(earlier *census.Census, open map[string]string, release string) fal
 // goRelease is the Go release a go.mod asks for, "" where it names none: its toolchain line, else its
 // go line.
 func goRelease(data []byte) string {
-	f, err := modfile.ParseLax("go.mod", data, nil)
+	// Parse, not ParseLax: the lax one drops the toolchain line.
+	f, err := modfile.Parse("go.mod", data, nil)
 	if err != nil {
 		return ""
 	}
