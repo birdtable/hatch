@@ -180,6 +180,7 @@ func TestAFileThatDoesNotParseIsRed(t *testing.T) {
 func TestADeclaredToolPassesAndADeadLineDoesNot(t *testing.T) {
 	t.Parallel()
 	dir := repo(t)
+	put(t, dir, "p/a.go", "package p\n") // the fixture's own hit is not this test's
 	put(t, dir, "x.sh", "cygpath -u a\n")
 	put(t, dir, "w.txt", "tool | cygpath | the Windows script calls it\n")
 	commit(t, dir)
