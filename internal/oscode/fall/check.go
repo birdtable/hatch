@@ -159,7 +159,14 @@ func (r repo) held(ctx context.Context, q Request) (held, error) {
 		return held{}, fmt.Errorf("no merge base of %s and HEAD to hold the list to (fetch it, or name another): %w", q.Base, err)
 	}
 	h := held{list: List{}, doors: q.Doors}
+	if h.changes, err = r.changes(ctx, mb); err != nil {
+		return held{}, err
+	}
 	text, there, err := At(ctx, r.git, r.root, mb, q.File)
+	// A renamed list is held to what it held, or a rename would take any list whole.
+	if old := h.changes.Moved[q.File]; err == nil && !there && old != "" {
+		text, there, err = At(ctx, r.git, r.root, mb, old)
+	}
 	if err != nil {
 		return held{}, err
 	}
@@ -167,9 +174,6 @@ func (r repo) held(ctx context.Context, q Request) (held, error) {
 		if h.list, err = Parse(text); err != nil {
 			return held{}, fmt.Errorf("at the merge base, %w", err)
 		}
-	}
-	if h.changes, err = r.changes(ctx, mb); err != nil {
-		return held{}, err
 	}
 	was, _, err := At(ctx, r.git, r.root, mb, shim.PinPath)
 	if err != nil {

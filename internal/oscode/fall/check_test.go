@@ -73,6 +73,13 @@ func TestCheckHoldsTheListToTheMergeBase(t *testing.T) {
 	q.Found = map[Key]int{a: 3}
 	said(t, check(t, q).Problems, "1 more than the merge base")
 
+	// A renamed list is held to what it held under its old name.
+	git(t, dir, "mv", "list.tsv", "other.tsv")
+	renamed := q
+	renamed.File = "other.tsv"
+	said(t, check(t, renamed).Problems, "1 more than the merge base")
+	git(t, dir, "mv", "other.tsv", "list.tsv")
+
 	// A move takes the line along.
 	git(t, dir, "mv", "a.go", "b.go")
 	put(t, dir, "list.tsv", "b.go\tx\t2\twhy\n")
@@ -135,6 +142,7 @@ func TestCheckRefusesAListItCannotHold(t *testing.T) {
 		{"no such base", "list.tsv", "nowhere", "no merge base"},
 		{"a file that is no list", "a.go", "main", "of the list"},
 		{"a path that is not clean", "x/../list.tsv", "main", "not a clean path"},
+		{"a path with a backslash", `x\list.tsv`, "main", "not a clean path"},
 	} {
 		_, err := Check(t.Context(), Request{Dir: dir, File: c.file, Base: c.base})
 		if err == nil || !strings.Contains(err.Error(), c.want) {
