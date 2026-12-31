@@ -116,7 +116,7 @@ func (r repository) doors(ctx context.Context, q Request, f *found, own project,
 // projectDoor opens the list for what the project's file bans now and did not at the merge base,
 // under the name it had there. It is nil, and red, where the file was moved and git does not say so.
 func (r repository) projectDoor(ctx context.Context, rel string, own project,
-	red func(id string) bool,
+	red func(k fall.Key) bool,
 ) (fall.Door, fall.Result, error) {
 	var said fall.Result
 	text, there, err := fall.Held(ctx, r.git, r.root, r.base, rel)
@@ -180,8 +180,8 @@ func newInGo(earlier *census.Census, open map[string]string, release string) fal
 	for _, id := range earlier.Differ {
 		held[id.Name] = true
 	}
-	return func(id string) (string, bool) {
-		return "undecided at " + release, open[id] != "" && !held[id]
+	return func(k fall.Key) (string, bool) {
+		return "undecided at " + release, open[k.ID] != "" && !held[k.ID]
 	}
 }
 

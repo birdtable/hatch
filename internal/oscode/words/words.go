@@ -24,6 +24,7 @@ const (
 	matchOctal    = "octal"
 	matchFile     = "file"
 	matchBuild    = "build"
+	matchError    = "error"
 	matchPath     = "unescaped"
 )
 
@@ -42,7 +43,9 @@ type word struct {
 }
 
 // texts is whether the row's pattern is asked of the strings a file holds.
-func (w word) texts() bool { return w.re != nil && w.match != matchFile && w.match != matchBuild }
+func (w word) texts() bool {
+	return w.re != nil && w.match != matchFile && w.match != matchBuild && w.match != matchError
+}
 
 // holds is whether v holds what the row's pattern asks for. An unescaped row passes over a value
 // that is an escape spelled out, such as a\tb or \\x1b, which is no path. A value that starts with
@@ -177,6 +180,8 @@ func pattern(match, text string) (*regexp.Regexp, error) {
 			name = q + `[A-Z_]*`
 		}
 		return compile(fold + `^` + name + `($|=)|\$\{?` + name + `\b|%` + name + `%`)
+	case matchError:
+		return compile(`(?i)` + q)
 	case "suffix":
 		return compile(`(?i)` + q + `$`)
 	case "text", matchPath:

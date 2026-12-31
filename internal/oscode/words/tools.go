@@ -53,7 +53,7 @@ func toolWord() word {
 		id: toolID, since: "v0.36.0", kind: "tool",
 		why: "a command that not every one of the Linux, macOS and Windows images has",
 		use: "a command all three have, a file of the repository, or a tool tools.yaml or the words file declares" +
-			" (a function of a sourced file is not known here, so it is no tool to declare)",
+			" (a function of a sourced file is not known here, and is declared on a line of the words file too)",
 	}
 }
 
