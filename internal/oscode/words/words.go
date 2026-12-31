@@ -113,6 +113,9 @@ func table(texts ...[]byte) ([]word, error) {
 // row reads one row of a table, under the release its since line names.
 func row(l, since string) (word, error) {
 	f := strings.Split(l, " | ")
+	if len(f) == 3 && f[0] == "tool" && !slices.Contains(f, "") {
+		return word{id: ownTool + f[1], word: f[1], match: ownTool, why: f[2], since: since}, nil
+	}
 	if len(f) != 7 || slices.Contains(f, "") {
 		return word{}, errors.New(`is not "id | kind | word | match | home | why | instead"`)
 	}

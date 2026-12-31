@@ -1,0 +1,518 @@
+# The decision for each identifier of the standard library that differs by system (hatch census),
+# one a line, in byte order of the names:
+#   <name> ban <hatch version it came in> <what to call instead>
+#   <name> allow <why it is the same on every system>
+# <path>.* is a whole package, and is banned, never allowed. A name the census only reaches through
+# (unexported, or a method as <path>..<name>) is a root, and is allowed only. Only an allow stops the
+# reach: an identifier that differs only through allowed names needs no line. One with no line is
+# undecided: red where it is used.
+
+archive/tar.FileInfoNames allow the doc names the lookup of a user's name that a FileInfoNames lets the caller skip; the interface itself is the same on every system
+crypto/internal/entropy/v1.0.0.Seed allow the system's randomness on every system, as crypto/rand.Read's
+crypto/internal/sysrand.read allow the system's randomness on every system, as crypto/rand.Read's
+crypto/rand.Read allow it reads the system's randomness on every system and never fails; the doc lists which call each system uses
+crypto/rand.Reader allow the system's randomness on every system; the doc lists which call each system uses
+crypto/tls.Listen allow the generic dialer or listener: a tcp or udp network means the same on every system; the unix and ip networks it also takes are refused by their own lines, as DialUnix's and ListenIP's ban lines say
+crypto/x509..systemVerify allow the system's trusted roots, which a TLS client wants on each system
+crypto/x509.Certificate.Verify allow the system's trusted roots, which a TLS client wants on each system, when Roots is nil
+crypto/x509.SetFallbackRoots allow roots a program brings for a system with none; the doc names a debug setting
+crypto/x509.SystemCertPool allow the system's trusted roots, which a TLS client wants on each system; the doc names the separator of SSL_CERT_DIR
+crypto/x509.certDirectories allow the system's trusted roots, which a TLS client wants on each system
+crypto/x509.certFiles allow the system's trusted roots, which a TLS client wants on each system
+database/sql.Open allow prints to stdout only under debugGetPut, a false constant, so no build prints
+debug/pe.COFFSymbolAuxFormat5 allow a field of the PE format, read as bytes on every system; the doc links a page about the format
+debug/plan9obj.NewFile allow it reads a Plan 9 binary as bytes on every system; "Plan 9" is the format, not the port
+encoding/json/v2.Deterministic allow the output is the same on every system for one build; the doc says it may change with GOOS between builds
+expvar.NewFloat allow logs a name published twice to the log package's logger and panics: a programmer's error, as a panic is
+expvar.NewInt allow logs a name published twice to the log package's logger and panics: a programmer's error, as a panic is
+expvar.NewMap allow logs a name published twice to the log package's logger and panics: a programmer's error, as a panic is
+expvar.NewString allow logs a name published twice to the log package's logger and panics: a programmer's error, as a panic is
+fmt.Print allow it writes to the process's output on every system; who may call it is a product's own lint
+fmt.Printf allow it writes to the process's output on every system; who may call it is a product's own lint
+fmt.Println allow it writes to the process's output on every system; who may call it is a product's own lint
+go/ast.Print ban v0.35.0 write through go-console's streams, to a writer the caller gives
+go/build.* ban v0.35.0 read a package from its source, and a build line with go/build/constraint
+go/doc.NewFromFiles allow it reads Go files as text on every system; the doc names go/build's MatchFile, which go/build's line bans
+go/format.Node allow parses with go/parser without its Trace mode and prints with go/printer, so it writes to no console
+go/format.Source allow parses with go/parser without its Trace mode and prints with go/printer, so it writes to no console
+go/importer.Default ban v0.35.0 read a package's types from its source
+go/importer.For ban v0.35.0 read a package's types from its source
+go/importer.ForCompiler ban v0.35.0 read a package's types from its source
+go/parser.ParseDir allow prints a trace to stdout only under the Trace mode its caller passes; it joins the folder and each file's name with filepath, the portable spelling of a host path
+go/parser.ParseExpr allow prints a trace to stdout only under the Trace mode its caller passes
+go/types.Alias.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.Array.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.Basic.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.Builtin.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.Chan.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.Const.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.Eval allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.Func.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.Hasher.Equal allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.HasherIgnoreTags.Equal allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.Initializer.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.Interface.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.Label.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.LookupSelection allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.Map.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.Named.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.NewInterface allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.NewSignature allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.Nil.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.PkgName.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.Pointer.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.Selection.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.Signature.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.Slice.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.Struct.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.Tuple.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.TypeList.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.TypeName.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.TypeParam.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.TypeParamList.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.Union.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+go/types.Var.String allow the type checker prints only on its debug and trace paths, under the false constant debug and the unexported Config._Trace, and after a panic, the positions it was checking, to stderr, before the panic goes on
+html/template.ErrJSTemplate allow "JS" is JavaScript, not the js GOOS
+html/template.ErrRangeLoopReentry allow "JS" is JavaScript, not the js GOOS
+html/template.JS allow "JS" is JavaScript, not the js GOOS
+html/template.ParseFS allow it reads an fs.FS, which has slash names on every system; the doc says so
+html/template.ParseGlob ban v0.35.0 name the files, or walk them with io/fs, and parse with ParseFiles or ParseFS
+html/template.Template.ParseFS allow it reads an fs.FS, which has slash names on every system; the doc says so
+html/template.Template.ParseGlob ban v0.35.0 name the files, or walk them with io/fs, and parse with ParseFiles or ParseFS
+image/color/palette.Plan9 allow a colour palette named after Plan 9's, the same on every system
+image/gif.Options.Quantizer allow its default is the Plan9 palette, the same on every system
+internal/filepathlite.IsAbs allow whether a host path is absolute, asked the same way on every system
+internal/filepathlite.IsPathSeparator allow the system's path form is filepath's job: it is the portable spelling of a host path
+internal/filepathlite.Separator allow the system's path form is filepath's job: it is the portable spelling of a host path
+internal/filepathlite.isLocal allow the system's path form is filepath's job: it is the portable spelling of a host path
+internal/filepathlite.localize allow the system's path form is filepath's job: it is the portable spelling of a host path
+internal/filepathlite.postClean allow the system's path form is filepath's job: it is the portable spelling of a host path
+internal/filepathlite.volumeNameLen allow the system's path form is filepath's job: it is the portable spelling of a host path
+internal/goos.GOOS allow the standard library branching on the port it was built for: std is the per-system adapter, so a name that differs only by reaching GOOS does on each system what its doc says; a program reading runtime.GOOS itself is still banned
+internal/poll.DupCloseOnExec allow a descriptor copied so that a started program does not inherit it, on every system
+internal/sysinfo.osCPUInfoName allow the CPU's name a benchmark prints in its header, which each system keeps in its own place
+io/fs.ValidPath allow the doc says fs paths are slash-separated on every system, which is why it is safe
+io/ioutil.TempDir ban v0.35.0 make a temporary folder or file with go-files' confine
+io/ioutil.TempFile ban v0.35.0 make a temporary folder or file with go-files' confine
+log.Default ban v0.35.0 write through go-console's streams, to a writer the caller gives
+log.Fatal allow it logs and ends the process on every system; who may call it is a product's own lint
+log.Fatalf allow it logs and ends the process on every system; who may call it is a product's own lint
+log.Fatalln allow it logs and ends the process on every system; who may call it is a product's own lint
+log.Logger.Fatal ban v0.35.0 write through go-console's streams, to a writer the caller gives
+log.Logger.Fatalf ban v0.35.0 write through go-console's streams, to a writer the caller gives
+log.Logger.Fatalln ban v0.35.0 write through go-console's streams, to a writer the caller gives
+log.Output ban v0.35.0 write through go-console's streams, to a writer the caller gives
+log.Panic ban v0.35.0 write through go-console's streams, to a writer the caller gives
+log.Panicf ban v0.35.0 write through go-console's streams, to a writer the caller gives
+log.Panicln ban v0.35.0 write through go-console's streams, to a writer the caller gives
+log.Print ban v0.35.0 write through go-console's streams, to a writer the caller gives
+log.Printf ban v0.35.0 write through go-console's streams, to a writer the caller gives
+log.Println ban v0.35.0 write through go-console's streams, to a writer the caller gives
+log/slog.SetDefault allow sets the default slog handler, and with it where the log package's logger writes; it writes nothing itself
+log/syslog.* ban v0.35.0 write through go-console's streams, to a writer the caller gives
+mime.ExtensionsByType allow the built-in table, with the system's own types added where it has any; nothing may be decided by a MIME type
+mime.TypeByExtension allow the built-in table, with the system's own types added where it has any; nothing may be decided by a MIME type
+mime/multipart.Form.RemoveAll allow keeps a large part in a temp file of its own and removes it in RemoveAll, made and removed the same way on every system
+mime/multipart.Reader.ReadForm allow keeps a large part in a temp file of its own and removes it in RemoveAll, made and removed the same way on every system
+net..Close allow the call means the same on every system: each system's sockets carry it
+net..Error allow an error's message, which each system words its own way; what the error is means the same on every system
+net..MultipathTCP allow whether a TCP socket is multipath, which a system that has none answers false
+net..Temporary allow whether an error is temporary, the same question on every system
+net..Timeout allow whether an error is a timeout, the same question on every system
+net..Write allow the call means the same on every system: each system's sockets carry it
+net..dialMPTCP allow whether a TCP socket is multipath, which a system that has none answers false
+net..dialUDP allow the call means the same on every system: each system's sockets carry it
+net..doDialTCPProto allow the call means the same on every system: each system's sockets carry it
+net..listenMPTCP allow whether a TCP socket is multipath, which a system that has none answers false
+net..listenMulticastUDP allow the call means the same on every system: each system's sockets carry it
+net..listenTCPProto allow the call means the same on every system: each system's sockets carry it
+net..listenUDP allow the call means the same on every system: each system's sockets carry it
+net..lookupAddr allow a name lookup means the same on every system: the system's resolver or Go's own answers it
+net..lookupCNAME allow a name lookup means the same on every system: the system's resolver or Go's own answers it
+net..lookupHost allow a name lookup means the same on every system: the system's resolver or Go's own answers it
+net..lookupIP allow a name lookup means the same on every system: the system's resolver or Go's own answers it
+net..lookupMX allow a name lookup means the same on every system: the system's resolver or Go's own answers it
+net..lookupNS allow a name lookup means the same on every system: the system's resolver or Go's own answers it
+net..lookupPort allow a name lookup means the same on every system: the system's resolver or Go's own answers it
+net..lookupSRV allow a name lookup means the same on every system: the system's resolver or Go's own answers it
+net..lookupTXT allow a name lookup means the same on every system: the system's resolver or Go's own answers it
+net..readFromUDP allow the call means the same on every system: each system's sockets carry it
+net..writeBuffers allow the call means the same on every system: each system's sockets carry it
+net.Buffers allow the bytes written are the same on every system; the doc says some systems write them in one call
+net.Dial allow the call means the same on every system; the doc says the system may bound how long a dial waits
+net.DialIP ban v0.35.0 use go-socket for a local socket
+net.DialTimeout allow the generic dialer or listener: a tcp or udp network means the same on every system; the unix and ip networks it also takes are refused by their own lines, as DialUnix's and ListenIP's ban lines say
+net.DialUnix ban v0.35.0 use go-socket for a local socket
+net.Dialer allow it names syscall only in the Control fields, which hand over a raw descriptor, usable only through syscall, which is banned
+net.Dialer.Control allow a raw descriptor, usable only through syscall, which is banned
+net.Dialer.ControlContext allow a raw descriptor, usable only through syscall, which is banned
+net.Dialer.Deadline allow a deadline means the same on every system; the doc says the system may end a dial sooner
+net.Dialer.Dial allow the generic dialer or listener: a tcp or udp network means the same on every system; the unix and ip networks it also takes are refused by their own lines, as DialUnix's and ListenIP's ban lines say
+net.Dialer.DialContext allow the generic dialer or listener: a tcp or udp network means the same on every system; the unix and ip networks it also takes are refused by their own lines, as DialUnix's and ListenIP's ban lines say
+net.Dialer.DialIP ban v0.35.0 use go-socket for a local socket
+net.Dialer.DialUnix ban v0.35.0 use go-socket for a local socket
+net.Dialer.KeepAlive allow keep-alive means the same on every system; the doc says the system picks the probe count
+net.Dialer.KeepAliveConfig allow keep-alive means the same on every system; the doc says a system may not take every setting
+net.Dialer.MultipathTCP allow MPTCP where the system has it and plain TCP where not, so a connection works on every system
+net.Dialer.SetMultipathTCP allow MPTCP where the system has it and plain TCP where not, so a connection works on every system
+net.Dialer.Timeout allow a timeout means the same on every system; the doc says the system may end a dial sooner
+net.FileConn ban v0.35.0 use go-socket for a local socket
+net.FileListener ban v0.35.0 use go-socket for a local socket
+net.FilePacketConn ban v0.35.0 use go-socket for a local socket
+net.IPConn.ReadFrom allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.IPConn.ReadFromIP allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.IPConn.ReadMsgIP allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.IPConn.SyscallConn allow a raw descriptor, usable only through syscall, which is banned
+net.IPConn.WriteMsgIP allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.IPConn.WriteTo allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.IPConn.WriteToIP allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.Interface.Addrs allow the machine's interfaces, read in the system's own way, with the same answer's shape on every system
+net.Interface.MulticastAddrs allow the machine's interfaces, read in the system's own way, with the same answer's shape on every system
+net.InterfaceAddrs allow the machine's interfaces, read in the system's own way, with the same answer's shape on every system
+net.InterfaceByIndex allow the machine's interfaces, read in the system's own way, with the same answer's shape on every system
+net.InterfaceByName allow the machine's interfaces, read in the system's own way, with the same answer's shape on every system
+net.Interfaces allow the machine's interfaces, read in the system's own way, with the same answer's shape on every system
+net.KeepAliveConfig allow keep-alive means the same on every system; the doc says old Windows releases take only some settings
+net.Listen allow the generic dialer or listener: a tcp or udp network means the same on every system; the unix and ip networks it also takes are refused by their own lines, as DialUnix's and ListenIP's ban lines say
+net.ListenConfig allow it names syscall only in the Control field, which hands over a raw descriptor, usable only through syscall, which is banned
+net.ListenConfig.Control allow a raw descriptor, usable only through syscall, which is banned
+net.ListenConfig.KeepAlive allow keep-alive means the same on every system; the doc says the system picks the probe count
+net.ListenConfig.KeepAliveConfig allow keep-alive means the same on every system; the doc says a system may not take every setting
+net.ListenConfig.Listen allow the generic dialer or listener: a tcp or udp network means the same on every system; the unix and ip networks it also takes are refused by their own lines, as DialUnix's and ListenIP's ban lines say
+net.ListenConfig.ListenPacket allow the generic dialer or listener: a tcp or udp network means the same on every system; the unix and ip networks it also takes are refused by their own lines, as DialUnix's and ListenIP's ban lines say
+net.ListenConfig.MultipathTCP allow MPTCP where the system has it and plain TCP where not, so a connection works on every system
+net.ListenConfig.SetMultipathTCP allow MPTCP where the system has it and plain TCP where not, so a connection works on every system
+net.ListenIP ban v0.35.0 use go-socket for a local socket
+net.ListenPacket allow the generic dialer or listener: a tcp or udp network means the same on every system; the unix and ip networks it also takes are refused by their own lines, as DialUnix's and ListenIP's ban lines say
+net.ListenUnix ban v0.35.0 use go-socket for a local socket
+net.ListenUnixgram ban v0.35.0 use go-socket for a local socket
+net.OpError.Temporary allow deprecated: it asks the wrapped error's own Temporary, the same on every system
+net.TCPConn.CloseRead allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.TCPConn.CloseWrite allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.TCPConn.MultipathTCP allow MPTCP where the system has it and plain TCP where not, so a connection works on every system
+net.TCPConn.ReadFrom allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.TCPConn.SetKeepAlive allow a socket option the system applies, with the same meaning on every system
+net.TCPConn.SetKeepAliveConfig allow a socket option the system applies, with the same meaning on every system
+net.TCPConn.SetKeepAlivePeriod allow a socket option the system applies, with the same meaning on every system
+net.TCPConn.SetLinger allow a socket option the system applies, with the same meaning on every system
+net.TCPConn.SetNoDelay allow a socket option the system applies, with the same meaning on every system
+net.TCPConn.SyscallConn allow a raw descriptor, usable only through syscall, which is banned
+net.TCPConn.WriteTo allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.TCPListener.Accept allow it names syscall only for EINVAL on a listener that is not open, the same on every system
+net.TCPListener.AcceptTCP allow it names syscall only for EINVAL on a listener that is not open, the same on every system
+net.TCPListener.Close allow it names syscall only for EINVAL on a listener that is not open, the same on every system
+net.TCPListener.File allow the socket as an os.File, to hand to a child; sockets a service manager passes are go-socket's (row unix-socket-listen)
+net.TCPListener.SetDeadline allow it names syscall only for EINVAL on a listener that is not open, the same on every system
+net.TCPListener.SyscallConn allow a raw descriptor, usable only through syscall, which is banned
+net.UDPConn.ReadFromUDPAddrPort allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.UDPConn.ReadMsgUDP ban v0.35.0 use go-socket for a local socket
+net.UDPConn.ReadMsgUDPAddrPort allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.UDPConn.SyscallConn allow a raw descriptor, usable only through syscall, which is banned
+net.UDPConn.WriteMsgUDP allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.UDPConn.WriteMsgUDPAddrPort allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.UDPConn.WriteTo allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.UDPConn.WriteToUDP allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.UDPConn.WriteToUDPAddrPort allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.UnixAddr allow a Unix socket's address, which every first-class system has; the doc names Linux's abstract form, which a name starting with @ asks for
+net.UnixConn.CloseRead allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.UnixConn.CloseWrite allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.UnixConn.ReadFrom allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.UnixConn.ReadFromUnix allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.UnixConn.ReadMsgUnix allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.UnixConn.SyscallConn allow a raw descriptor, usable only through syscall, which is banned
+net.UnixConn.WriteMsgUnix allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.UnixConn.WriteTo allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.UnixConn.WriteToUnix allow it names syscall only for EINVAL on a connection that is not open, the same on every system
+net.UnixListener.Accept allow it names syscall only for EINVAL on a listener that is not open, the same on every system
+net.UnixListener.AcceptUnix allow it names syscall only for EINVAL on a listener that is not open, the same on every system
+net.UnixListener.Close allow it names syscall only for EINVAL on a listener that is not open, the same on every system
+net.UnixListener.File allow the socket as an os.File, to hand to a child; sockets a service manager passes are go-socket's (row unix-socket-listen)
+net.UnixListener.SetDeadline allow it names syscall only for EINVAL on a listener that is not open, the same on every system
+net.UnixListener.SyscallConn allow a raw descriptor, usable only through syscall, which is banned
+net.lookupProtocol allow a name lookup means the same on every system: the system's resolver or Go's own answers it
+net/http.AllowQuerySemicolons allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Client.CloseIdleConnections allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Client.Do allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Client.Get allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Client.Head allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Client.Post allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Client.PostForm allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.ClientConn.RoundTrip allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Cookie.String allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.CrossOriginProtection.AddInsecureBypassPattern allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.CrossOriginProtection.Check allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.CrossOriginProtection.Handler allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.DefaultTransport allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Dir.Open allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Error allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.FileSystem allow the doc says its names are slash-separated whatever the system, which is why it is safe
+net/http.Get allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Handle allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.HandleFunc allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Head allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Header.Write allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Header.WriteSubset allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.ListenAndServe allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.ListenAndServeTLS allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.MaxBytesHandler allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.NotFound allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.NotFoundHandler allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Post allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.PostForm allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.ProxyFromEnvironment allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.ReadRequest allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.ReadResponse allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Redirect allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Request.AddCookie allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Request.BasicAuth allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Request.Clone allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Request.Cookie allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Request.Cookies allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Request.CookiesNamed allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Request.FormFile allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Request.FormValue allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Request.MultipartReader allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Request.ParseForm allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Request.ParseMultipartForm allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Request.PostFormValue allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Request.Referer allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Request.SetBasicAuth allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Request.UserAgent allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Request.Write allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Request.WriteProxy allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Response.Cookies allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Response.Location allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Response.Write allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.ResponseController.Flush allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Serve allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.ServeContent allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.ServeFile allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.ServeFileFS allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.ServeMux.Handle allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.ServeMux.HandleFunc allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.ServeMux.Handler allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.ServeMux.ServeHTTP allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.ServeTLS allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Server.Close allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Server.ListenAndServe allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Server.ListenAndServeTLS allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Server.Serve allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Server.ServeTLS allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Server.SetKeepAlivesEnabled allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Server.Shutdown allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.SetCookie allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.StripPrefix allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Transport.Clone allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Transport.CloseIdleConnections allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Transport.NewClientConn allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http.Transport.RoundTrip allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
+net/http/cgi.Request allow reads the request from the variables the CGI protocol defines, the same names on every system
+net/http/fcgi.Serve ban v0.35.0 use go-socket for a local socket
+net/http/httptest.NewRequest allow a test server for tests: it listens on TCP on the loopback, reads the proxy variables through http.DefaultTransport, and logs a hung Close to stderr; only a test calls it
+net/http/httptest.NewUnstartedServer allow a test server for tests: it listens on TCP on the loopback, reads the proxy variables through http.DefaultTransport, and logs a hung Close to stderr; only a test calls it
+net/http/httputil.ClientConn.Do allow reaches the log package's logger, the environment and the network only through net/http, whose lines say why each is the same on every system
+net/http/httputil.ClientConn.Read allow reaches the log package's logger, the environment and the network only through net/http, whose lines say why each is the same on every system
+net/http/httputil.DumpRequestOut allow reaches the log package's logger, the environment and the network only through net/http, whose lines say why each is the same on every system
+net/http/httputil.ServerConn.Read allow reaches the log package's logger, the environment and the network only through net/http, whose lines say why each is the same on every system
+net/mail.Header.AddressList allow logs only through its debug value, false in every build
+net/rpc.* ban v0.35.0 use go-socket for a local socket
+net/rpc/jsonrpc.* ban v0.35.0 use go-socket for a local socket
+os..Close allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os..Mode allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os..Name allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os..Size allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os..Stat allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os..Type allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os..Write allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os..readFrom allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os..readdir allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os..writeTo allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.Chdir ban v0.35.0 keep the folder the run started in and pass paths, or set the folder of the child in go-proc
+os.Chmod ban v0.35.0 make a file with its mode through go-files' write and confine
+os.Chown ban v0.35.0 ask go-files' trust and appdirs about owners, accounts and their folders
+os.Chtimes allow a file's access and change times, which every system keeps, set the same way
+os.Clearenv ban v0.35.0 keep the environment the run was given; build a child's environment for go-proc, and expand with os.Expand over a map
+os.CopyFS allow the file API: it takes a host path, which the system reads in its own form, and joins names inside os with the system's separator, as filepath.Join does
+os.CreateTemp ban v0.35.0 make a temporary folder or file with go-files' confine
+os.DevNull allow the system's null device by its own name: the constant is the portable spelling of it
+os.Environ ban v0.35.0 a name is spelled the system's own way (Windows has Path, not PATH) and the list holds entries no program set; write this instead: os.LookupEnv for one variable, and go-proc's proc.Bare (v0.57.0) for a child's environment
+os.Executable allow the path of the running program on every system
+os.Exit allow it ends the process with the code on every system; who may call it is a product's own lint
+os.ExpandEnv ban v0.35.0 keep the environment the run was given; build a child's environment for go-proc, and expand with os.Expand over a map
+os.File.Chdir ban v0.35.0 keep the folder the run started in and pass paths, or set the folder of the child in go-proc
+os.File.Chmod ban v0.35.0 make a file with its mode through go-files' write and confine
+os.File.Close allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.File.Fd allow a raw descriptor, usable only through syscall, which is banned
+os.File.Seek allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.File.Stat allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.File.SyscallConn allow a raw descriptor, usable only through syscall, which is banned
+os.File.Write allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.FindProcess ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os.Getegid ban v0.35.0 ask go-files' trust and appdirs about owners, accounts and their folders
+os.Getenv allow it reads the same on every system; a variable's name that only one system sets is found by hatch oscode words
+os.Geteuid ban v0.35.0 ask go-files' trust and appdirs about owners, accounts and their folders
+os.Getgid ban v0.35.0 ask go-files' trust and appdirs about owners, accounts and their folders
+os.Getgroups ban v0.35.0 ask go-files' trust and appdirs about owners, accounts and their folders
+os.Getpagesize allow the memory page's size, which every system has and a program sizes buffers by
+os.Getpid allow the process's own id, which every system gives it
+os.Getppid allow the parent process's id, which every system gives it
+os.Getuid ban v0.35.0 ask go-files' trust and appdirs about owners, accounts and their folders
+os.Getwd allow portable std: every system answers the folder the program was started in, in its own path form
+os.Hostname ban v0.35.0 take the name as a parameter
+os.Interrupt allow a program's stop: a program takes it through signal.NotifyContext on every system
+os.IsPathSeparator ban v0.35.0 split, match and join paths with path/filepath Split and Join, and with go-files confine
+os.Kill ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os.Lchown ban v0.35.0 ask go-files' trust and appdirs about owners, accounts and their folders
+os.Link ban v0.35.0 go-files' confine and write make links, set modes, rename and remove trees
+os.LookupEnv allow it reads the same on every system; a variable's name that only one system sets is found by hatch oscode words
+os.Lstat allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.Mkdir allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.MkdirAll allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.MkdirTemp allow a new folder of a random name, for its owner alone on Unix; code that needs a checked parent uses confine.MkdirFresh
+os.NewFile allow a raw descriptor, usable only through syscall, which is banned
+os.O_APPEND allow the file API: an open flag means the same on every system
+os.O_CREATE allow the file API: an open flag means the same on every system
+os.O_EXCL allow the file API: an open flag means the same on every system
+os.O_RDONLY allow the file API: an open flag means the same on every system
+os.O_RDWR allow the file API: an open flag means the same on every system
+os.O_SYNC allow the file API: an open flag means the same on every system
+os.O_TRUNC allow the file API: an open flag means the same on every system
+os.O_WRONLY allow the file API: an open flag means the same on every system
+os.OpenFile allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.OpenInRoot allow the file API: it takes a host path, which the system reads in its own form, and joins names inside os with the system's separator, as filepath.Join does
+os.OpenRoot allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.PathListSeparator allow portable std: it is the separator of the system's own path list, which is the list a program reads and writes
+os.PathSeparator ban v0.35.0 split, match and join paths with path/filepath Split and Join, and with go-files confine
+os.Pipe allow a pipe inside the process, the same on every system
+os.ProcAttr ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os.ProcAttr.Files ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os.ProcAttr.Sys ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os.Process.Kill ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os.Process.Pid ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os.Process.Release ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os.Process.Signal ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os.Process.Wait ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os.Process.WithHandle ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os.ProcessState ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os.ProcessState.String ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os.ProcessState.Sys ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os.ProcessState.SysUsage ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os.ProcessState.SystemTime ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os.ProcessState.UserTime ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os.ReadDir allow the file API: it takes a host path, which the system reads in its own form, and joins names inside os with the system's separator, as filepath.Join does
+os.Readlink ban v0.35.0 read a link's target with go-files' confine.Readlink
+os.Remove ban v0.35.0 remove with go-files' confine.Remove or confine.RemoveAll
+os.RemoveAll ban v0.35.0 remove with go-files' confine.Remove or confine.RemoveAll
+os.Rename ban v0.35.0 go-files' confine and write make links, set modes, rename and remove trees
+os.Root allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.Root.Chmod ban v0.35.0 go-files' confine and write make links, set modes, rename and remove trees
+os.Root.Chown ban v0.35.0 ask go-files' trust and appdirs about owners, accounts and their folders
+os.Root.Chtimes allow a file's access and change times, which every system keeps, set the same way
+os.Root.Create allow the file API: it takes a host path, which the system reads in its own form, and joins names inside os with the system's separator, as filepath.Join does
+os.Root.Lchown ban v0.35.0 ask go-files' trust and appdirs about owners, accounts and their folders
+os.Root.Link ban v0.35.0 go-files' confine and write make links, set modes, rename and remove trees
+os.Root.Lstat allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.Root.Open allow the file API: it takes a host path, which the system reads in its own form, and joins names inside os with the system's separator, as filepath.Join does
+os.Root.OpenFile allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.Root.OpenRoot allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.Root.ReadFile allow the file API: it takes a host path, which the system reads in its own form, and joins names inside os with the system's separator, as filepath.Join does
+os.Root.Readlink ban v0.35.0 read a link's target with go-files' confine.Readlink
+os.Root.Remove ban v0.35.0 remove with go-files' confine.Remove or confine.RemoveAll
+os.Root.RemoveAll ban v0.35.0 remove with go-files' confine.Remove or confine.RemoveAll
+os.Root.Rename ban v0.35.0 go-files' confine and write make links, set modes, rename and remove trees
+os.Root.Stat allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.Root.Symlink ban v0.35.0 go-files' confine and write make links, set modes, rename and remove trees
+os.Root.WriteFile allow the file API: it takes a host path, which the system reads in its own form, and joins names inside os with the system's separator, as filepath.Join does
+os.SameFile allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.Setenv allow portable std: it sets one variable of this process the same way on every system
+os.Signal allow the type os.Interrupt is, which a program takes as a program's stop on every system
+os.StartProcess ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os.Stat allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.Stderr allow the process's error output on every system; who may write to it is a product's own lint
+os.Stdin allow the input every system gives a process; writing past the console library is banned
+os.Stdout allow the process's output on every system; who may write to it is a product's own lint
+os.Symlink ban v0.35.0 go-files' confine and write make links, set modes, rename and remove trees
+os.TempDir ban v0.35.0 take a scratch folder from the caller
+os.Truncate allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.Unsetenv ban v0.35.0 keep the environment the run was given; build a child's environment for go-proc, and expand with os.Expand over a map
+os.UserCacheDir ban v0.35.0 find a user's folders with go-files' appdirs
+os.UserConfigDir ban v0.35.0 find a user's folders with go-files' appdirs
+os.UserHomeDir ban v0.35.0 find a user's folders with go-files' appdirs
+os.doInRoot allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.epipecheck allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.mkdirat allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.openDirNolog allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.rootMkdirAll allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.rootOpenFileNolog allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os/exec.Cmd ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os/exec.Cmd.CombinedOutput ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os/exec.Cmd.Env ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os/exec.Cmd.Environ ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os/exec.Cmd.ExtraFiles ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os/exec.Cmd.Output ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os/exec.Cmd.Run ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os/exec.Cmd.Start ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os/exec.Cmd.SysProcAttr ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os/exec.Command ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os/exec.CommandContext ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os/exec.ErrNotFound allow LookPath's answer for a name not on PATH
+os/exec.LookPath allow std's own answer for a name on PATH, starting nothing
+os/signal.signum allow a signal's number is the system's own; the signals a program names, as os.Interrupt, mean the same on every system
+os/user.* ban v0.35.0 ask go-files' trust and appdirs about owners, accounts and their folders
+path/filepath.Abs allow the system's path form is filepath's job: it is the portable spelling of a host path
+path/filepath.Clean allow the system's path form is filepath's job: it is the portable spelling of a host path
+path/filepath.EvalSymlinks ban v0.35.0 resolve a root with go-files' confine.Resolve
+path/filepath.FromSlash allow the system's path form is filepath's job: it is the portable spelling of a host path
+path/filepath.Glob allow portable std: it reads a host path pattern in the system's own path form
+path/filepath.HasPrefix ban v0.35.0 split, match and join paths with path/filepath Split and Join, and with go-files confine
+path/filepath.IsAbs allow whether a host path is absolute, asked the same way on every system
+path/filepath.Join allow the system's path form is filepath's job: it is the portable spelling of a host path
+path/filepath.ListSeparator allow portable std: it is the separator of the system's own path list, which is the list a program reads and writes
+path/filepath.Localize allow the system's path form is filepath's job: it is the portable spelling of a host path
+path/filepath.Match ban v0.35.0 split, match and join paths with path/filepath Split and Join, and with go-files confine
+path/filepath.Rel allow the system's path form is filepath's job: it is the portable spelling of a host path
+path/filepath.Separator ban v0.35.0 split, match and join paths with path/filepath Split and Join, and with go-files confine
+path/filepath.SplitList allow portable std: it splits a path list by the system's own rule
+path/filepath.VolumeName ban v0.35.0 split, match and join paths with path/filepath Split and Join, and with go-files confine
+path/filepath.WalkDir allow the system's path form is filepath's job: it is the portable spelling of a host path
+runtime.Caller allow the runtime's own frames: a file name with forward slashes on every system
+runtime.Frame.File allow the runtime's own frames: a file name with forward slashes on every system, as the doc says
+runtime.GOMAXPROCS allow the runtime's own memory and scheduling, which mean the same on every system
+runtime.GOOS ban v0.35.0 call the platform library that covers the need; product code does not branch on the system
+runtime.LockOSThread allow the runtime's own memory and scheduling, which mean the same on every system
+runtime.NumCPU allow the runtime's own memory and scheduling, which mean the same on every system
+runtime.SetCgoTraceback allow cgo is off in the shipped binary (CGO_ENABLED=0), so this is never called
+runtime.UnlockOSThread allow the runtime's own memory and scheduling, which mean the same on every system
+runtime/coverage.WriteCountersDir allow writes coverage data to the folder its caller names; the settings it reads are the go tool's, the same on every system
+runtime/coverage.WriteMetaDir allow writes coverage data to the folder its caller names; the settings it reads are the go tool's, the same on every system
+runtime/debug.FreeOSMemory allow the runtime's own memory and scheduling, which mean the same on every system
+runtime/debug.PrintStack ban v0.35.0 write through go-console's streams, to a writer the caller gives
+runtime/debug.SetMaxThreads allow the runtime's own memory and scheduling, which mean the same on every system
+runtime/pprof..readMapping allow a profile's figures are the system's to measure; the profile's form is the same on every system
+runtime/pprof.addMaxRSS allow a profile's figures are the system's to measure; the profile's form is the same on every system
+syscall.* ban v0.35.0 call the platform library that covers the need
+testing..sub allow the test runner's own clock, which a benchmark reads the same way on every system
+testing.B.Elapsed allow the test runner's own clock, which a benchmark reads the same way on every system
+testing.B.ResetTimer allow the test runner's own clock, which a benchmark reads the same way on every system
+testing.B.StartTimer allow the test runner's own clock, which a benchmark reads the same way on every system
+testing.B.StopTimer allow the test runner's own clock, which a benchmark reads the same way on every system
+testing.Init allow the test runner: it writes the run's report to the stdout go test reads and exits with its status; only a test calls it
+testing.M.Run allow the test runner: it writes the run's report to the stdout go test reads and exits with its status; only a test calls it
+testing.Main allow the test runner: it writes the run's report to the stdout go test reads and exits with its status; only a test calls it
+testing.MainStart allow the test runner: it writes the run's report to the stdout go test reads and exits with its status; only a test calls it
+testing.RunBenchmarks allow the test runner: it writes the run's report to the stdout go test reads and exits with its status; only a test calls it
+testing.RunTests allow the test runner: it writes the run's report to the stdout go test reads and exits with its status; only a test calls it
+testing.highPrecisionTimeNow allow the test runner's own clock, which a benchmark reads the same way on every system
+testing.highPrecisionTimeSince allow the test runner's own clock, which a benchmark reads the same way on every system
+testing/fstest.TestFS allow a test helper that reports through the test runner and its log; only a test calls it
+testing/quick.Check allow a test helper: it adds its -quickchecks flag to the command line's set and reports through the test runner; only a test calls it
+testing/quick.CheckEqual allow a test helper: it adds its -quickchecks flag to the command line's set and reports through the test runner; only a test calls it
+text/template.ParseFS allow it reads an fs.FS, which has slash names on every system; the doc says so
+text/template.ParseGlob ban v0.35.0 name the files, or walk them with io/fs, and parse with ParseFiles or ParseFS
+text/template.Template.ParseFS allow it reads an fs.FS, which has slash names on every system; the doc says so
+text/template.Template.ParseGlob ban v0.35.0 name the files, or walk them with io/fs, and parse with ParseFiles or ParseFS
+time.LoadLocation allow a zone by its IANA name, the same names on every system, from the system's database or time/tzdata
+time.LoadLocationFromTZData allow a zone from bytes the caller gives, the same on every system
+time.Time.Unix allow seconds since 1970 UTC on every system; the doc names systems that store them in 32 bits
+time.initLocal allow the local zone, which each system keeps in its own place: a time's instant and its arithmetic are the same on every system
+unsafe.* ban v0.35.0 write the code with no unsafe

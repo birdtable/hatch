@@ -32,7 +32,7 @@ func TestTMPDIRAloneIsSeenInScriptsTaskfilesAndWorkflows(t *testing.T) {
 		"all three merged in":                     {".github/workflows/a.yml", "x: &e {TMP: /x, TEMP: /x}\n" + flow + "      - env: {<<: *e, TMPDIR: /x}\n        run: go test ./...\n", nil},
 		"TMPDIR merged in":                        {".github/workflows/a.yml", "x: &e {TMPDIR: /x}\n" + flow + "      - env: {<<: *e}\n        run: go test ./...\n", []int{1}},
 	} {
-		hits, _, err := scanTemps(tc.file, []byte(tc.src))
+		hits, _, err := scanTemps(tc.file, []byte(tc.src), "go")
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
