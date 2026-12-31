@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/words.go b/internal/oscode/words/words.go
+index d6e1687..fa04669 100644
+--- a/internal/oscode/words/words.go
++++ b/internal/oscode/words/words.go
+@@ -44,7 +44,7 @@ type word struct {
+ 
+ // texts is whether the row's pattern is asked of the strings a file holds.
+ func (w word) texts() bool {
+-	return w.re != nil && w.match != matchFile && w.match != matchBuild && w.match != matchError
++	return w.re != nil && w.match != matchFile && w.match != matchBuild
+ }
+ 
+ // holds is whether v holds what the row's pattern asks for. An unescaped row passes over a value

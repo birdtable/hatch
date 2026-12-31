@@ -1,0 +1,14 @@
+diff --git a/internal/oscode/words/gofile.go b/internal/oscode/words/gofile.go
+index 3ae05fe..8f0d2de 100644
+--- a/internal/oscode/words/gofile.go
++++ b/internal/oscode/words/gofile.go
+@@ -256,8 +256,7 @@ func (r *reader) binary(x *ast.BinaryExpr) bool {
+ 		r.devNull(x.Y)
+ 		r.compared(x.X, x.Y, x)
+ 		r.compared(x.Y, x.X, x)
+-		r.errorWords(x.X)
+-		r.errorWords(x.Y)
++		
+ 	case token.AND, token.AND_NOT:
+ 		if modeCall(x.X) || modeCall(x.Y) {
+ 			r.byMatch(matchMode, "Mode", x)

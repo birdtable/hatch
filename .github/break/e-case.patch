@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/errorwords.go b/internal/oscode/words/errorwords.go
+index 778e2da..c4cc509 100644
+--- a/internal/oscode/words/errorwords.go
++++ b/internal/oscode/words/errorwords.go
+@@ -53,7 +53,7 @@ func (r *reader) errorSwitch(x *ast.SwitchStmt) {
+ 	for _, s := range x.Body.List {
+ 		if c, ok := s.(*ast.CaseClause); ok {
+ 			for _, e := range c.List {
+-				r.errorWords(e)
++				_ = e
+ 			}
+ 		}
+ 	}

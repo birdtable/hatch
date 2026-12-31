@@ -27,16 +27,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { break: r-hit, pkg: words, test: TestACommandNotOnEveryImageIsAHit }
-          - { break: r-run, pkg: words, test: TestACommandNotOnEveryImageIsAHit }
-          - { break: r-flag, pkg: words, test: TestACommandNotOnEveryImageIsAHit }
-          - { break: r-var, pkg: words, test: TestACommandNamedByAVariableIsNotChecked }
-          - { break: r-else, pkg: words, test: TestAWordAfterATemplatesElseIsNotTakenForACommand }
-          - { break: r-image, pkg: words, test: TestTheListedCommandsAreOnThisImage }
-          - { break: r-declare, pkg: words, test: TestADeclaredToolPassesAndADeadLineDoesNot }
-          - { break: r-listed, pkg: words, test: TestADeclaredToolPassesAndADeadLineDoesNot }
-          - { break: r-pinned, pkg: words, test: TestADeclaredToolPassesAndADeadLineDoesNot }
-          - { break: r-dead, pkg: words, test: TestADeclaredToolPassesAndADeadLineDoesNot }
+          - { break: e-equal, pkg: words, test: TestASystemsErrorWordsAreAHitOnlyWhereTheyAreMatched }
+          - { break: e-call, pkg: words, test: TestASystemsErrorWordsAreAHitOnlyWhereTheyAreMatched }
+          - { break: e-case, pkg: words, test: TestASystemsErrorWordsAreAHitOnlyWhereTheyAreMatched }
+          - { break: e-bytes, pkg: words, test: TestASystemsErrorWordsAreAHitOnlyWhereTheyAreMatched }
+          - { break: e-matched, pkg: words, test: TestASystemsErrorWordsAreAHitOnlyWhereTheyAreMatched }
+          - { break: e-own, pkg: words, test: TestASystemsErrorWordsAreAHitOnlyWhereTheyAreMatched }
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

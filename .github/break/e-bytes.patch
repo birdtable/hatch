@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/errorwords.go b/internal/oscode/words/errorwords.go
+index 778e2da..2c7a166 100644
+--- a/internal/oscode/words/errorwords.go
++++ b/internal/oscode/words/errorwords.go
+@@ -16,7 +16,7 @@ import (
+ func (r *reader) errorWords(e ast.Expr) {
+ 	if c, ok := e.(*ast.CallExpr); ok && len(c.Args) == 1 {
+ 		if _, ok := c.Fun.(*ast.ArrayType); ok { // []byte("...")
+-			e = c.Args[0]
++			_ = c
+ 		}
+ 	}
+ 	r.matched[e] = true

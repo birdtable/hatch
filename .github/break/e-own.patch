@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/errorwords.go b/internal/oscode/words/errorwords.go
+index 778e2da..8127939 100644
+--- a/internal/oscode/words/errorwords.go
++++ b/internal/oscode/words/errorwords.go
+@@ -79,7 +79,7 @@ func (r *reader) othersWords() []hit {
+ 	})
+ 	return slices.DeleteFunc(r.hits, func(h hit) bool {
+ 		return slices.ContainsFunc(r.table, func(w word) bool {
+-			return w.id == h.id && w.match == matchError && slices.ContainsFunc(written, w.re.MatchString)
++			return w.id == h.id && w.match == matchError && len(written) < 0 && slices.ContainsFunc(written, w.re.MatchString)
+ 		})
+ 	})
+ }
