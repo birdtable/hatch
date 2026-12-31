@@ -146,7 +146,7 @@ func TestRewriteOnlyLowersUnlessADoorIsOpen(t *testing.T) {
 	if got := list.Rewrite(found, judged, nil, ""); !maps.Equal(got, want) {
 		t.Errorf("rewritten %v, want %v", got, want)
 	}
-	open := func(string) (string, bool) { return "found by hatch v9.0.0", true }
+	open := func(Key) (string, bool) { return "found by hatch v9.0.0", true }
 	want = List{a: {5, "why"}, unread: {2, "why"}, fresh: {1, "found by hatch v9.0.0"}}
 	if got := list.Rewrite(found, judged, nil, "", open); !maps.Equal(got, want) {
 		t.Errorf("rewritten with a door %v, want %v", got, want)

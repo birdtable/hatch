@@ -58,11 +58,17 @@ func readProject(ctx context.Context, dir, rel string) (project, error) {
 }
 
 // over is ds with the project's bans, which stand over hatch's allow and report, by name or by
-// package; a call hatch bans already keeps hatch's line.
+// package; a call hatch bans already keeps hatch's line. One hatch bans in test files alone keeps it
+// there and takes the project's everywhere else.
 func (p project) over(ds map[string]decision) map[string]decision {
 	out := maps.Clone(ds)
 	put := func(name string, d decision) {
-		if was := out[name]; was.kind != ban {
+		switch was := out[name]; was.kind {
+		case ban:
+		case banInTests:
+			was.elsewhere, was.elsewhereRed = d.text, true
+			out[name] = was
+		default:
 			d.name, d.was = name, was.kind
 			out[name] = d
 		}
@@ -85,22 +91,23 @@ func isProject(text []byte) bool {
 	return err == nil && len(p.bans) > 0
 }
 
-// redAlready says whether hatch's own decisions refuse id with no ban of a project's: banned, or
-// undecided.
-func redAlready(c *census.Census, hatch map[string]decision) func(id string) bool {
+// redAlready says whether hatch's own decisions refuse k's id in k's file with no ban of a
+// project's: banned, banned in a test file, or undecided.
+func redAlready(c *census.Census, hatch map[string]decision) func(k fall.Key) bool {
 	open := undecided(c, hatch)
-	return func(id string) bool {
-		path, _ := census.Split(id)
-		return cmp.Or(hatch[id], hatch[path+".*"]).kind == ban || open[id] != ""
+	return func(k fall.Key) bool {
+		path, _ := census.Split(k.ID)
+		kind := cmp.Or(hatch[k.ID], hatch[path+".*"]).kind
+		return kind == ban || kind == banInTests && strings.HasSuffix(k.File, "_test.go") || open[k.ID] != ""
 	}
 }
 
-// door is open for an identifier the project bans now and did not ban before, and that was not red
-// without its ban.
-func (p project) door(before project, red func(id string) bool) fall.Door {
-	return func(id string) (string, bool) {
-		path, _ := census.Split(id)
-		banned := func(q project) bool { return q.bans[id].kind == ban || q.bans[path+".*"].kind == ban }
-		return "banned by the project's own file", banned(p) && !banned(before) && !red(id)
+// door is open for a use of an identifier the project bans now and did not ban before, that was not
+// red without its ban.
+func (p project) door(before project, red func(k fall.Key) bool) fall.Door {
+	return func(k fall.Key) (string, bool) {
+		path, _ := census.Split(k.ID)
+		banned := func(q project) bool { return q.bans[k.ID].kind == ban || q.bans[path+".*"].kind == ban }
+		return "banned by the project's own file", banned(p) && !banned(before) && !red(k)
 	}
 }

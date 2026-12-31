@@ -2,11 +2,15 @@
 # one a line, in byte order of the names:
 #   <name> ban <hatch version it came in> <what to call instead>
 #   <name> report <hatch version it came in> <what to call instead, and what is missing>
+#   <name> ban-tests <hatch version it came in> <what to call in a test file> | <the report elsewhere>
 #   <name> allow <why it is the same on every system>
 # A go release before the text (ban <version> go1.28 <instead>, allow go1.28 <why>) is the one the
 # census finds the name from: under an earlier Go the line is not stale. Under a Go newer than hatch's
 # own, a line whose name is gone is printed by hatch's test, not red.
 # A report is named and counted and is not red: no library of ours covers the call at a tag yet.
+# A ban-tests is red in a _test.go file and a report in any other, a helper package for tests
+# included. hand before a ban's text (ban <version> hand <instead>) marks a name the census does not
+# hold, added by hand; once the census holds it, the mark is what is red.
 # <path>.* is a whole package, and is banned, never allowed. A name the census only reaches through
 # (unexported, or a method as <path>..<name>) is a root, and is allowed only. Only an allow stops the
 # reach: an identifier that differs only through allowed names needs no line. One with no line is
@@ -384,7 +388,7 @@ os.Interrupt allow a program's stop: a program takes it through signal.NotifyCon
 os.IsPathSeparator allow it takes each separator the system takes, which is the portable way to ask
 os.Kill ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
 os.Lchown ban v0.35.0 write.Owner sets the owner of a file as it is written; nothing of ours changes the owner of what is there
-os.Link report v0.35.0 nothing of ours makes a hard link yet
+os.Link ban-tests v0.36.0 testkit.HardLink (go-testkit v0.21.0), which skips where the disk gives no hard link; a test that only wants the file there copies it | nothing of ours makes a hard link outside a test yet
 os.LookupEnv allow it reads the same on every system; a variable's name that only one system sets is found by hatch oscode words
 os.Lstat allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
 os.Mkdir allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
@@ -431,7 +435,7 @@ os.Root.Chown ban v0.35.0 write.Owner sets the owner of a file as it is written;
 os.Root.Chtimes allow a file's access and change times, which every system keeps, set the same way
 os.Root.Create allow the file API: it takes a host path, which the system reads in its own form, and joins names inside os with the system's separator, as filepath.Join does
 os.Root.Lchown ban v0.35.0 write.Owner sets the owner of a file as it is written; nothing of ours changes the owner of what is there
-os.Root.Link report v0.35.0 nothing of ours makes a hard link yet
+os.Root.Link ban-tests v0.36.0 testkit.HardLink (go-testkit v0.21.0), which skips where the disk gives no hard link; a test that only wants the file there copies it | nothing of ours makes a hard link outside a test yet
 os.Root.Lstat allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
 os.Root.Open allow the file API: it takes a host path, which the system reads in its own form, and joins names inside os with the system's separator, as filepath.Join does
 os.Root.OpenFile allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
@@ -453,7 +457,7 @@ os.Stderr allow the process's error output on every system; who may write to it 
 os.Stdin allow the input every system gives a process; writing past the console library is banned
 os.Stdout allow the process's output on every system; who may write to it is a product's own lint
 os.Symlink report v0.35.0 make a link to an absolute target with go-files' confine.LinkFile or LinkFolder, or testkit.Link in a test; nothing of ours makes a relative one yet
-os.TempDir report v0.35.0 take a scratch folder from the caller; nothing of ours answers the system's temporary folder yet
+os.TempDir ban-tests v0.36.0 testkit.SystemTemp for the folder's path, or testkit.SetTemp to move it, both from go-testkit v0.21.0 | take a scratch folder from the caller; outside a test nothing of ours answers the system's temporary folder yet
 os.Truncate allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
 os.Unsetenv allow it unsets a variable of this process the same way on every system
 os.UserCacheDir ban v0.35.0 find a user's folders with go-files' appdirs
@@ -524,6 +528,8 @@ testing.Main allow the test runner: it writes the run's report to the stdout go 
 testing.MainStart allow the test runner: it writes the run's report to the stdout go test reads and exits with its status; only a test calls it
 testing.RunBenchmarks allow the test runner: it writes the run's report to the stdout go test reads and exits with its status; only a test calls it
 testing.RunTests allow the test runner: it writes the run's report to the stdout go test reads and exits with its status; only a test calls it
+testing.TB.TempDir ban v0.36.0 hand testing's TempDir, of T, B, F and TB alike: testkit.TempDir(t), from go-testkit v0.21.0; a file left open in the folder stops its removal on Windows alone, and testkit.TempDir finds it on Linux and macOS
+testing.common.TempDir ban v0.36.0 hand testing's TempDir, of T, B, F and TB alike: testkit.TempDir(t), from go-testkit v0.21.0; a file left open in the folder stops its removal on Windows alone, and testkit.TempDir finds it on Linux and macOS
 testing.highPrecisionTimeNow allow the test runner's own clock, which a benchmark reads the same way on every system
 testing.highPrecisionTimeSince allow the test runner's own clock, which a benchmark reads the same way on every system
 testing/fstest.TestFS allow a test helper that reports through the test runner and its log; only a test calls it
