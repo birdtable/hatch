@@ -34,6 +34,8 @@ func TestCheckReadsThePinFromOneFile(t *testing.T) {
 		{"go.mod removed", map[string]string{goMod: old}, map[string]string{goMod: ""}, false, "no pin (the file is not there) now"},
 		{"replace at the merge base", map[string]string{goMod: old + fork}, map[string]string{goMod: up}, false, "no pin (it replaces hatch) at the merge base"},
 		{"replace now", map[string]string{goMod: old}, map[string]string{goMod: up + fork}, false, "no pin (it replaces hatch) now"},
+		// A line only Parse refuses: the lax parse would read v0.37.0 past it.
+		{"go.mod that cannot be read", map[string]string{goMod: old}, map[string]string{goMod: up + "nonsense here\n"}, false, "no pin (it cannot be read as a go.mod file) now"},
 		{"replace of another module", map[string]string{goMod: old + other}, map[string]string{goMod: up + other}, true, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
