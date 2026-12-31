@@ -1,0 +1,20 @@
+# A one-off listing: the commands the bash of a script step finds on each image. Never merged.
+name: oscode-list
+on:
+  push:
+    branches: [oscode-list]
+permissions:
+  contents: read
+jobs:
+  list:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - shell: bash
+        run: |
+          echo "IMAGE $ImageOS $ImageVersion"
+          compgen -c | LC_ALL=C sort -u | while IFS= read -r c; do printf 'CMD %s\n' "$c"; done
