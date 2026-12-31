@@ -6,7 +6,6 @@
 # (unexported, or a method as <path>..<name>) is a root, and is allowed only. Only an allow stops the
 # reach: an identifier that differs only through allowed names needs no line. One with no line is
 # undecided: red where it is used.
-
 archive/tar.FileInfoNames allow the doc names the lookup of a user's name that a FileInfoNames lets the caller skip; the interface itself is the same on every system
 crypto/internal/entropy/v1.0.0.Seed allow the system's randomness on every system, as crypto/rand.Read's
 crypto/internal/sysrand.read allow the system's randomness on every system, as crypto/rand.Read's
@@ -30,8 +29,18 @@ expvar.NewString allow logs a name published twice to the log package's logger a
 fmt.Print allow it writes to the process's output on every system; who may call it is a product's own lint
 fmt.Printf allow it writes to the process's output on every system; who may call it is a product's own lint
 fmt.Println allow it writes to the process's output on every system; who may call it is a product's own lint
-go/ast.Print ban v0.35.0 write through go-console's streams, to a writer the caller gives
-go/build.* ban v0.35.0 read a package from its source, and a build line with go/build/constraint
+go/ast.Print allow it writes the same on every system, to a writer the program sets; who may call it is a product's own lint
+go/build.Context.BuildTags ban v0.35.0 read a package from its source, and a build line with go/build/constraint
+go/build.Context.Import ban v0.35.0 read a package from its source, and a build line with go/build/constraint
+go/build.Context.ImportDir ban v0.35.0 read a package from its source, and a build line with go/build/constraint
+go/build.Context.InstallSuffix ban v0.35.0 read a package from its source, and a build line with go/build/constraint
+go/build.Context.MatchFile ban v0.35.0 read a package from its source, and a build line with go/build/constraint
+go/build.Context.SrcDirs ban v0.35.0 read a package from its source, and a build line with go/build/constraint
+go/build.Default ban v0.35.0 read a package from its source, and a build line with go/build/constraint
+go/build.Import ban v0.35.0 read a package from its source, and a build line with go/build/constraint
+go/build.ImportDir ban v0.35.0 read a package from its source, and a build line with go/build/constraint
+go/build.MultiplePackageError.Error allow the error's text names the folder and the files it was given
+go/build.ToolDir ban v0.35.0 read a package from its source, and a build line with go/build/constraint
 go/doc.NewFromFiles allow it reads Go files as text on every system; the doc names go/build's MatchFile, which go/build's line bans
 go/format.Node allow parses with go/parser without its Trace mode and prints with go/printer, so it writes to no console
 go/format.Source allow parses with go/parser without its Trace mode and prints with go/printer, so it writes to no console
@@ -76,9 +85,9 @@ html/template.ErrJSTemplate allow "JS" is JavaScript, not the js GOOS
 html/template.ErrRangeLoopReentry allow "JS" is JavaScript, not the js GOOS
 html/template.JS allow "JS" is JavaScript, not the js GOOS
 html/template.ParseFS allow it reads an fs.FS, which has slash names on every system; the doc says so
-html/template.ParseGlob ban v0.35.0 name the files, or walk them with io/fs, and parse with ParseFiles or ParseFS
+html/template.ParseGlob allow it reads the host's files by a pattern in path/filepath's form, which is the portable spelling of a host path
 html/template.Template.ParseFS allow it reads an fs.FS, which has slash names on every system; the doc says so
-html/template.Template.ParseGlob ban v0.35.0 name the files, or walk them with io/fs, and parse with ParseFiles or ParseFS
+html/template.Template.ParseGlob allow it reads the host's files by a pattern in path/filepath's form, which is the portable spelling of a host path
 image/color/palette.Plan9 allow a colour palette named after Plan 9's, the same on every system
 image/gif.Options.Quantizer allow its default is the Plan9 palette, the same on every system
 internal/filepathlite.IsAbs allow whether a host path is absolute, asked the same way on every system
@@ -94,20 +103,20 @@ internal/sysinfo.osCPUInfoName allow the CPU's name a benchmark prints in its he
 io/fs.ValidPath allow the doc says fs paths are slash-separated on every system, which is why it is safe
 io/ioutil.TempDir ban v0.35.0 make a temporary folder or file with go-files' confine
 io/ioutil.TempFile ban v0.35.0 make a temporary folder or file with go-files' confine
-log.Default ban v0.35.0 write through go-console's streams, to a writer the caller gives
+log.Default allow it writes the same on every system, to a writer the program sets; who may call it is a product's own lint
 log.Fatal allow it logs and ends the process on every system; who may call it is a product's own lint
 log.Fatalf allow it logs and ends the process on every system; who may call it is a product's own lint
 log.Fatalln allow it logs and ends the process on every system; who may call it is a product's own lint
-log.Logger.Fatal ban v0.35.0 write through go-console's streams, to a writer the caller gives
-log.Logger.Fatalf ban v0.35.0 write through go-console's streams, to a writer the caller gives
-log.Logger.Fatalln ban v0.35.0 write through go-console's streams, to a writer the caller gives
-log.Output ban v0.35.0 write through go-console's streams, to a writer the caller gives
-log.Panic ban v0.35.0 write through go-console's streams, to a writer the caller gives
-log.Panicf ban v0.35.0 write through go-console's streams, to a writer the caller gives
-log.Panicln ban v0.35.0 write through go-console's streams, to a writer the caller gives
-log.Print ban v0.35.0 write through go-console's streams, to a writer the caller gives
-log.Printf ban v0.35.0 write through go-console's streams, to a writer the caller gives
-log.Println ban v0.35.0 write through go-console's streams, to a writer the caller gives
+log.Logger.Fatal allow it writes the same on every system, to a writer the program sets; who may call it is a product's own lint
+log.Logger.Fatalf allow it writes the same on every system, to a writer the program sets; who may call it is a product's own lint
+log.Logger.Fatalln allow it writes the same on every system, to a writer the program sets; who may call it is a product's own lint
+log.Output allow it writes the same on every system, to a writer the program sets; who may call it is a product's own lint
+log.Panic allow it writes the same on every system, to a writer the program sets; who may call it is a product's own lint
+log.Panicf allow it writes the same on every system, to a writer the program sets; who may call it is a product's own lint
+log.Panicln allow it writes the same on every system, to a writer the program sets; who may call it is a product's own lint
+log.Print allow it writes the same on every system, to a writer the program sets; who may call it is a product's own lint
+log.Printf allow it writes the same on every system, to a writer the program sets; who may call it is a product's own lint
+log.Println allow it writes the same on every system, to a writer the program sets; who may call it is a product's own lint
 log/slog.SetDefault allow sets the default slog handler, and with it where the log package's logger writes; it writes nothing itself
 log/syslog.* ban v0.35.0 write through go-console's streams, to a writer the caller gives
 mime.ExtensionsByType allow the built-in table, with the system's own types added where it has any; nothing may be decided by a MIME type
@@ -331,14 +340,14 @@ os.Chdir ban v0.35.0 keep the folder the run started in and pass paths, or set t
 os.Chmod ban v0.35.0 make a file with its mode through go-files' write and confine
 os.Chown ban v0.35.0 ask go-files' trust and appdirs about owners, accounts and their folders
 os.Chtimes allow a file's access and change times, which every system keeps, set the same way
-os.Clearenv ban v0.35.0 keep the environment the run was given; build a child's environment for go-proc, and expand with os.Expand over a map
+os.Clearenv ban v0.35.0 it also takes away what Windows needs to run a program, SYSTEMROOT first; unset the variables you mean, each by name
 os.CopyFS allow the file API: it takes a host path, which the system reads in its own form, and joins names inside os with the system's separator, as filepath.Join does
 os.CreateTemp ban v0.35.0 make a temporary folder or file with go-files' confine
 os.DevNull allow the system's null device by its own name: the constant is the portable spelling of it
 os.Environ ban v0.35.0 a name is spelled the system's own way (Windows has Path, not PATH) and the list holds entries no program set; write this instead: os.LookupEnv for one variable, and go-proc's proc.Bare (v0.57.0) for a child's environment
-os.Executable allow the path of the running program on every system
+os.Executable allow the answer has the system's separators, and its links are resolved on one system and not on another: compare two such paths with go-files' confine.Below, or resolve both with confine.Resolve
 os.Exit allow it ends the process with the code on every system; who may call it is a product's own lint
-os.ExpandEnv ban v0.35.0 keep the environment the run was given; build a child's environment for go-proc, and expand with os.Expand over a map
+os.ExpandEnv allow it expands by the same rule on every system; a variable that only one system sets is found by its name
 os.File.Chdir ban v0.35.0 keep the folder the run started in and pass paths, or set the folder of the child in go-proc
 os.File.Chmod ban v0.35.0 make a file with its mode through go-files' write and confine
 os.File.Close allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
@@ -357,10 +366,10 @@ os.Getpagesize allow the memory page's size, which every system has and a progra
 os.Getpid allow the process's own id, which every system gives it
 os.Getppid allow the parent process's id, which every system gives it
 os.Getuid ban v0.35.0 ask go-files' trust and appdirs about owners, accounts and their folders
-os.Getwd allow portable std: every system answers the folder the program was started in, in its own path form
-os.Hostname ban v0.35.0 take the name as a parameter
+os.Getwd allow the answer has the system's separators, and its links are resolved on one system and not on another: compare two such paths with go-files' confine.Below, or resolve both with confine.Resolve
+os.Hostname allow every system answers the host's name
 os.Interrupt allow a program's stop: a program takes it through signal.NotifyContext on every system
-os.IsPathSeparator ban v0.35.0 split, match and join paths with path/filepath Split and Join, and with go-files confine
+os.IsPathSeparator allow it takes each separator the system takes, which is the portable way to ask
 os.Kill ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
 os.Lchown ban v0.35.0 ask go-files' trust and appdirs about owners, accounts and their folders
 os.Link ban v0.35.0 go-files' confine and write make links, set modes, rename and remove trees
@@ -378,18 +387,18 @@ os.O_RDWR allow the file API: an open flag means the same on every system
 os.O_SYNC allow the file API: an open flag means the same on every system
 os.O_TRUNC allow the file API: an open flag means the same on every system
 os.O_WRONLY allow the file API: an open flag means the same on every system
-os.OpenFile allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
+os.OpenFile allow the file API; an open file cannot be removed on Windows, so close one, from os.Open and os.Create too, before its folder goes
 os.OpenInRoot allow the file API: it takes a host path, which the system reads in its own form, and joins names inside os with the system's separator, as filepath.Join does
 os.OpenRoot allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
 os.PathListSeparator allow portable std: it is the separator of the system's own path list, which is the list a program reads and writes
-os.PathSeparator ban v0.35.0 split, match and join paths with path/filepath Split and Join, and with go-files confine
+os.PathSeparator allow the system's own separator: the portable spelling to split and join a host path by
 os.Pipe allow a pipe inside the process, the same on every system
 os.ProcAttr ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
 os.ProcAttr.Files ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
 os.ProcAttr.Sys ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
 os.Process.Kill ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
-os.Process.Pid ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
-os.Process.Release ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os.Process.Pid ban v0.35.0 Release sets Pid to -1 on every system but Windows, where a second Release is an error, and a signal to pid -1 goes to every process of the user; start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os.Process.Release ban v0.35.0 Release sets Pid to -1 on every system but Windows, where a second Release is an error, and a signal to pid -1 goes to every process of the user; start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
 os.Process.Signal ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
 os.Process.Wait ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
 os.Process.WithHandle ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
@@ -397,8 +406,8 @@ os.ProcessState ban v0.35.0 start, stop and wait on a process with go-proc (proc
 os.ProcessState.String ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
 os.ProcessState.Sys ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
 os.ProcessState.SysUsage ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
-os.ProcessState.SystemTime ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
-os.ProcessState.UserTime ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
+os.ProcessState.SystemTime allow every system counts the processor time of an ended process
+os.ProcessState.UserTime allow every system counts the processor time of an ended process
 os.ReadDir allow the file API: it takes a host path, which the system reads in its own form, and joins names inside os with the system's separator, as filepath.Join does
 os.Readlink ban v0.35.0 read a link's target with go-files' confine.Readlink
 os.Remove ban v0.35.0 remove with go-files' confine.Remove or confine.RemoveAll
@@ -424,7 +433,7 @@ os.Root.Stat allow the file API: a file's operations mean the same on every syst
 os.Root.Symlink ban v0.35.0 go-files' confine and write make links, set modes, rename and remove trees
 os.Root.WriteFile allow the file API: it takes a host path, which the system reads in its own form, and joins names inside os with the system's separator, as filepath.Join does
 os.SameFile allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
-os.Setenv allow portable std: it sets one variable of this process the same way on every system
+os.Setenv allow it sets one variable of this process the same way on every system; a variable that only one system reads is found by its name, by hatch oscode words
 os.Signal allow the type os.Interrupt is, which a program takes as a program's stop on every system
 os.StartProcess ban v0.35.0 start, stop and wait on a process with go-proc (proc.Run, or proc.Start for one that outlives the run)
 os.Stat allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
@@ -434,7 +443,7 @@ os.Stdout allow the process's output on every system; who may write to it is a p
 os.Symlink ban v0.35.0 go-files' confine and write make links, set modes, rename and remove trees
 os.TempDir ban v0.35.0 take a scratch folder from the caller
 os.Truncate allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
-os.Unsetenv ban v0.35.0 keep the environment the run was given; build a child's environment for go-proc, and expand with os.Expand over a map
+os.Unsetenv allow it unsets a variable of this process the same way on every system
 os.UserCacheDir ban v0.35.0 find a user's folders with go-files' appdirs
 os.UserConfigDir ban v0.35.0 find a user's folders with go-files' appdirs
 os.UserHomeDir ban v0.35.0 find a user's folders with go-files' appdirs
@@ -458,7 +467,7 @@ os/exec.CommandContext ban v0.35.0 start, stop and wait on a process with go-pro
 os/exec.ErrNotFound allow LookPath's answer for a name not on PATH
 os/exec.LookPath allow std's own answer for a name on PATH, starting nothing
 os/signal.signum allow a signal's number is the system's own; the signals a program names, as os.Interrupt, mean the same on every system
-os/user.* ban v0.35.0 ask go-files' trust and appdirs about owners, accounts and their folders
+os/user.* ban v0.35.0 an account's id is a SID on Windows and its name DOMAIN\name; ask go-files' trust and appdirs about owners, accounts and their folders
 path/filepath.Abs allow the system's path form is filepath's job: it is the portable spelling of a host path
 path/filepath.Clean allow the system's path form is filepath's job: it is the portable spelling of a host path
 path/filepath.EvalSymlinks ban v0.35.0 resolve a root with go-files' confine.Resolve
@@ -471,7 +480,7 @@ path/filepath.ListSeparator allow portable std: it is the separator of the syste
 path/filepath.Localize allow the system's path form is filepath's job: it is the portable spelling of a host path
 path/filepath.Match ban v0.35.0 split, match and join paths with path/filepath Split and Join, and with go-files confine
 path/filepath.Rel allow the system's path form is filepath's job: it is the portable spelling of a host path
-path/filepath.Separator ban v0.35.0 split, match and join paths with path/filepath Split and Join, and with go-files confine
+path/filepath.Separator allow the system's own separator: the portable spelling to split and join a host path by
 path/filepath.SplitList allow portable std: it splits a path list by the system's own rule
 path/filepath.VolumeName ban v0.35.0 split, match and join paths with path/filepath Split and Join, and with go-files confine
 path/filepath.WalkDir allow the system's path form is filepath's job: it is the portable spelling of a host path
@@ -486,7 +495,7 @@ runtime.UnlockOSThread allow the runtime's own memory and scheduling, which mean
 runtime/coverage.WriteCountersDir allow writes coverage data to the folder its caller names; the settings it reads are the go tool's, the same on every system
 runtime/coverage.WriteMetaDir allow writes coverage data to the folder its caller names; the settings it reads are the go tool's, the same on every system
 runtime/debug.FreeOSMemory allow the runtime's own memory and scheduling, which mean the same on every system
-runtime/debug.PrintStack ban v0.35.0 write through go-console's streams, to a writer the caller gives
+runtime/debug.PrintStack allow it writes the same on every system, to a writer the program sets; who may call it is a product's own lint
 runtime/debug.SetMaxThreads allow the runtime's own memory and scheduling, which mean the same on every system
 runtime/pprof..readMapping allow a profile's figures are the system's to measure; the profile's form is the same on every system
 runtime/pprof.addMaxRSS allow a profile's figures are the system's to measure; the profile's form is the same on every system
@@ -508,11 +517,11 @@ testing/fstest.TestFS allow a test helper that reports through the test runner a
 testing/quick.Check allow a test helper: it adds its -quickchecks flag to the command line's set and reports through the test runner; only a test calls it
 testing/quick.CheckEqual allow a test helper: it adds its -quickchecks flag to the command line's set and reports through the test runner; only a test calls it
 text/template.ParseFS allow it reads an fs.FS, which has slash names on every system; the doc says so
-text/template.ParseGlob ban v0.35.0 name the files, or walk them with io/fs, and parse with ParseFiles or ParseFS
+text/template.ParseGlob allow it reads the host's files by a pattern in path/filepath's form, which is the portable spelling of a host path
 text/template.Template.ParseFS allow it reads an fs.FS, which has slash names on every system; the doc says so
-text/template.Template.ParseGlob ban v0.35.0 name the files, or walk them with io/fs, and parse with ParseFiles or ParseFS
+text/template.Template.ParseGlob allow it reads the host's files by a pattern in path/filepath's form, which is the portable spelling of a host path
 time.LoadLocation allow a zone by its IANA name, the same names on every system, from the system's database or time/tzdata
 time.LoadLocationFromTZData allow a zone from bytes the caller gives, the same on every system
 time.Time.Unix allow seconds since 1970 UTC on every system; the doc names systems that store them in 32 bits
 time.initLocal allow the local zone, which each system keeps in its own place: a time's instant and its arithmetic are the same on every system
-unsafe.* ban v0.35.0 write the code with no unsafe
+unsafe.Pointer allow it differs by architecture, which is a product's own lint, and by system only where syscall, which is banned, takes it
