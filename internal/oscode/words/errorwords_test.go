@@ -1,0 +1,41 @@
+package words
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestASystemsErrorWordsAreAHitOnlyWhereTheyAreMatched(t *testing.T) {
+	t.Parallel()
+	all, err := table(builtinWords)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		body string
+		want []string
+	}{
+		"a strings call":       {`_ = strings.Contains(err.Error(), "No such file")`, []string{"error-no-such-file"}},
+		"equality":             {`_ = err.Error() != "context canceled"`, []string{"error-canceled"}},
+		"a case":               {`switch out { case "Access is denied.": }`, []string{"error-access-is-denied"}},
+		"output as bytes":      {`_ = bytes.Contains(out, []byte("broken pipe"))`, []string{"error-broken-pipe"}},
+		"a named constant":     {`const gone = "path escapes from parent"; _ = strings.HasSuffix(out, gone)`, []string{"error-path-escapes"}},
+		"text the file makes":  {`_ = strings.Contains(errors.New("open: permission denied").Error(), "permission denied")`, nil},
+		"text of our own":      {`_ = strings.Contains(err.Error(), "held by another run")`, nil},
+		"written, not matched": {`_ = errors.New("permission denied")`, nil},
+	} {
+		src := "package p\nimport (\"bytes\"; \"errors\"; \"strings\")\nfunc f(err error, out string) {\n" + tc.body + "\n}\n"
+		f, perr := parseGo("p/a.go", []byte(src))
+		if perr != nil {
+			t.Fatal(name, perr)
+		}
+		hits, _ := scanGo(all, []goFile{f})
+		var got []string
+		for _, h := range hits {
+			got = append(got, h.id)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: hits %q, want %q", name, got, tc.want)
+		}
+	}
+}

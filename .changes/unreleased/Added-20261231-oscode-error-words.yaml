@@ -1,0 +1,4 @@
+kind: Added
+body: |-
+    `hatch oscode words` finds a match against the words the system or Go's standard library writes for an error, such as `no such file`, and names the error to match instead. A project whose code does this is red until it is mended or listed.
+time: 2026-12-31T17:00:00Z
