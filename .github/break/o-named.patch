@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/shell.go b/internal/oscode/words/shell.go
+index 0d13ed3..e407551 100644
+--- a/internal/oscode/words/shell.go
++++ b/internal/oscode/words/shell.go
+@@ -218,7 +218,7 @@ func (t *temps) pairs(m *yaml.Node, depth int) []pair {
+ 		}
+ 		t.walked += len(from)
+ 		for _, f := range from {
+-			if f = behind(f); depth >= merges || f == nil || f.Kind != yaml.MappingNode {
++			if f = behind(f); depth >= merges*100000 || f == nil || f.Kind != yaml.MappingNode {
+ 				t.note(k.Line, "what is merged here is not read")
+ 				continue
+ 			}
