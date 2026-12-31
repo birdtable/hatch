@@ -3,6 +3,7 @@ package fall
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -72,6 +73,13 @@ func TestCheckHoldsTheListToTheMergeBase(t *testing.T) {
 	q.Found = map[Key]int{a: 3}
 	said(t, check(t, q).Problems, "1 more than the merge base")
 
+	// A renamed list is held to what it held under its old name.
+	git(t, dir, "mv", "list.tsv", "other.tsv")
+	renamed := q
+	renamed.File = "other.tsv"
+	said(t, check(t, renamed).Problems, "1 more than the merge base")
+	git(t, dir, "mv", "other.tsv", "list.tsv")
+
 	// A move takes the line along.
 	git(t, dir, "mv", "a.go", "b.go")
 	put(t, dir, "list.tsv", "b.go\tx\t2\twhy\n")
@@ -93,6 +101,14 @@ func TestCheckHoldsTheListToTheMergeBase(t *testing.T) {
 	q.Judged = func(string) bool { return false }
 	put(t, dir, "list.tsv", "a.go\tx\t2\twhy\n")
 	said(t, check(t, q).Problems, "a.go x: it has a line and nothing for it to hold")
+
+	// A rewrite says which new file it left with no line.
+	put(t, dir, "c.go", "package c\n")
+	git(t, dir, "add", "c.go")
+	q.Judged, q.Write, q.Found = nil, "why", map[Key]int{{"c.go", "x"}: 1}
+	if notes := check(t, q).Notes; !slices.ContainsFunc(notes, func(n string) bool { return strings.HasPrefix(n, "c.go is new") }) {
+		t.Errorf("a rewrite with a new file: notes %q, want one for c.go", notes)
+	}
 }
 
 // A list git cannot read at the merge base is not one that was not there: a new line stays refused.
@@ -126,6 +142,7 @@ func TestCheckRefusesAListItCannotHold(t *testing.T) {
 		{"no such base", "list.tsv", "nowhere", "no merge base"},
 		{"a file that is no list", "a.go", "main", "of the list"},
 		{"a path that is not clean", "x/../list.tsv", "main", "not a clean path"},
+		{"a path with a backslash", `x\list.tsv`, "main", "not a clean path"},
 	} {
 		_, err := Check(t.Context(), Request{Dir: dir, File: c.file, Base: c.base})
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -134,5 +151,35 @@ func TestCheckRefusesAListItCannotHold(t *testing.T) {
 	}
 	if _, err := Check(t.Context(), Request{Dir: dir}); err != nil {
 		t.Errorf("with no list named: %v", err)
+	}
+}
+
+// Each way At cannot answer is an error, and only a path the commit does not hold is not there.
+func TestAtRefusesWhatItCannotRead(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	gittest.Init(t, dir, "-b", "main")
+	put(t, dir, "sub/a.go", "package a\n")
+	commit(t, dir)
+	r, err := open(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ rev, rel, want string }{
+		{"HEAD", `sub\a.go`, "not a clean path"},
+		{"HEAD", "x/../sub/a.go", "not a clean path"},
+		{"HEAD", "../a.go", "not a clean path"},
+		{"HEAD", ".", "not a clean path"},
+		{"nowhere", "sub/a.go", "cannot be looked for"},
+		{"HEAD", "sub", "cannot be read"},
+		{"HEAD", "Sub/A.go", "as git spells it"},
+	} {
+		_, there, err := At(t.Context(), r.git, r.root, c.rev, c.rel)
+		if there || err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s at %s: there %v, %v, want %q", c.rel, c.rev, there, err, c.want)
+		}
+	}
+	if _, there, err := At(t.Context(), r.git, r.root, "HEAD", "sub/none"); there || err != nil {
+		t.Errorf("a path the commit does not hold: there %v, %v", there, err)
 	}
 }
