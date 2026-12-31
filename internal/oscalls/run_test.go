@@ -217,3 +217,43 @@ func TestAReportIsNotRed(t *testing.T) {
 		t.Errorf("a report the project bans: red %v, %q\n%s", red, out, errs)
 	}
 }
+
+func TestAMovedProjectFileOpensNothing(t *testing.T) {
+	t.Parallel()
+	const getwd = "package a\n\nimport \"os\"\n\nvar _ = os.Getwd\n"
+	const bans = "os.Getwd ban take the folder as a parameter\n"
+	dir := committed(t, map[string]string{"a.go": getwd, "own.txt": bans})
+	q := Request{Dir: dir, List: "calls.tsv", Project: "own.txt", Write: "there at the start"}
+	if red, out, errs := run(t, q); red {
+		t.Fatalf("the first list: red\n%s%s", out, errs)
+	}
+	land(t, dir)
+
+	put(t, dir, "a.go", getwd+"\nvar _ = os.Getwd\n")
+	git(t, dir, "mv", "own.txt", "x.txt")
+	q.Project = "x.txt"
+	if red, out, errs := run(t, q); !red || !slices.Equal(rows(out), []string{"a.go os.Getwd"}) || strings.Contains(errs, "removes") {
+		t.Errorf("a renamed file: red %v, %q\n%s", red, out, errs)
+	}
+
+	git(t, dir, "rm", "-q", "-f", "x.txt")
+	put(t, dir, "y.txt", strings.Repeat("# nothing of the old file's text\n", 9)+bans)
+	git(t, dir, "add", "y.txt")
+	q.Project = "y.txt"
+	if red, _, errs := run(t, q); !red || !strings.Contains(errs, "own.txt, which this change removes") {
+		t.Errorf("a file git does not pair: red %v\n%s", red, errs)
+	}
+}
+
+func TestAProjectsBanStandsOverAnAllowAndAReport(t *testing.T) {
+	t.Parallel()
+	const uses = "package a\n\nimport \"os\"\n\nvar (\n\t_ = os.Hostname\n\t_ = os.Link\n)\n"
+	want := []string{"a.go os.Hostname", "a.go os.Link"}
+	for _, bans := range []string{"os.Hostname ban no\nos.Link ban no\n", "os.* ban no\n"} {
+		dir := committed(t, map[string]string{"a.go": uses, "own.txt": bans})
+		red, out, errs := run(t, Request{Dir: dir, Project: "own.txt"})
+		if !red || !slices.Equal(rows(out), want) || !strings.Contains(errs, " 0 undecided") {
+			t.Errorf("%q: red %v, %q\n%s", bans, red, out, errs)
+		}
+	}
+}

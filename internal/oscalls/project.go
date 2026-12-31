@@ -56,15 +56,32 @@ func readProject(ctx context.Context, dir, rel string) (project, error) {
 	return out, nil
 }
 
-// over is ds with the project's bans; a call hatch bans already keeps hatch's line.
+// over is ds with the project's bans, which stand over hatch's allow and report, by name or by
+// package; a call hatch bans already keeps hatch's line.
 func (p project) over(ds map[string]decision) map[string]decision {
 	out := maps.Clone(ds)
-	for name, d := range p.bans {
-		if out[name].kind != ban {
+	put := func(name string, d decision) {
+		if was := out[name]; was.kind != ban {
+			d.name, d.was = name, was.kind
 			out[name] = d
 		}
 	}
+	for name, d := range p.bans {
+		put(name, d)
+	}
+	for name := range ds {
+		path, _ := census.Split(name)
+		if d, ok := p.bans[path+".*"]; ok {
+			put(name, d)
+		}
+	}
 	return out
+}
+
+// isProject is whether text reads as a project's file with a ban.
+func isProject(text []byte) bool {
+	p, err := parseProject(string(text))
+	return err == nil && len(p.bans) > 0
 }
 
 // door is open for an identifier the project bans now and did not ban before.

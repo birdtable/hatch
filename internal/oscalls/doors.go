@@ -74,7 +74,7 @@ func hold(ctx context.Context, q Request, f *found, ds map[string]decision, own 
 	for k, n := range f.counts {
 		counts[fall.Key{File: k.file, ID: k.id}] = n
 	}
-	doors, err := r.doors(ctx, q, f, own, stderr)
+	doors, said, err := r.doors(ctx, q, f, own, stderr)
 	if err != nil {
 		return fall.Result{}, err
 	}
@@ -90,26 +90,59 @@ func hold(ctx context.Context, q Request, f *found, ds map[string]decision, own 
 	if err != nil {
 		return fall.Result{}, fmt.Errorf("holding the list: %w", err)
 	}
+	out.Notes = append(said.Notes, out.Notes...)
+	out.Problems = append(said.Problems, out.Problems...)
 	return out, nil
 }
 
 // doors are the two of this half beside a move of the hatch pin: a ban the project adds, and a move of
-// its Go version.
+// its Go version. said is what to say of the project's file.
 func (r repository) doors(ctx context.Context, q Request, f *found, own project,
 	stderr io.Writer,
-) ([]fall.Door, error) {
-	var out []fall.Door
+) (out []fall.Door, said fall.Result, err error) {
 	if q.Project != "" {
-		text, err := r.was(ctx, q.Project)
-		if err != nil {
-			return nil, err
+		var door fall.Door
+		if door, said, err = r.projectDoor(ctx, q.Project, own); err != nil {
+			return nil, said, err
 		}
-		before, err := parseProject(string(text))
-		if err != nil {
-			return nil, fmt.Errorf("%s at the merge base: %w", q.Project, err)
+		if door != nil {
+			out = append(out, door)
 		}
-		out = append(out, own.door(before))
 	}
+	out, err = r.goDoor(ctx, q, f, out, stderr)
+	return out, said, err
+}
+
+// projectDoor opens the list for what the project's file bans now and did not at the merge base,
+// under the name it had there. It is nil, and red, where the file was moved and git does not say so.
+func (r repository) projectDoor(ctx context.Context, rel string, own project) (fall.Door, fall.Result, error) {
+	var said fall.Result
+	text, there, err := fall.Held(ctx, r.git, r.root, r.base, rel)
+	if err != nil {
+		return nil, said, fmt.Errorf("%s at the merge base: %w", rel, err)
+	}
+	if !there {
+		lost, err := fall.Lost(ctx, r.git, r.root, r.base, isProject)
+		if err != nil {
+			return nil, said, fmt.Errorf("the project's file: %w", err)
+		}
+		if lost != "" {
+			said.Problems = []string{fmt.Sprintf("%s is not at the merge base, and %s, which this change removes, reads as a project's file: move it with its bans, and change them in a later change", rel, lost)}
+			return nil, said, nil
+		}
+		said.Notes = []string{rel + " is not at the merge base, so its bans are taken as new"}
+	}
+	before, err := parseProject(string(text))
+	if err != nil {
+		return nil, said, fmt.Errorf("%s at the merge base: %w", rel, err)
+	}
+	return own.door(before), said, nil
+}
+
+// goDoor adds to out the door of a move of the module's Go version.
+func (r repository) goDoor(ctx context.Context, q Request, f *found, out []fall.Door,
+	stderr io.Writer,
+) ([]fall.Door, error) {
 	dir, err := resolved(q.Dir)
 	if err != nil {
 		return nil, err

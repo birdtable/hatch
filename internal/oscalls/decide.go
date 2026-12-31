@@ -34,6 +34,8 @@ type decision struct {
 	since string
 	// text is what to call instead for a ban or a report, and why it is safe for an allow.
 	text string
+	// was is the kind of hatch's line a project's ban stands over.
+	was string
 }
 
 // parse reads a decisions file: <name> ban|report <version> <instead>, or <name> allow <why>, the names in
@@ -72,7 +74,10 @@ func parse(text string) (map[string]decision, error) {
 // undecided are the identifiers of c that have no decision, each with why it differs: none by its own
 // name, none for its package, and not only reaching what is allowed.
 func undecided(c *census.Census, ds map[string]decision) map[string]string {
-	settled := c.Settled(func(path, name string) bool { return ds[path+"."+name].kind == allow })
+	settled := c.Settled(func(path, name string) bool {
+		d := ds[path+"."+name]
+		return d.kind == allow || d.was == allow
+	})
 	out := map[string]string{}
 	for _, id := range c.Differ {
 		path, _ := census.Split(id.Name)
