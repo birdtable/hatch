@@ -42,7 +42,7 @@ its whole package.
                      with none at the merge base, takes every hit with REASON
 
 matches: rooted, first, first-any, env, env-any, envs, suffix, text, unescaped, file, build,
-import, selector, name, compared, mode, octal
+import, selector, name, compared, mode, octal, error, slashed, convert
 
 exit codes of hatch oscode words:
   0  green

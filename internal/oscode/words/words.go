@@ -25,6 +25,8 @@ const (
 	matchFile     = "file"
 	matchBuild    = "build"
 	matchError    = "error"
+	matchSlashed  = "slashed"
+	matchConvert  = "convert"
 	matchPath     = "unescaped"
 )
 
@@ -182,7 +184,7 @@ func pattern(match, text string) (*regexp.Regexp, error) {
 		return compile(text)
 	case matchFile, matchBuild:
 		return compile(`^(?:` + text + `)$`)
-	case matchImport, matchSelector, matchName, matchCompared, matchMode, matchOctal:
+	case matchImport, matchSelector, matchName, matchCompared, matchMode, matchOctal, matchSlashed, matchConvert:
 		return nil, nil //nolint:nilnil // no pattern is the answer, not a missing one
 	}
 	return nil, fmt.Errorf("has %q, which is no way to match", match)
