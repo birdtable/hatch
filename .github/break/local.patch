@@ -1,5 +1,5 @@
 diff --git a/internal/oscode/fall/check.go b/internal/oscode/fall/check.go
-index 37f1134..c4f6e16 100644
+index 51939b2..8fae322 100644
 --- a/internal/oscode/fall/check.go
 +++ b/internal/oscode/fall/check.go
 @@ -73,7 +73,7 @@ func (r repo) read(rel string) (l List, there bool, err error) {

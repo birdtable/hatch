@@ -1,5 +1,5 @@
 diff --git a/internal/oscode/words/run.go b/internal/oscode/words/run.go
-index eb70b7c..6d7c221 100644
+index 3ce163f..5815bce 100644
 --- a/internal/oscode/words/run.go
 +++ b/internal/oscode/words/run.go
 @@ -358,7 +358,7 @@ func report(out printer, table []word, got result, held fall.Result) int {

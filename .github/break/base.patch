@@ -1,8 +1,8 @@
 diff --git a/internal/oscode/fall/check.go b/internal/oscode/fall/check.go
-index 37f1134..4407366 100644
+index 51939b2..18847c7 100644
 --- a/internal/oscode/fall/check.go
 +++ b/internal/oscode/fall/check.go
-@@ -267,7 +267,7 @@ func Check(ctx context.Context, q Request) (Result, error) {
+@@ -277,7 +277,7 @@ func Check(ctx context.Context, q Request) (Result, error) {
  		out.Notes = append(out.Notes, byHand(list, q.Found, h.changes.Added)...)
  	}
  	if h.there {

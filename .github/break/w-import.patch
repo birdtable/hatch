@@ -1,5 +1,5 @@
 diff --git a/internal/oscode/words/gofile.go b/internal/oscode/words/gofile.go
-index 96e71b9..58de82b 100644
+index 5101ccd..910fb5e 100644
 --- a/internal/oscode/words/gofile.go
 +++ b/internal/oscode/words/gofile.go
 @@ -177,7 +177,7 @@ func (r *reader) imports() {

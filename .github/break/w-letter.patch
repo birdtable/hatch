@@ -1,8 +1,8 @@
 diff --git a/internal/oscode/words/words.go b/internal/oscode/words/words.go
-index 6788915..aac7673 100644
+index 16da179..dbd2e43 100644
 --- a/internal/oscode/words/words.go
 +++ b/internal/oscode/words/words.go
-@@ -54,7 +54,7 @@ var (
+@@ -55,7 +55,7 @@ var (
  	backslashes = regexp.MustCompile(`\\+`)
  	// an escape a string is written with. A letter that is also a common first letter of a folder
  	// counts only where no other letter follows it.

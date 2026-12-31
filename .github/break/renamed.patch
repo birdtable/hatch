@@ -1,8 +1,8 @@
 diff --git a/internal/oscode/fall/check.go b/internal/oscode/fall/check.go
-index 37f1134..d4705e4 100644
+index 51939b2..754c710 100644
 --- a/internal/oscode/fall/check.go
 +++ b/internal/oscode/fall/check.go
-@@ -179,7 +179,7 @@ func (r repo) held(ctx context.Context, q Request) (held, error) {
+@@ -189,7 +189,7 @@ func (r repo) held(ctx context.Context, q Request) (held, error) {
  		return held{}, err
  	}
  	// A renamed list is held to what it held, or a rename would take any list whole.

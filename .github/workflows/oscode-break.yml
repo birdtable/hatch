@@ -76,6 +76,11 @@ jobs:
           - { break: w-deep, pkg: words, test: TestAJoinedConstantsWordIsCountedOnce }
           - { break: w-anycase, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
           - { break: w-own, pkg: words, test: TestAProjectsNewRowMayBeListedAndAnOldOneMayNot }
+          - { break: w-old, pkg: words, test: TestAProjectsNewRowMayBeListedAndAnOldOneMayNot }
+          - { break: w-renamed, pkg: words, test: TestAProjectsNewRowMayBeListedAndAnOldOneMayNot }
+          - { break: w-since, pkg: words, test: TestAProjectsFileHasNoSinceLine }
+          - { break: w-share, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
+          - { break: w-parts, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
           - { break: case, pkg: fall, test: TestAtRefusesWhatItCannotRead }
           - { break: dot, pkg: fall, test: TestAtRefusesWhatItCannotRead }
           - { break: local, pkg: fall, test: TestAtRefusesWhatItCannotRead }

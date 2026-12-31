@@ -1,8 +1,8 @@
 diff --git a/internal/oscode/words/words.go b/internal/oscode/words/words.go
-index 6788915..1ce6f9c 100644
+index 16da179..c5103f3 100644
 --- a/internal/oscode/words/words.go
 +++ b/internal/oscode/words/words.go
-@@ -147,7 +147,7 @@ func pattern(match, text string) (*regexp.Regexp, error) {
+@@ -162,7 +162,7 @@ func pattern(match, text string) (*regexp.Regexp, error) {
  		return compile(`(?i)^` + q + `(\.exe)?($|\s)`)
  	case "env", "env-any", "envs":
  		if match == "env-any" {

@@ -1,8 +1,8 @@
 diff --git a/internal/oscode/words/words.go b/internal/oscode/words/words.go
-index 6788915..f2fe862 100644
+index 16da179..c92a10b 100644
 --- a/internal/oscode/words/words.go
 +++ b/internal/oscode/words/words.go
-@@ -154,7 +154,7 @@ func pattern(match, text string) (*regexp.Regexp, error) {
+@@ -169,7 +169,7 @@ func pattern(match, text string) (*regexp.Regexp, error) {
  		}
  		return compile(fold + `^` + name + `($|=)|\$\{?` + name + `\b|%` + name + `%`)
  	case "suffix":

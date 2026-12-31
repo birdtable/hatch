@@ -1,8 +1,8 @@
 diff --git a/internal/oscode/words/words.go b/internal/oscode/words/words.go
-index 6788915..500fd7e 100644
+index 16da179..fc9664a 100644
 --- a/internal/oscode/words/words.go
 +++ b/internal/oscode/words/words.go
-@@ -152,7 +152,7 @@ func pattern(match, text string) (*regexp.Regexp, error) {
+@@ -167,7 +167,7 @@ func pattern(match, text string) (*regexp.Regexp, error) {
  		if match == "envs" {
  			name = q + `[A-Z_]*`
  		}

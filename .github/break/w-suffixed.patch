@@ -1,8 +1,8 @@
 diff --git a/internal/oscode/words/words.go b/internal/oscode/words/words.go
-index 6788915..cc53104 100644
+index 16da179..ae6b161 100644
 --- a/internal/oscode/words/words.go
 +++ b/internal/oscode/words/words.go
-@@ -60,7 +60,7 @@ var (
+@@ -61,7 +61,7 @@ var (
  
  // escapes is whether every backslash of v starts an escape and v names no file with a suffix.
  func escapes(v string) bool {
@@ -10,4 +10,4 @@ index 6788915..cc53104 100644
 +	if suffixed.MatchString(v) && v == "" {
  		return false
  	}
- 	for _, at := range backslashes.FindAllStringIndex(v, -1) {
+ 	runs := backslashes.FindAllStringIndex(v, -1)
