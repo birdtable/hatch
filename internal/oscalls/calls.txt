@@ -16,12 +16,12 @@ crypto/internal/entropy/scratch.mmap allow go1.28 scratch memory for the system'
 crypto/internal/entropy/scratch.munmap allow go1.28 gives that scratch memory back
 crypto/internal/entropy/v1.0.0.Seed allow the system's randomness on every system, as crypto/rand.Read's
 crypto/internal/sysrand.read allow the system's randomness on every system, as crypto/rand.Read's
-crypto/internal/upki.OpenIndex allow go1.28 reads the machine's revocation cache, which is checked where the machine has one, as its root certificates are its own; a machine with none is not checked
-crypto/internal/upki.readFilterFile allow go1.28 reads a file of that cache whole on every system; Windows opens it so that its producer can still replace it
+crypto/internal/upki.OpenIndex allow go1.28 opens the machine's revocation cache; with none found the connection proceeds by default, so the machine's data decides, as with its trusted roots
+crypto/internal/upki.readFilterFile allow go1.28 reads a file of that cache whole on every system, so the machine's data decides; Windows opens it so that its producer can still replace it
 crypto/rand.Read allow it reads the system's randomness on every system and never fails; the doc lists which call each system uses
 crypto/rand.Reader allow the system's randomness on every system; the doc lists which call each system uses
 crypto/tls.Listen allow the generic dialer or listener: a tcp or udp network means the same on every system; a unix or ip network named in its string is not seen: these lines ban names, not network strings
-crypto/tls.UPKIRevocationConfig.Directory allow go1.28 a path the caller gives; only the default, when it is empty, is each system's usual cache directory
+crypto/tls.UPKIRevocationConfig.Directory allow go1.28 an empty value searches each system's own cache folders; a path the caller gives is used as it is
 crypto/x509..systemVerify allow the system's trusted roots, which a TLS client wants on each system
 crypto/x509.Certificate.Verify allow the system's trusted roots, which a TLS client wants on each system, when Roots is nil
 crypto/x509.SetFallbackRoots allow roots a program brings for a system with none; the doc names a debug setting
@@ -510,7 +510,7 @@ runtime/debug.FreeOSMemory allow the runtime's own memory and scheduling, which 
 runtime/debug.PrintStack allow it writes the same on every system, to a writer the program sets; who may call it is a product's own lint
 runtime/debug.SetMaxThreads allow the runtime's own memory and scheduling, which mean the same on every system
 runtime/pprof..readMapping allow a profile's figures are the system's to measure; the profile's form is the same on every system
-runtime/pprof.Profile allow go1.28 a profile the program fills and writes in the same format; what the runtime's own memory profiles can total is as each system counts memory
+runtime/pprof.Profile allow go1.28 a profile's figures are the system's to measure; the profile's form is the same on every system, and the part of the process memory profile outside Go is measured on Linux and Darwin alone
 runtime/pprof.addMaxRSS allow a profile's figures are the system's to measure; the profile's form is the same on every system
 syscall.* ban v0.35.0 call the platform library that covers the need
 testing..sub allow the test runner's own clock, which a benchmark reads the same way on every system
