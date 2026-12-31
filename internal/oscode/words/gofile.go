@@ -220,7 +220,7 @@ func (r *reader) node(n ast.Node) bool {
 	case *ast.SelectorExpr:
 		r.byMatch(matchSelector, r.named(x), x)
 	case *ast.FuncDecl:
-		r.slashed(x)
+		r.homeAlone(x)
 	case *ast.CallExpr:
 		r.call(x)
 	case *ast.SwitchStmt:
