@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/fall/check.go b/internal/oscode/fall/check.go
+index 37f1134..c4f6e16 100644
+--- a/internal/oscode/fall/check.go
++++ b/internal/oscode/fall/check.go
+@@ -73,7 +73,7 @@ func (r repo) read(rel string) (l List, there bool, err error) {
+ // answered that rev holds no such path: any failure is an error.
+ func At(ctx context.Context, git gitrun.Git, root, rev, rel string) (text []byte, there bool, err error) {
+ 	// git reads the path as written, so one that is not clean would name nothing and read as absent.
+-	if rel != path.Clean(rel) || strings.Contains(rel, `\`) || !filepath.IsLocal(filepath.FromSlash(rel)) || rel == "." {
++	if rel != path.Clean(rel) || strings.Contains(rel, `\`) ||  rel == "." {
+ 		return nil, false, fmt.Errorf("%s is not a clean path from the root, with /", rel)
+ 	}
+ 	entry, err := git.Tree(ctx, root, rev, rel, false)

@@ -1,5 +1,5 @@
 diff --git a/internal/oscode/words/gofile.go b/internal/oscode/words/gofile.go
-index 5a93b0d..c4c53da 100644
+index 96e71b9..abcf8b8 100644
 --- a/internal/oscode/words/gofile.go
 +++ b/internal/oscode/words/gofile.go
 @@ -221,7 +221,7 @@ func (r *reader) node(n ast.Node) bool {

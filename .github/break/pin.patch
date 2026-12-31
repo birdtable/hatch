@@ -1,8 +1,8 @@
 diff --git a/internal/oscode/fall/check.go b/internal/oscode/fall/check.go
-index 538d3ec..559fe24 100644
+index 37f1134..439f39c 100644
 --- a/internal/oscode/fall/check.go
 +++ b/internal/oscode/fall/check.go
-@@ -135,7 +135,7 @@ func pinned(data []byte) string {
+@@ -151,7 +151,7 @@ func pinned(data []byte) string {
  // pinDoor is open, in a change that moves the hatch pin up, for the ids that came in after the
  // release pinned before it.
  func pinDoor(was, now string, since func(string) string) Door {

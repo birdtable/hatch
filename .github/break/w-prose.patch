@@ -1,5 +1,5 @@
 diff --git a/internal/oscode/words/golden.go b/internal/oscode/words/golden.go
-index 3b7d073..54a3101 100644
+index 28497b0..7bd58cb 100644
 --- a/internal/oscode/words/golden.go
 +++ b/internal/oscode/words/golden.go
 @@ -16,7 +16,7 @@ func scanGolden(table []word, rel string, src []byte) []hit {

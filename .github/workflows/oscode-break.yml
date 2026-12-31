@@ -76,6 +76,14 @@ jobs:
           - { break: w-deep, pkg: words, test: TestAJoinedConstantsWordIsCountedOnce }
           - { break: w-anycase, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
           - { break: w-own, pkg: words, test: TestAProjectsNewRowMayBeListedAndAnOldOneMayNot }
+          - { break: case, pkg: fall, test: TestAtRefusesWhatItCannotRead }
+          - { break: dot, pkg: fall, test: TestAtRefusesWhatItCannotRead }
+          - { break: local, pkg: fall, test: TestAtRefusesWhatItCannotRead }
+          - { break: nolook, pkg: fall, test: TestAtRefusesWhatItCannotRead }
+          - { break: remainder, pkg: fall, test: TestTheListOnlyFalls }
+          - { break: w-escape, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
+          - { break: w-suffixed, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
+          - { break: w-letter, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

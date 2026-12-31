@@ -1,5 +1,5 @@
 diff --git a/internal/oscode/words/gofile.go b/internal/oscode/words/gofile.go
-index 5a93b0d..6cc7f47 100644
+index 96e71b9..ae485c5 100644
 --- a/internal/oscode/words/gofile.go
 +++ b/internal/oscode/words/gofile.go
 @@ -244,7 +244,7 @@ func (r *reader) binary(x *ast.BinaryExpr) bool {

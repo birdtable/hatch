@@ -1,5 +1,5 @@
 diff --git a/internal/oscode/words/run.go b/internal/oscode/words/run.go
-index 086f827..ca3c31d 100644
+index eb70b7c..8f1714d 100644
 --- a/internal/oscode/words/run.go
 +++ b/internal/oscode/words/run.go
 @@ -221,7 +221,7 @@ func (t tree) golden(ctx context.Context, table []word, specs []string, seen fun

@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/words.go b/internal/oscode/words/words.go
+index 6788915..aac7673 100644
+--- a/internal/oscode/words/words.go
++++ b/internal/oscode/words/words.go
+@@ -54,7 +54,7 @@ var (
+ 	backslashes = regexp.MustCompile(`\\+`)
+ 	// an escape a string is written with. A letter that is also a common first letter of a folder
+ 	// counts only where no other letter follows it.
+-	escape   = regexp.MustCompile(`^([nrt]|[abfv]($|[^A-Za-z])|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|[0-7]{3}|["'/])`)
++	escape   = regexp.MustCompile(`^([nrt]|[abfv]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|[0-7]{3}|["'/])`)
+ 	suffixed = regexp.MustCompile(`[^\\/]\.[A-Za-z][A-Za-z0-9]*$`)
+ )
+ 

@@ -1,5 +1,5 @@
 diff --git a/internal/oscode/words/run.go b/internal/oscode/words/run.go
-index 086f827..183e2ad 100644
+index eb70b7c..be77f1c 100644
 --- a/internal/oscode/words/run.go
 +++ b/internal/oscode/words/run.go
 @@ -164,7 +164,7 @@ func chosen(all, changed []string) (files []string, seen func(string) bool) {

@@ -1,8 +1,8 @@
 diff --git a/internal/oscode/fall/check.go b/internal/oscode/fall/check.go
-index 538d3ec..90ffe27 100644
+index 37f1134..aa3095f 100644
 --- a/internal/oscode/fall/check.go
 +++ b/internal/oscode/fall/check.go
-@@ -84,7 +84,7 @@ func At(ctx context.Context, git gitrun.Git, root, rev, rel string) (text []byte
+@@ -85,7 +85,7 @@ func At(ctx context.Context, git gitrun.Git, root, rev, rel string) (text []byte
  	}
  	s, err := git.Blob(ctx, root, rev+":"+rel)
  	if err != nil {

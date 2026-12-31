@@ -1,5 +1,5 @@
 diff --git a/internal/oscode/words/gofile.go b/internal/oscode/words/gofile.go
-index 5a93b0d..43e8ce5 100644
+index 96e71b9..05a6ec9 100644
 --- a/internal/oscode/words/gofile.go
 +++ b/internal/oscode/words/gofile.go
 @@ -309,7 +309,7 @@ const deepest = 16
