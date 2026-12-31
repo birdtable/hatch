@@ -105,6 +105,16 @@ func otherCase(ctx context.Context, git gitrun.Git, root, rev, rel string) error
 	return nil
 }
 
+// Held is At, under the name rel had at rev where the change since renamed it: a file held to what
+// it was is not taken for new because it was renamed.
+func Held(ctx context.Context, git gitrun.Git, root, rev, rel string) (text []byte, there bool, err error) {
+	c, err := repo{git, root}.changes(ctx, rev)
+	if err != nil {
+		return nil, false, err
+	}
+	return At(ctx, git, root, rev, cmp.Or(c.Moved[rel], rel))
+}
+
 // changes are the files moved and added from rev to the index, which holds the files a half reads. No
 // verb of go-gitrun pairs a moved file with its old path, so this is diff-index run as it stands.
 func (r repo) changes(ctx context.Context, rev string) (Changes, error) {

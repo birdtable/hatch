@@ -302,7 +302,7 @@ func (r *reader) constant(id *ast.Ident) ast.Expr {
 	return nil
 }
 
-// deepest bounds the constants followed: code that does not compile may declare one by itself.
+// deepest bounds the constants followed, one through another: code that does not compile may declare one by itself.
 const deepest = 16
 
 // fold is the value of a constant string or char: a literal, a constant the file or its package
@@ -320,16 +320,16 @@ func (r *reader) fold(e ast.Expr, depth int, named *[]string) (string, bool) {
 		v, err := strconv.Unquote(x.Value)
 		return v, err == nil
 	case *ast.ParenExpr:
-		return r.fold(x.X, depth+1, named)
+		return r.fold(x.X, depth, named)
 	case *ast.BinaryExpr:
 		if x.Op != token.ADD {
 			return "", false
 		}
-		a, ok := r.fold(x.X, depth+1, named)
+		a, ok := r.fold(x.X, depth, named)
 		if !ok {
 			return "", false
 		}
-		b, ok := r.fold(x.Y, depth+1, named)
+		b, ok := r.fold(x.Y, depth, named)
 		return a + b, ok
 	case *ast.Ident:
 		c := r.constant(x)

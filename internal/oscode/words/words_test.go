@@ -55,6 +55,8 @@ func plants() map[string]string {
 		"plain/esc8.go":     pkg + "var C = `" + bs + "" + bs + "x1b`\n",
 		"plain/esc9.go":     pkg + "var C = `" + bs + "" + bs + "'quux`\n",
 		"plain/esc10.go":    pkg + "var C = `" + bs + "" + bs + "/`\n",
+		"p/c20.go":          pkg + "var C = `" + bs + bs + "nas" + bs + "tmp`\n",
+		"p/d13.go":          pkg + "var J = " + strings.Repeat(`"" + `, 30) + `"/ho" + "me/x"` + "\n",
 		"plain/env2.go":     pkg + "var E = \"$" + "HOMEPAGE\"\nvar F = \"%" + "HOME\"\nvar G = \"HOME" + "WORK=1\"\n",
 		"plain/env.go":      pkg + "var E = \"HOME is where\"\nvar H = \"HOMEPAGE\"\nvar X = \"XDG\"\n",
 		"plain/exe.go":      pkg + "var F = \"the exe file\"\nvar G = \"a.exec\"\nvar H = \"exe\"\n",
@@ -120,6 +122,15 @@ func TestAJoinedConstantsWordIsCountedOnce(t *testing.T) {
 	}
 	if hits := scanGo(words, []goFile{f}); len(hits) != 1 || hits[0].line != 3 {
 		t.Errorf("hits %+v, want one on line 3", hits)
+	}
+}
+
+// A release a project's row claims would open it at every move of the pin.
+func TestAProjectsFileHasNoSinceLine(t *testing.T) {
+	t.Parallel()
+	_, err := table(builtinWords, []byte("since v99.0.0\n"))
+	if err == nil || !strings.Contains(err.Error(), "since line") {
+		t.Errorf("%v, want the line refused", err)
 	}
 }
 
