@@ -1,0 +1,4 @@
+kind: Added
+body: |-
+    `hatch oscode words` finds a test that sets `HOME` and not `USERPROFILE`, and a program a Taskfile or a shell script builds under a name with no `.exe`. A project whose own words file gives one of the ids `test-home` or `build-exe` takes that line out.
+time: 2026-12-31T20:00:00Z
