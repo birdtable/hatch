@@ -20,6 +20,7 @@ func TestASystemsErrorWordsAreAHitOnlyWhereTheyAreMatched(t *testing.T) {
 		"a case":               {`switch out { case "Access is denied.": }`, []string{"error-access-is-denied"}},
 		"output as bytes":      {`_ = bytes.Contains(out, []byte("broken pipe"))`, []string{"error-broken-pipe"}},
 		"a named constant":     {`const gone = "path escapes from parent"; _ = strings.HasSuffix(out, gone)`, []string{"error-path-escapes"}},
+		"joined to a value":    {`_ = strings.Contains(err.Error(), out+": not a directory")`, []string{"error-not-a-directory"}},
 		"text the file makes":  {`_ = strings.Contains(errors.New("open: permission denied").Error(), "permission denied")`, nil},
 		"text of our own":      {`_ = strings.Contains(err.Error(), "held by another run")`, nil},
 		"written, not matched": {`_ = errors.New("permission denied")`, nil},
