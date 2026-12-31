@@ -1,13 +1,13 @@
 diff --git a/internal/oscode/words/shell.go b/internal/oscode/words/shell.go
-index 7974070..b0b50b4 100644
+index 0d13ed3..ed70df0 100644
 --- a/internal/oscode/words/shell.go
 +++ b/internal/oscode/words/shell.go
-@@ -253,7 +253,7 @@ func (t *temps) once(n *yaml.Node, read func() error) error {
- 	had := len(t.hits)
- 	err := read()
- 	switch {
--	case t.seen[n]:
-+	case t.seen[nil]:
- 		t.hits = t.hits[:had]
- 	case len(t.hits) > had:
- 		t.seen[n] = true
+@@ -270,7 +270,7 @@ func (t *temps) once(n *yaml.Node, read func() error) error {
+ 	now := map[int]int{}
+ 	kept := t.hits[:had]
+ 	for _, h := range t.hits[had:] {
+-		if now[h.line]++; now[h.line] > t.given[n][h.line] {
++		if now[h.line]++; now[h.line] > 0 {
+ 			t.given[n][h.line] = now[h.line]
+ 			kept = append(kept, h)
+ 		}

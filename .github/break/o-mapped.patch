@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/shell.go b/internal/oscode/words/shell.go
+index 0d13ed3..1617f00 100644
+--- a/internal/oscode/words/shell.go
++++ b/internal/oscode/words/shell.go
+@@ -437,7 +437,7 @@ func scanTemps(rel string, src []byte) ([]hit, []string, error) {
+ 		read = t.taskfile
+ 	}
+ 	err := read(doc.Content[0])
+-	if err == nil && t.walked > mapped {
++	if err == nil && t.walked > mapped*1000 {
+ 		err = fmt.Errorf("%s is not read: more is merged into its mappings than is read", rel)
+ 	}
+ 	slices.SortStableFunc(t.hits, func(a, b hit) int { return cmp.Compare(a.line, b.line) })
