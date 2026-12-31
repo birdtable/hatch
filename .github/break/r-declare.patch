@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/tools.go b/internal/oscode/words/tools.go
+index 155a101..2cdeddb 100644
+--- a/internal/oscode/words/tools.go
++++ b/internal/oscode/words/tools.go
+@@ -33,7 +33,7 @@ func declare(got result, own []word, file string, whole bool) result {
+ 			return false
+ 		}
+ 		used[h.text] = true
+-		return true
++		return false
+ 	})
+ 	for _, name := range slices.Sorted(maps.Keys(used)) {
+ 		switch {

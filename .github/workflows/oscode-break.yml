@@ -27,11 +27,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { break: o-judged, pkg: words, test: TestTMPDIRAloneIsSeenInScriptsTaskfilesAndWorkflows }
-          - { break: o-once, pkg: words, test: TestTMPDIRAloneIsSeenInScriptsTaskfilesAndWorkflows }
-          - { break: o-mapped, pkg: words, test: TestAMappingThatMergesItselfTwiceIsNotRead }
-          - { break: o-moved, pkg: words, test: TestAListOrWordsFileMovedAsideIsRed }
-          - { break: o-named, pkg: words, test: TestAMappingThatMergesItselfIsNamed }
+          - { break: r-hit, pkg: words, test: TestACommandNotOnEveryImageIsAHit }
+          - { break: r-run, pkg: words, test: TestACommandNotOnEveryImageIsAHit }
+          - { break: r-flag, pkg: words, test: TestACommandNotOnEveryImageIsAHit }
+          - { break: r-var, pkg: words, test: TestACommandNamedByAVariableIsNotChecked }
+          - { break: r-else, pkg: words, test: TestAWordAfterATemplatesElseIsNotTakenForACommand }
+          - { break: r-image, pkg: words, test: TestTheListedCommandsAreOnThisImage }
+          - { break: r-declare, pkg: words, test: TestADeclaredToolPassesAndADeadLineDoesNot }
+          - { break: r-listed, pkg: words, test: TestADeclaredToolPassesAndADeadLineDoesNot }
+          - { break: r-pinned, pkg: words, test: TestADeclaredToolPassesAndADeadLineDoesNot }
+          - { break: r-dead, pkg: words, test: TestADeclaredToolPassesAndADeadLineDoesNot }
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

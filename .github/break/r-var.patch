@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/tools.go b/internal/oscode/words/tools.go
+index 155a101..8c8d7ea 100644
+--- a/internal/oscode/words/tools.go
++++ b/internal/oscode/words/tools.go
+@@ -115,7 +115,7 @@ func (t *temps) command(args []*syntax.Word, off int, functions map[string]bool)
+ 		line := off + int(args[0].Pos().Line())
+ 		name, known := literal(args[0])
+ 		if !known || strings.Contains(name, templateWord) {
+-			t.note(line, "a command named by a variable or a template is not checked")
++			_ = line
+ 			return
+ 		}
+ 		switch {

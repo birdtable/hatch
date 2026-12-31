@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/tools.go b/internal/oscode/words/tools.go
+index 155a101..e5a9489 100644
+--- a/internal/oscode/words/tools.go
++++ b/internal/oscode/words/tools.go
+@@ -123,7 +123,7 @@ func (t *temps) command(args []*syntax.Word, off int, functions map[string]bool)
+ 		case t.parted[line]:
+ 			t.note(line, "a command on a line a template's else parts is not checked")
+ 		default:
+-			t.hits = append(t.hits, hit{t.rel, line, toolID, name})
++			t.note(line, name)
+ 		}
+ 		switch name {
+ 		case "command", "env", "exec", "nohup", "time", "xargs": // each runs the command named after it
