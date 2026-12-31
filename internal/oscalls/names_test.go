@@ -50,7 +50,7 @@ func TestAPromotedNameIsFound(t *testing.T) {
 func unmet(ctx context.Context, environ []string, ds map[string]decision) ([]string, error) {
 	left, paths := map[string]bool{}, map[string]bool{}
 	for name, d := range ds {
-		if d.kind == ban {
+		if d.kind != allow {
 			path, _ := census.Split(name)
 			left[name], paths[path] = true, true
 		}

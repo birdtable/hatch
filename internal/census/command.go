@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -75,7 +76,7 @@ func failed(stderr io.Writer, err error) int {
 
 // inDir is the go on PATH run in dir, under the caller's environment with goEnv and then the
 // census's own variables after it. A failure carries what go wrote to stderr.
-func inDir(dir string) (Go, error) {
+func inDir(dir string, last ...string) (Go, error) {
 	path, err := exec.LookPath("go")
 	if err != nil {
 		return nil, fmt.Errorf("go not found on PATH")
@@ -84,6 +85,7 @@ func inDir(dir string) (Go, error) {
 		return nil, err
 	}
 	return func(ctx context.Context, env []string, args ...string) ([]byte, error) {
+		env = slices.Concat(env, last)
 		res, err := proc.Run(ctx, ending.Graced(proc.Cmd{
 			Path:      path,
 			Args:      args,
@@ -108,6 +110,25 @@ func OfDir(ctx context.Context, dir string) (*Census, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	return take(ctx, goTool)
+}
+
+// OfToolchain takes the census of the Go release named, such as go1.27.4, which the go on PATH
+// fetches where it does not hold it. It runs outside every module, so no go.mod asks for another.
+func OfToolchain(ctx context.Context, release string) (*Census, error) {
+	goTool, err := inDir(string(filepath.Separator), "GOTOOLCHAIN="+release)
+	if err != nil {
+		return nil, err
+	}
+	c, version, err := take(ctx, goTool)
+	if err == nil && version != release {
+		err = fmt.Errorf("go answered as %s, not as %s", version, release)
+	}
+	return c, err
+}
+
+// take is the census of goTool, with its version.
+func take(ctx context.Context, goTool Go) (*Census, string, error) {
 	env, err := goTool(ctx, nil, "env", "GOROOT", "GOVERSION")
 	if err != nil {
 		return nil, "", err
