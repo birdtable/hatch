@@ -49,7 +49,8 @@ const loadMode = packages.NeedName | packages.NeedFiles | packages.NeedSyntax | 
 //
 // A file those loads leave unread and a build with cgo holds is read by one more load, with cgo on,
 // for the machine's own system: Linux in CI. That load needs a C compiler. When it fails on the whole
-// module that is an error; on part of it the files stay unread.
+// module that is an error; on part of it the files stay unread, unless a //line comment moved a use,
+// which is an error on any run.
 func read(ctx context.Context, dir string, environ []string, ports []census.Port, patterns []string) (*reading, error) {
 	root, err := filepath.Abs(dir)
 	if err == nil {
@@ -69,6 +70,9 @@ func read(ctx context.Context, dir string, environ []string, ports []census.Port
 	}
 	return l.reading(patterns)
 }
+
+// errMoved is a //line comment taking a use out of the file cgo made it of.
+var errMoved = errors.New("a //line comment moves a use")
 
 // loader loads the packages of the module at root and gathers what their types say.
 type loader struct {
@@ -185,7 +189,7 @@ func (l *loader) withCgo(ctx context.Context) error {
 		return err
 	}
 	own := census.Port{GOOS: build.Default.GOOS, GOARCH: build.Default.GOARCH}
-	if err := l.load(ctx, own, folders, "CGO_ENABLED=1"); err != nil && l.whole {
+	if err := l.load(ctx, own, folders, "CGO_ENABLED=1"); err != nil && (l.whole || errors.Is(err, errMoved)) {
 		return fmt.Errorf("with cgo on, which needs a C compiler, in %s: %w", strings.Join(folders, " "), err)
 	}
 	return nil
@@ -283,7 +287,7 @@ func (l *loader) uses(p *packages.Package) error {
 				continue // cgo's own file, made of no source
 			}
 			if !source[named] {
-				return fmt.Errorf("%s: a //line comment names it, and it is no file of %s", named, p.PkgPath)
+				return fmt.Errorf("%w: %s is named by one, and is no file of %s", errMoved, named, p.PkgPath)
 			}
 			name, made = named, true
 		}
@@ -313,7 +317,7 @@ func (l *loader) idents(p *packages.Package, f *ast.File, owners map[*ast.Ident]
 		}
 		at := p.Fset.PositionFor(ident.Pos(), made)
 		if made && at.Filename != name {
-			moved = fmt.Errorf("%s: a //line comment moves the use of %s to %s", name, id, at.Filename)
+			moved = fmt.Errorf("%w: the use of %s in %s is put in %s", errMoved, id, name, at.Filename)
 		}
 		l.add(at, id)
 		return true

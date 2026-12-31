@@ -255,10 +255,12 @@ func TestALineCommentHidesNothing(t *testing.T) {
 	dir = plant(t, map[string]string{
 		"cg/a.go": "package cg\n\nimport \"C\"\n\nimport \"os\"\n\n//line /elsewhere/x.go:1\nvar _ = os.Chown\n",
 	})
-	out.Reset()
-	_, err := judge(t.Context(), module{dir, os.Environ(), []string{"./..."}}, decisions(t), &out, &errs)
-	if err == nil || !strings.Contains(err.Error(), "//line") {
-		t.Errorf("a cgo file: %v, %q", err, out.String())
+	for _, pattern := range []string{"./...", "./cg"} {
+		out.Reset()
+		_, err := judge(t.Context(), module{dir, os.Environ(), []string{pattern}}, decisions(t), &out, &errs)
+		if err == nil || !strings.Contains(err.Error(), "//line") {
+			t.Errorf("a cgo file, %s: %v, %q", pattern, err, out.String())
+		}
 	}
 }
 
