@@ -19,11 +19,11 @@ func (r *reader) errorWords(e ast.Expr) {
 			e = c.Args[0]
 		}
 	}
-	r.matched[e] = true
 	v, ok := r.fold(e, 0, &join{})
 	if !ok {
-		return
+		return // what is not fixed text may hold what the file writes
 	}
+	r.matched[e] = true
 	for _, w := range r.table {
 		if w.match == matchError && w.re.MatchString(v) {
 			r.add(w, e, v)
