@@ -84,7 +84,7 @@ func TestAProjectsBanOfABanInTestsOpensTheOtherFilesAlone(t *testing.T) {
 // only a ban is added by hand.
 func TestAHandLine(t *testing.T) {
 	t.Parallel()
-	ds, err := parse("os.Rename ban v0.36.0 hand x\nos.NoSuchBan ban v0.36.0 hand y\n")
+	ds, err := parse("os.NoSuchBan ban v0.36.0 hand y\nos.Rename ban v0.36.0 hand x\n")
 	if err != nil {
 		t.Fatal(err)
 	}

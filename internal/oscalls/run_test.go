@@ -319,7 +319,7 @@ func TestABanThatNamesNothingIsSaid(t *testing.T) {
 func TestAProjectsBanStandsOverAnAllowAndAReport(t *testing.T) {
 	t.Parallel()
 	const uses = "package a\n\nimport \"os\"\n\nvar (\n\t_ = os.Hostname\n\t_ = os.Chmod\n)\n"
-	want := []string{"a.go os.Hostname", "a.go os.Chmod"}
+	want := []string{"a.go os.Chmod", "a.go os.Hostname"}
 	for _, bans := range []string{"os.Hostname ban no\nos.Chmod ban no\n", "os.* ban no\n"} {
 		dir := committed(t, map[string]string{"a.go": uses, "own.txt": bans})
 		red, out, errs := run(t, Request{Dir: dir, Project: "own.txt"})
