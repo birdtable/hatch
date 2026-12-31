@@ -1,0 +1,13 @@
+diff --git a/internal/oscalls/deps.go b/internal/oscalls/deps.go
+index 7cffa35..1eb2772 100644
+--- a/internal/oscalls/deps.go
++++ b/internal/oscalls/deps.go
+@@ -36,7 +36,7 @@ func (s *sources) parse(fset *token.FileSet, filename string, src []byte) (*ast.
+ 	if f == nil {
+ 		return f, err //nolint:wrapcheck // go/packages reads the parser's own error list
+ 	}
+-	if rel, relErr := filepath.Rel(s.root, filename); relErr == nil && filepath.IsLocal(rel) {
++	if rel, relErr := filepath.Rel(s.root, filename); relErr == nil && filepath.IsLocal(rel) && rel == "" {
+ 		return f, err //nolint:wrapcheck // go/packages reads the parser's own error list
+ 	}
+ 	for _, d := range f.Decls {
