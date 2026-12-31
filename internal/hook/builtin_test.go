@@ -47,12 +47,12 @@ func shimPush(t *testing.T, tr tree, sha string, env ...string) (int, string) {
 	return hookRun(t, tr.top, append(baseEnv(), env...), line, "pre-push", "--remote=origin", "--url=https://example.invalid/r.git")
 }
 
-// The built-in check is hatch's leak with the private-names list and gofmt -l over the tree, in 10 seconds, after
+// The built-in check is hatch's leak with the private-names list and gofmt -l over the tree, in a minute, after
 // a warm-up of leak's scanner, and each is a line hatch takes.
 //
-// What it costs when this fails: a library on the shim pushes with a step gone, a longer budget, or a line hatch
+// What it costs when this fails: a library on the shim pushes with a step gone, another budget, or a line hatch
 // refuses as usage.
-func TestTheBuiltInPushCheckIsLeakAndGofmtInTenSeconds(t *testing.T) {
+func TestTheBuiltInPushCheckIsLeakAndGofmtInAMinute(t *testing.T) {
 	t.Parallel()
 	b := pushCheck()
 	if want := []string{"leak", "--warm"}; !slices.Equal(b.warm, want) {
