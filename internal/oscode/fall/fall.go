@@ -98,7 +98,8 @@ func (l List) Hold(found map[Key]int, judged func(file string) bool) (spared map
 		switch {
 		case n <= line:
 			spared[k] = true
-			if n < line {
+			// A file the run did not read may hold more than was found in it.
+			if n < line && judged(k.File) {
 				problems = append(problems, fmt.Sprintf("%s: its line says %d and the file now holds %d: lower the line, so the list only falls", k, line, n))
 			}
 		case line > 0:
@@ -228,6 +229,9 @@ func (l List) Rewrite(found map[Key]int, judged func(string) bool, moved map[str
 	}
 	for k, n := range found {
 		line, ok := l[k]
+		if ok && !judged(k.File) {
+			continue // kept as it was, above
+		}
 		if from, was := moved[k.File]; was && !ok {
 			line, ok = l[Key{from, k.ID}]
 		}
