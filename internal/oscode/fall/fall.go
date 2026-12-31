@@ -114,13 +114,13 @@ func (l List) Hold(found map[Key]int, judged func(file string) bool) (spared map
 	return spared, problems
 }
 
-// A Door says which ids may be added to the list in this change, and why. What makes an id new is each
+// A Door says which lines may be added to the list in this change, and why. What makes an id new is each
 // half's own to say.
-type Door func(id string) (why string, open bool)
+type Door func(k Key) (why string, open bool)
 
-func opened(id string, doors []Door) (string, bool) {
+func opened(k Key, doors []Door) (string, bool) {
 	for _, d := range doors {
-		if why, open := d(id); open {
+		if why, open := d(k); open {
 			return why, true
 		}
 	}
@@ -178,7 +178,7 @@ func overBy(now, base List, c Changes, doors []Door) counts {
 		if from, ok := c.Moved[k.File]; ok && was == 0 {
 			was = base[Key{from, k.ID}].Count
 		}
-		if _, open := opened(k.ID, doors); l.Count > was && !open {
+		if _, open := opened(k, doors); l.Count > was && !open {
 			out.set(k, l.Count-was)
 		}
 	}
@@ -244,7 +244,7 @@ func (l List) Rewrite(found map[Key]int, judged func(string) bool, moved map[str
 		if from, was := moved[k.File]; was && !ok {
 			line, ok = l[Key{from, k.ID}]
 		}
-		why, open := opened(k.ID, doors)
+		why, open := opened(k, doors)
 		switch {
 		case first != "":
 			line = Line{n, first}

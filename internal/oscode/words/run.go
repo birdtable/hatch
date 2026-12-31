@@ -296,8 +296,8 @@ func (t tree) ownDoor(ctx context.Context, file, base string, own []word) (fall.
 		}
 	}
 	lost := len(said.Problems) > 0
-	return func(id string) (string, bool) {
-		named := func(w word) bool { return w.id == id }
+	return func(k fall.Key) (string, bool) {
+		named := func(w word) bool { return w.id == k.ID }
 		return "row added in " + file, !lost && slices.ContainsFunc(own, named) && !slices.ContainsFunc(was, named)
 	}, said, nil
 }

@@ -60,6 +60,50 @@ env-XDG | E | XDG_ | envs | - | variables Linux sets | a library that answers th
 end-exe | F | .exe | suffix | - | Windows's name for a program | a library that names a program for the system it runs on
 end-bat | F | .bat | suffix | - | a Windows script | a program that runs on every system
 end-cmd | F | .cmd | suffix | - | a Windows script | a program that runs on every system
+since v0.36.0
+prog-launchctl | program | launchctl | first | - | a program one system has | a library that does the job on the system it runs on
+prog-systemctl | program | systemctl | first | - | a program one system has | a library that does the job on the system it runs on
+prog-loginctl | program | loginctl | first | - | a program one system has | a library that does the job on the system it runs on
+prog-journalctl | program | journalctl | first | - | a program one system has | a library that does the job on the system it runs on
+prog-schtasks | program | schtasks | first | - | a program one system has | a library that does the job on the system it runs on
+prog-crontab | program | crontab | first | - | a program one system has | a library that does the job on the system it runs on
+prog-sysctl | program | sysctl | first | - | a program one system has | a library that does the job on the system it runs on
+prog-uname | program | uname | first | - | a program one system has | a library that does the job on the system it runs on
+prog-sw_vers | program | sw_vers | first | - | a program one system has | a library that does the job on the system it runs on
+prog-vm_stat | program | vm_stat | first | - | a program one system has | a library that does the job on the system it runs on
+prog-pmset | program | pmset | first | - | a program one system has | a library that does the job on the system it runs on
+prog-tasklist | program | tasklist | first | - | a program one system has | a library that does the job on the system it runs on
+prog-taskkill | program | taskkill | first | - | a program one system has | a library that does the job on the system it runs on
+prog-powershell | program | powershell | first | - | a program one system has | a library that does the job on the system it runs on
+prog-pwsh | program | pwsh | first | - | a program one system has | a library that does the job on the system it runs on
+prog-osascript | program | osascript | first | - | a program one system has | a library that does the job on the system it runs on
+prog-ioreg | program | ioreg | first | - | a program one system has | a library that does the job on the system it runs on
+prog-lsappinfo | program | lsappinfo | first | - | a program one system has | a library that does the job on the system it runs on
+prog-plutil | program | plutil | first | - | a program one system has | a library that does the job on the system it runs on
+prog-codesign | program | codesign | first | - | a program one system has | a library that does the job on the system it runs on
+prog-dscl | program | dscl | first | - | a program one system has | a library that does the job on the system it runs on
+prog-icacls | program | icacls | first | - | a program one system has | a library that does the job on the system it runs on
+prog-cygpath | program | cygpath | first | - | a program one system has | a library that does the job on the system it runs on
+prog-xdg-open | program | xdg-open | first | - | a program one system has | a library that does the job on the system it runs on
+prog-pbcopy | program | pbcopy | first | - | a program one system has | a library that does the job on the system it runs on
+prog-ldd | program | ldd | first | - | a program one system has | a library that does the job on the system it runs on
+prog-otool | program | otool | first | - | a program one system has | a library that does the job on the system it runs on
+prog-brew | program | brew | first | - | a program one system has | a library that does the job on the system it runs on
+prog-apt | program | apt | first | - | a program one system has | a library that does the job on the system it runs on
+prog-apt-get | program | apt-get | first | - | a program one system has | a library that does the job on the system it runs on
+env-SystemRoot | E | SystemRoot | env-any | - | a variable one system sets | a library that answers the folder or the shell
+env-windir | E | windir | env-any | - | a variable one system sets | a library that answers the folder or the shell
+env-ProgramFiles | E | ProgramFiles | env-any | - | a variable one system sets | a library that answers the folder or the shell
+env-ComSpec | E | ComSpec | env-any | - | a variable one system sets | a library that answers the folder or the shell
+env-DBUS_SESSION_BUS_ADDRESS | E | DBUS_SESSION_BUS_ADDRESS | env | - | a variable one system sets | a library that answers the folder or the shell
+env-DISPLAY | E | DISPLAY | env | - | a variable one system sets | a library that answers the folder or the shell
+env-WAYLAND_DISPLAY | E | WAYLAND_DISPLAY | env | - | a variable one system sets | a library that answers the folder or the shell
+env-WSL | E | WSL_ | envs | - | variables one system sets | a library that answers the folder or the shell
+import-gopsutil | A | github.com/shirou/gopsutil | import | - | calls into one system, or into each it knows | the platform library that wraps the call
+code-sysctl | A | sysctlbyname | name | - | calls into one system, or into each it knows | the platform library that wraps the call
+file-system | file | .*_((aix|android|darwin|dragonfly|freebsd|hurd|illumos|ios|js|linux|nacl|netbsd|openbsd|plan9|solaris|wasip1|windows|zos|unix)(_[a-z0-9]+)?|other)(_test)?\.go | file | - | a file for one system | a library that holds what differs by system
+build-system | file | aix|android|darwin|dragonfly|freebsd|hurd|illumos|ios|js|linux|nacl|netbsd|openbsd|plan9|solaris|wasip1|windows|zos|unix | build | - | a file built on some systems | a library that holds what differs by system
+end-plist | F | .plist | suffix | - | a macOS service file | a library that installs a service on the system it runs on
 
 # Errors known by their words: matched only where text is compared with them.
 since v0.36.0
@@ -73,18 +117,18 @@ error-file-exists | error | file exists | error | - | an error's words, which an
 error-already-exists | error | file already exists | error | - | an error's words, which another system says differently | errors.Is(err, fs.ErrExist)
 error-not-empty | error | directory not empty | error | - | an error's words, which another system says differently | errors.Is(err, fs.ErrExist)
 error-is-not-empty | error | directory is not empty | error | - | an error's words, which another system says differently | errors.Is(err, fs.ErrExist)
-error-not-a-directory | error | not a directory | error | - | an error's words, which another system says differently | errors.Is(err, syscall.ENOTDIR)
-error-is-a-directory | error | is a directory | error | - | an error's words, which another system says differently | errors.Is(err, syscall.EISDIR)
+error-not-a-directory | error | not a directory | error | - | an error's words, which another system says differently | os.Stat of the path, and what its answer's IsDir says
+error-is-a-directory | error | is a directory | error | - | an error's words, which another system says differently | os.Stat of the path, and what its answer's IsDir says
 error-no-executable | error | executable file not found | error | - | an error's words, which another system says differently | errors.Is(err, exec.ErrNotFound)
-error-path-escapes | error | path escapes from parent | error | - | an error's words, which another system says differently | the error of the library that keeps the path in, such as go-confine's ErrOutside
+error-path-escapes | error | path escapes from parent | error | - | an error's words, which another system says differently | the error of the library that keeps the path in, such as go-files' confine.ErrOutside
 error-closed-network | error | use of closed network connection | error | - | an error's words, which another system says differently | errors.Is(err, net.ErrClosed)
 error-closed-file | error | file already closed | error | - | an error's words, which another system says differently | errors.Is(err, fs.ErrClosed)
 error-canceled | error | context canceled | error | - | an error's words, which another system says differently | errors.Is(err, context.Canceled)
 error-deadline | error | context deadline exceeded | error | - | an error's words, which another system says differently | errors.Is(err, context.DeadlineExceeded)
 error-unexpected-eof | error | unexpected EOF | error | - | an error's words, which another system says differently | errors.Is(err, io.ErrUnexpectedEOF)
-error-broken-pipe | error | broken pipe | error | - | an error's words, which another system says differently | errors.Is(err, syscall.EPIPE)
-error-refused | error | connection refused | error | - | an error's words, which another system says differently | errors.Is(err, syscall.ECONNREFUSED)
-error-refused-windows | error | actively refused it | error | - | an error's words, which another system says differently | errors.Is(err, syscall.ECONNREFUSED)
+error-broken-pipe | error | broken pipe | error | - | an error's words, which another system says differently | an error your own code returns where it writes, or the platform library that knows a closed pipe on each system
+error-refused | error | connection refused | error | - | an error's words, which another system says differently | errors.As for a *net.OpError whose Op is dial, which says no connection was made
+error-refused-windows | error | actively refused it | error | - | an error's words, which another system says differently | errors.As for a *net.OpError whose Op is dial, which says no connection was made
 error-in-use | error | being used by another process | error | - | an error's words, which another system says differently | an error your own code returns where it opens the file
 error-killed | error | signal: killed | error | - | an error's words, which another system says differently | the ended process's state, or the context's error
 

@@ -101,7 +101,7 @@ keeps GRAGAS_NAMES_FILE, HATCH_ALLOW_HOOKS, HATCH_ALLOW_LEAK_RULES and HATCH_MOU
 pushed tree refuses a tools/hatch.mod that is no release pin (a replace, or hatch or another
 github.com/birdtable module at a pseudo-version or a pre-release), then runs this hatch:
 leak --names-list-env GRAGAS_NAMES_FILE, then fmt --dir .
-The checks of one push get 10s in all, and a push that runs past it is refused; building the pinned
+The checks of one push get 60s in all, and a push that runs past it is refused; building the pinned
 gitleaks comes first and is not counted.
 
 --sources      pre-push: the files, from the top of the tree and separated by commas, that a pushed
@@ -347,6 +347,7 @@ type hook struct {
 	stdout, stderr io.Writer
 	b              builtin       // the built-in push check, when c.builtin
 	left           time.Duration // what is left of b.budget for this push
+	cut            bool          // the last run was ended by its context's deadline
 }
 
 // newHook finds git, the top of the work tree, the allowlisted environment and
@@ -814,6 +815,7 @@ func (h *hook) run(ctx context.Context, dir, program string, args, env []string)
 		MaxOutput: maxOutput,
 		Drain:     proc.DefaultDrain,
 	})
+	h.cut = errors.Is(err, context.DeadlineExceeded)
 	code, why := taskEnd(res, err)
 	if why != "" {
 		fmt.Fprintf(h.stderr, "hatch hook %s: the task %s\n", h.c.name, why)

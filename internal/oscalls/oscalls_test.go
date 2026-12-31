@@ -2,12 +2,16 @@ package oscalls
 
 import (
 	"bytes"
+	"fmt"
+	"go/version"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/mod/modfile"
 
 	"github.com/birdtable/hatch/internal/census"
 )
@@ -55,20 +59,100 @@ func rows(out string) []string {
 	return got
 }
 
-// Every identifier of this toolchain's census is decided, and every decision names one.
-func TestEveryDifferingIdentifierIsDecided(t *testing.T) {
-	t.Parallel()
-	c, version, err := census.OfDir(t.Context(), ".")
+// held is what stands against ds under the census of goVersion, and what is only said. Under a Go
+// newer than own, the one hatch is built with, a line whose name is gone is said: only a name with no
+// decision is red.
+func held(c *census.Census, ds map[string]decision, goVersion, own string) (red, said []string) {
+	open := undecided(c, ds)
+	for _, name := range slices.Sorted(maps.Keys(open)) {
+		red = append(red, fmt.Sprintf("%s: %s differs by system (%s) and has no decision in calls.txt", goVersion, name, open[name]))
+	}
+	var gone []string
+	for _, name := range stale(c, ds, goVersion) {
+		gone = append(gone, fmt.Sprintf("%s: calls.txt decides %s, which the census does not find to differ", goVersion, name))
+	}
+	if version.Compare(goVersion, own) > 0 {
+		return red, gone
+	}
+	return append(red, gone...), nil
+}
+
+// ownToolchain is the Go hatch's own go.mod says it is built with.
+func ownToolchain(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	ds := decisions(t)
-	open := undecided(c, ds)
-	for _, name := range slices.Sorted(maps.Keys(open)) {
-		t.Errorf("%s: %s differs by system (%s) and has no decision in calls.txt", version, name, open[name])
+	f, err := modfile.Parse("go.mod", data, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, name := range stale(c, ds) {
-		t.Errorf("%s: calls.txt decides %s, which the census does not find to differ", version, name)
+	if f.Toolchain == nil {
+		t.Fatal("go.mod names no toolchain")
+	}
+	return f.Toolchain.Name
+}
+
+// Every identifier of this toolchain's census is decided, and every decision names one.
+func TestEveryDifferingIdentifierIsDecided(t *testing.T) {
+	t.Parallel()
+	c, goVersion, err := census.OfDir(t.Context(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	red, said := held(c, decisions(t), goVersion, ownToolchain(t))
+	for _, line := range red {
+		t.Error(line)
+	}
+	for _, line := range said {
+		t.Log(line)
+	}
+}
+
+func TestUnderANewerGoOnlyAnUndecidedNameIsRed(t *testing.T) {
+	t.Parallel()
+	c, goVersion, err := census.OfDir(t.Context(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds := decisions(t, "os.Chown")
+	ds["os.NoSuchName"] = decision{name: "os.NoSuchName", kind: allow}
+	open := goVersion + ": os.Chown differs by system"
+	gone := goVersion + ": calls.txt decides os.NoSuchName,"
+	starts := func(lines []string, want ...string) bool {
+		return slices.EqualFunc(lines, want, strings.HasPrefix)
+	}
+	if red, said := held(c, ds, goVersion, goVersion); !starts(red, open, gone) || said != nil {
+		t.Errorf("under hatch's own Go: red %q, said %q", red, said)
+	}
+	if red, said := held(c, ds, goVersion, "go1.1"); !starts(red, open) || !starts(said, gone) {
+		t.Errorf("under a newer Go: red %q, said %q", red, said)
+	}
+}
+
+func TestALineOfALaterGoIsNotStaleBeforeIt(t *testing.T) {
+	t.Parallel()
+	ds, err := parse("os.NoSuchBan ban v0.36.0 go1.28 use another\nos.NoSuchName allow go1.28 it is the same\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, d := range ds {
+		if d.from != "go1.28" || strings.HasPrefix(d.text, "go1") {
+			t.Errorf("%s: read from %q with the text %q", name, d.from, d.text)
+		}
+	}
+	c, _, err := census.OfDir(t.Context(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stale(c, ds, "go1.27.5"); got != nil {
+		t.Errorf("under an earlier Go: %q is stale", got)
+	}
+	for _, v := range []string{"go1.28rc1", "go1.28.0", "go1.29.1"} {
+		if got := stale(c, ds, v); !slices.Equal(got, []string{"os.NoSuchBan", "os.NoSuchName"}) {
+			t.Errorf("under %s: %q is stale", v, got)
+		}
 	}
 }
 
@@ -80,18 +164,18 @@ func TestPlantsAreRefused(t *testing.T) {
 		"a.go": "package a\n\nimport \"os\"\n\nfunc F() { _ = os.Chown(\"x\", 0, 0) }\n",
 		"a_test.go": "package a\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\n" +
 			"func TestF(t *testing.T) { remove := os.Remove; _ = remove(\"x\") }\n",
-		"a_windows.go": "package a\n\nimport x \"os\"\n\nfunc g() {\n\t_ = x.Chmod(\"x\", 0)\n\t_ = x.ProcAttr{Sys: nil}\n}\n",
+		"a_windows.go": "package a\n\nimport x \"os\"\n\nfunc g() {\n\t_ = x.Chdir(\"x\")\n\t_ = x.ProcAttr{Sys: nil}\n}\n",
 		"b.go":         "//go:build never\n\npackage a\n",
 	})
 	var out, errs bytes.Buffer
-	n, err := judge(t.Context(), module{dir, os.Environ(), []string{"./..."}}, decisions(t, "os.Chown"), &out, &errs)
+	n, err := judge(t.Context(), module{dir: dir, environ: os.Environ(), patterns: []string{"./..."}}, decisions(t, "os.Chown"), &out, &errs)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
 		"a.go os.Chown",
 		"a_test.go os.Remove",
-		"a_windows.go os.Chmod",
+		"a_windows.go os.Chdir",
 		"a_windows.go os.ProcAttr",
 		"a_windows.go os.ProcAttr.Sys",
 		"b.go unread",
@@ -99,7 +183,7 @@ func TestPlantsAreRefused(t *testing.T) {
 	if got := rows(out.String()); !slices.Equal(got, want) || n != len(want) {
 		t.Errorf("refused %d uses %q, want %q\n%s", n, got, want, errs.String())
 	}
-	for _, say := range []string{"a_windows.go:6: os.Chmod", "b.go: not read: no load builds it", "undecided at go"} {
+	for _, say := range []string{"a_windows.go:6: os.Chdir", "b.go: not read: no load builds it", "undecided at go"} {
 		if !strings.Contains(errs.String(), say) {
 			t.Errorf("stderr does not say %q:\n%s", say, errs.String())
 		}
@@ -112,13 +196,13 @@ func TestReadByTypes(t *testing.T) {
 	dir := plant(t, map[string]string{
 		"a.go": "package a\n\nimport (\n\t\"os\"\n\t_ \"os/user\"\n)\n\n" +
 			"type box struct{ os.ProcAttr }\n\n" +
-			"func F(f *os.File, b box) { _ = f.Chmod(0); _ = b.Sys }\n",
+			"func F(f *os.File, b box) { _ = f.Chdir(); _ = b.Sys }\n",
 	})
 	var out, errs bytes.Buffer
-	if _, err := judge(t.Context(), module{dir, os.Environ(), []string{"./..."}}, decisions(t), &out, &errs); err != nil {
+	if _, err := judge(t.Context(), module{dir: dir, environ: os.Environ(), patterns: []string{"./..."}}, decisions(t), &out, &errs); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"a.go os.File.Chmod", "a.go os.ProcAttr", "a.go os.ProcAttr.Sys", "a.go os/user.*"}
+	want := []string{"a.go os.File.Chdir", "a.go os.ProcAttr", "a.go os.ProcAttr.Sys", "a.go os/user.*"}
 	if got := rows(out.String()); !slices.Equal(got, want) {
 		t.Errorf("refused %q, want %q", got, want)
 	}
@@ -129,13 +213,13 @@ func TestReadsWithCgoOn(t *testing.T) {
 	t.Parallel()
 	dir := plant(t, map[string]string{
 		"a.go": "package a\n",
-		"b.go": "//go:build cgo\n\npackage a\n\nimport \"C\"\n\nimport \"os\"\n\nvar _ = os.Chmod\n",
+		"b.go": "//go:build cgo\n\npackage a\n\nimport \"C\"\n\nimport \"os\"\n\nvar _ = os.Chdir\n",
 	})
 	var out, errs bytes.Buffer
-	if _, err := judge(t.Context(), module{dir, os.Environ(), []string{"./..."}}, decisions(t), &out, &errs); err != nil {
+	if _, err := judge(t.Context(), module{dir: dir, environ: os.Environ(), patterns: []string{"./..."}}, decisions(t), &out, &errs); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := rows(out.String()), []string{"b.go os.Chmod"}; !slices.Equal(got, want) {
+	if got, want := rows(out.String()), []string{"b.go os.Chdir"}; !slices.Equal(got, want) {
 		t.Errorf("refused %q, want %q\n%s", got, want, errs.String())
 	}
 }
@@ -150,11 +234,11 @@ func TestNoCompiler(t *testing.T) {
 		"b.go": "//go:build cgo\n\npackage a\n\nimport \"C\"\n",
 	})
 	var out, errs bytes.Buffer
-	if _, err := judge(t.Context(), module{dir, environ, []string{"./..."}}, decisions(t), &out, &errs); err == nil {
+	if _, err := judge(t.Context(), module{dir: dir, environ: environ, patterns: []string{"./..."}}, decisions(t), &out, &errs); err == nil {
 		t.Errorf("the whole module passed with b.go unread:\n%s", errs.String())
 	}
 	errs.Reset()
-	n, err := judge(t.Context(), module{dir, environ, []string{"."}}, decisions(t), &out, &errs)
+	n, err := judge(t.Context(), module{dir: dir, environ: environ, patterns: []string{"."}}, decisions(t), &out, &errs)
 	if err != nil || n != 0 || !strings.Contains(errs.String(), "b.go: not read") {
 		t.Errorf("part of the module: %d refused, error %v, stderr %q: want none, and b.go named", n, err, errs.String())
 	}
@@ -166,14 +250,14 @@ func TestPathsAreFromTheRepositorysRoot(t *testing.T) {
 	repo := plant(t, map[string]string{
 		".git/HEAD":  "",
 		"sub/go.mod": "module sub\n\ngo 1.27.4\n",
-		"sub/a.go":   "package a\n\nimport \"os\"\n\nvar _ = os.Chmod\n",
+		"sub/a.go":   "package a\n\nimport \"os\"\n\nvar _ = os.Chdir\n",
 		"sub/b.go":   "//go:build never\n\npackage a\n",
 	})
 	var out, errs bytes.Buffer
-	if _, err := judge(t.Context(), module{filepath.Join(repo, "sub"), os.Environ(), []string{"./..."}}, decisions(t), &out, &errs); err != nil {
+	if _, err := judge(t.Context(), module{dir: filepath.Join(repo, "sub"), environ: os.Environ(), patterns: []string{"./..."}}, decisions(t), &out, &errs); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := rows(out.String()), []string{"sub/a.go os.Chmod", "sub/b.go unread"}; !slices.Equal(got, want) {
+	if got, want := rows(out.String()), []string{"sub/a.go os.Chdir", "sub/b.go unread"}; !slices.Equal(got, want) {
 		t.Errorf("refused %q, want %q\n%s", got, want, errs.String())
 	}
 }
@@ -183,7 +267,7 @@ func TestUnreadableModuleIsNoPass(t *testing.T) {
 	t.Parallel()
 	dir := plant(t, map[string]string{"a.go": "package a\n\nfunc F() { missing() }\n"})
 	var out, errs bytes.Buffer
-	_, err := judge(t.Context(), module{dir, os.Environ(), []string{"./..."}}, decisions(t), &out, &errs)
+	_, err := judge(t.Context(), module{dir: dir, environ: os.Environ(), patterns: []string{"./..."}}, decisions(t), &out, &errs)
 	if err == nil || !strings.Contains(err.Error(), "missing") {
 		t.Errorf("error %v: want the type error", err)
 	}
@@ -194,10 +278,10 @@ func TestParseRefuses(t *testing.T) {
 	for _, text := range []string{
 		"",
 		"os.* allow it is fine\n",
-		"os.Chmod ban use something else\n",
-		"os.Chmod allow\n",
+		"os.Chdir ban use something else\n",
+		"os.Chdir allow\n",
 		"os.Chmod allow why\nos.Chdir allow why\n",
-		"os.Chmod allow why\nos.Chmod allow why\n",
+		"os.Chdir allow why\nos.Chdir allow why\n",
 	} {
 		if _, err := parse(text); err == nil {
 			t.Errorf("parse(%q) took it", text)
@@ -209,22 +293,22 @@ func TestParseRefuses(t *testing.T) {
 // no load can build.
 func TestAPartialRunOfAOneSystemFolder(t *testing.T) {
 	t.Parallel()
-	const use = "package a\n\nimport \"os\"\n\nvar _ = os.Chmod\n"
+	const use = "package a\n\nimport \"os\"\n\nvar _ = os.Chdir\n"
 	dir := plant(t, map[string]string{
 		"win/a_windows.go": use,
-		"cg/a.go":          "//go:build cgo\n\npackage a\n\nimport \"C\"\n\nimport \"os\"\n\nvar _ = os.Chmod\n",
+		"cg/a.go":          "//go:build cgo\n\npackage a\n\nimport \"C\"\n\nimport \"os\"\n\nvar _ = os.Chdir\n",
 		"none/a.go":        "//go:build never\n\n" + use,
 	})
 	for folder, want := range map[string]struct {
 		rows []string
 		say  string
 	}{
-		"win":  {[]string{"win/a_windows.go os.Chmod"}, "os.Chmod"},
-		"cg":   {[]string{"cg/a.go os.Chmod"}, "os.Chmod"},
+		"win":  {[]string{"win/a_windows.go os.Chdir"}, "os.Chdir"},
+		"cg":   {[]string{"cg/a.go os.Chdir"}, "os.Chdir"},
 		"none": {nil, "none/a.go: not read"},
 	} {
 		var out, errs bytes.Buffer
-		if _, err := judge(t.Context(), module{dir, os.Environ(), []string{"./" + folder}}, decisions(t), &out, &errs); err != nil {
+		if _, err := judge(t.Context(), module{dir: dir, environ: os.Environ(), patterns: []string{"./" + folder}}, decisions(t), &out, &errs); err != nil {
 			t.Errorf("%s: %v", folder, err)
 			continue
 		}
@@ -243,7 +327,7 @@ func TestALineCommentHidesNothing(t *testing.T) {
 		"a/top.go":   "//line /elsewhere/y.go:1\n" + head + "var _ = os.Chown\n",
 	})
 	var out, errs bytes.Buffer
-	if _, err := judge(t.Context(), module{dir, os.Environ(), []string{"./..."}}, decisions(t), &out, &errs); err != nil {
+	if _, err := judge(t.Context(), module{dir: dir, environ: os.Environ(), patterns: []string{"./..."}}, decisions(t), &out, &errs); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"a/away.go os.Chown", "a/other.go os.Chown", "a/top.go os.Chown"}
@@ -260,7 +344,7 @@ func TestALineCommentHidesNothing(t *testing.T) {
 		dir = plant(t, map[string]string{"cg/a.go": text})
 		for _, pattern := range []string{"./...", "./cg"} {
 			out.Reset()
-			_, err := judge(t.Context(), module{dir, os.Environ(), []string{pattern}}, decisions(t), &out, &errs)
+			_, err := judge(t.Context(), module{dir: dir, environ: os.Environ(), patterns: []string{pattern}}, decisions(t), &out, &errs)
 			if err == nil || !strings.Contains(err.Error(), "//line") {
 				t.Errorf("a cgo file, %s the package clause, %s: %v, %q", where, pattern, err, out.String())
 			}
@@ -279,7 +363,7 @@ func TestAnImportedTestdataPackageIsRead(t *testing.T) {
 		"testdata/alone/x.go": "package alone" + chown,
 	})
 	var out, errs bytes.Buffer
-	if _, err := judge(t.Context(), module{dir, os.Environ(), []string{"./..."}}, decisions(t), &out, &errs); err != nil {
+	if _, err := judge(t.Context(), module{dir: dir, environ: os.Environ(), patterns: []string{"./..."}}, decisions(t), &out, &errs); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"_under/u.go os.Chown", "testdata/osx/n.go unread", "testdata/osx/o.go os.Chown"}
@@ -293,7 +377,7 @@ func TestNoDriverAnswersForTheGoCommand(t *testing.T) {
 	dir := plant(t, map[string]string{"a.go": "package a\n\nimport \"os\"\n\nvar _ = os.Chown\n"})
 	environ := append(os.Environ(), "GOPACKAGESDRIVER="+filepath.Join(dir, "none"))
 	var out, errs bytes.Buffer
-	if _, err := judge(t.Context(), module{dir, environ, []string{"./..."}}, decisions(t), &out, &errs); err != nil {
+	if _, err := judge(t.Context(), module{dir: dir, environ: environ, patterns: []string{"./..."}}, decisions(t), &out, &errs); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"a.go os.Chown"}; !slices.Equal(rows(out.String()), want) {
@@ -327,7 +411,7 @@ func TestAnImportedFolderIsLookedIn(t *testing.T) {
 		}
 	}
 	var out, errs bytes.Buffer
-	if _, err := judge(t.Context(), module{dir, os.Environ(), []string{"./..."}}, decisions(t), &out, &errs); err != nil {
+	if _, err := judge(t.Context(), module{dir: dir, environ: os.Environ(), patterns: []string{"./..."}}, decisions(t), &out, &errs); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{".hid/c.go os.Chown", "gm/n.go unread", "link/n.go unread", "t_test/p.go os.Chown"}

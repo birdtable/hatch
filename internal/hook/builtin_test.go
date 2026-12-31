@@ -47,19 +47,19 @@ func shimPush(t *testing.T, tr tree, sha string, env ...string) (int, string) {
 	return hookRun(t, tr.top, append(baseEnv(), env...), line, "pre-push", "--remote=origin", "--url=https://example.invalid/r.git")
 }
 
-// The built-in check is hatch's leak with the private-names list and gofmt -l over the tree, in 10 seconds, after
+// The built-in check is hatch's leak with the private-names list and gofmt -l over the tree, in a minute, after
 // a warm-up of leak's scanner, and each is a line hatch takes.
 //
-// What it costs when this fails: a library on the shim pushes with a step gone, a longer budget, or a line hatch
+// What it costs when this fails: a library on the shim pushes with a step gone, another budget, or a line hatch
 // refuses as usage.
-func TestTheBuiltInPushCheckIsLeakAndGofmtInTenSeconds(t *testing.T) {
+func TestTheBuiltInPushCheckIsLeakAndGofmtInAMinute(t *testing.T) {
 	t.Parallel()
 	b := pushCheck()
 	if want := []string{"leak", "--warm"}; !slices.Equal(b.warm, want) {
 		t.Errorf("the warm-up is %q, want %q", b.warm, want)
 	}
 	want := [][]string{{"leak", "--names-list-env", "GRAGAS_NAMES_FILE"}}
-	if !slices.EqualFunc(b.checks, want, slices.Equal) || b.budget != 10*time.Second {
+	if !slices.EqualFunc(b.checks, want, slices.Equal) || b.budget != time.Minute {
 		t.Errorf("the checks are %q in %s", b.checks, b.budget)
 	}
 	if want := []string{"gofmt", "-l", "."}; !slices.Equal(b.gofmt, want) {
@@ -298,10 +298,37 @@ func TestTheShimsPushIsRefusedPastItsBudget(t *testing.T) {
 	tr, head := shimTree(t, standinCfg{hang: []string{"leak"}}, releasePin)
 	standinCheck(t, tr, 3*time.Second)
 	code, out := shimPush(t, tr, head)
-	if code != exitRefused || !strings.Contains(out, "ran past its 3s at hatch standin-task") {
+	if code != exitRefused || !strings.Contains(out, "ran past its 3s at hatch standin-task: time ran out, which is not a finding") {
 		t.Errorf("exit %d, want %d and the budget's refusal:\n%s", code, exitRefused, out)
 	}
 	if got, want := tr.calls(t), []string{"warm @top"}; !slices.Equal(got, want) {
 		t.Errorf("ran %q, want %q", got, want)
+	}
+}
+
+// A check that ended by itself after the push's time is not said to have found nothing.
+//
+// What it costs when this fails: a person takes a real finding for a slow computer and pushes past it.
+func TestACheckThatEndedPastTheBudgetIsNotCalledNoFinding(t *testing.T) { //nolint:paralleltest // standinCheck swaps the package's selfCheck, so the test is not parallel
+	for _, c := range []struct {
+		cfg  standinCfg
+		want string
+	}{
+		{standinCfg{fail: []string{"leak"}}, "ran past its 1m0s at hatch standin-task, which had ended with 1: what it said is above"},
+		{standinCfg{}, "ran past its 1m0s at hatch standin-task: time ran out, so what came after it is unchecked"},
+	} {
+		tr, head := shimTree(t, c.cfg, releasePin)
+		standinCheck(t, tr, time.Minute)
+		was := selfCheck
+		selfCheck = func() builtin {
+			b := was()
+			b.since = func(time.Time) time.Duration { return 2 * time.Minute }
+			return b
+		}
+		code, out := shimPush(t, tr, head)
+		selfCheck = was
+		if code != exitRefused || !strings.Contains(out, c.want) || strings.Contains(out, "not a finding") {
+			t.Errorf("exit %d, want %d and %q:\n%s", code, exitRefused, c.want, out)
+		}
 	}
 }
