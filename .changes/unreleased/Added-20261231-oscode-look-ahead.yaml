@@ -1,4 +1,0 @@
-kind: Added
-body: |-
-    `hatch oscode calls` has decided, ahead of Go 1.28, the standard library names that release adds to those that differ by system, all of them as allowed. Under Go 1.27 nothing changes.
-time: 2026-12-31T18:30:00Z

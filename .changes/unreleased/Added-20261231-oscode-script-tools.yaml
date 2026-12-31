@@ -1,4 +1,0 @@
-kind: Added
-body: |-
-    `hatch oscode words` finds a script's command that not every one of the Linux, macOS and Windows images has, such as `shasum`, which Git Bash on Windows lacks. A command named by a variable is said not to be checked. A project declares a command it means to call with a line \`tool | name | reason\` in its words file.
-time: 2026-12-31T16:45:00Z

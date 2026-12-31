@@ -1,4 +1,0 @@
-kind: Changed
-body: |-
-    The built-in push check gets 60 seconds in all, up from 10: a healthy check on a busy computer ran past 10. A push refused for time says that nothing was found by it, and to push again. A check that did not finish still refuses the push.
-time: 2026-12-31T18:45:00Z

@@ -1,4 +1,0 @@
-kind: Added
-body: |-
-    `hatch oscode calls` now refuses `os.Symlink`, `os.Root.Symlink`, `os.Link`, `os.Root.Link` and `os.Root.Rename` in every file, and `os.Rename` in a `_test.go` file, where go-files v0.43.0 and go-testkit have the call to use instead. `os.Rename` stays a report in other files. The `Chmod` reports name the calls that write a program, leave a tree read-only and remove one. A project with a list adds its counts in the change that moves its pinned hatch.
-time: 2026-12-31T19:30:00Z
