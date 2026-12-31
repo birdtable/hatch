@@ -105,8 +105,25 @@ func TestAListOrWordsFileThatLostItsNameIsRed(t *testing.T) {
 	put(t, dir, "new.tsv", "p/a.go\tpath-tmp\t1\tanother reason altogether\n")
 	put(t, dir, "new.txt", "ours-y | F | y-two | first | - | other | words\n")
 	testgit.Out(t, dir, "add", "new.tsv", "new.txt")
-	ran(t, dir, oscode.Red, []string{"--list", "new.tsv"}, "list.tsv, which this change removes, reads as a list")
-	ran(t, dir, oscode.Red, []string{"--list", "new.tsv", "--words", "new.txt"}, "words.txt, which this change removes, reads as a words file")
+	ran(t, dir, oscode.Red, []string{"--list", "new.tsv"}, "list.tsv, which this change removes or moves, reads as a list")
+	ran(t, dir, oscode.Red, []string{"--list", "new.tsv", "--words", "new.txt"}, "words.txt, which this change removes or moves, reads as a words file")
+}
+
+// Git pairs the old file with the name it was moved to, and the one written beside it is still no
+// first list.
+func TestAListOrWordsFileMovedAsideIsRed(t *testing.T) {
+	t.Parallel()
+	dir := repo(t)
+	put(t, dir, "list.tsv", "p/a.go\tpath-tmp\t1\tthere at the start\n")
+	put(t, dir, "words.txt", "ours-x | F | x-one | first | - | why | instead\n")
+	commit(t, dir)
+	testgit.Out(t, dir, "mv", "list.tsv", "kept.tsv")
+	testgit.Out(t, dir, "mv", "words.txt", "kept.txt")
+	put(t, dir, "new.tsv", "p/a.go\tpath-tmp\t1\tanother reason altogether\n")
+	put(t, dir, "new.txt", "ours-y | F | y-two | first | - | other | words\n")
+	testgit.Out(t, dir, "add", "new.tsv", "new.txt")
+	ran(t, dir, oscode.Red, []string{"--list", "new.tsv"}, "list.tsv, which this change removes or moves, reads as a list")
+	ran(t, dir, oscode.Red, []string{"--list", "new.tsv", "--words", "new.txt"}, "words.txt, which this change removes or moves, reads as a words file")
 }
 
 func TestANewWordsFileSaysItsRowsAreNew(t *testing.T) {

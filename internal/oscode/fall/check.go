@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -115,14 +117,15 @@ func Held(ctx context.Context, git gitrun.Git, root, rev, rel string) (text []by
 	return At(ctx, git, root, rev, cmp.Or(c.Moved[rel], rel))
 }
 
-// Lost is a file the change since rev removed whose text at rev reads says is one, "" where there is
-// none. Git pairs a moved file with its old name only where enough of it stayed.
+// Lost is a file the change since rev removed or moved whose text at rev reads says is one, "" where
+// there is none. Git pairs a moved file with its old name only where enough of it stayed, and it may
+// pair one while a fuller one is written beside it.
 func Lost(ctx context.Context, git gitrun.Git, root, rev string, reads func([]byte) bool) (string, error) {
 	c, err := repo{git, root}.changes(ctx, rev)
 	if err != nil {
 		return "", err
 	}
-	for _, rel := range c.Gone {
+	for _, rel := range slices.Concat(c.Gone, slices.Sorted(maps.Values(c.Moved))) {
 		text, there, err := At(ctx, git, root, rev, rel)
 		if err != nil {
 			return "", err
@@ -289,7 +292,7 @@ func Check(ctx context.Context, q Request) (Result, error) {
 	}
 	if h.lost != "" {
 		return Result{Spared: map[Key]bool{}, Problems: []string{fmt.Sprintf(
-			"%s is not at the merge base, and %s, which this change removes, reads as a list: move it with its lines, and change them in a later change", q.File, h.lost)}}, nil
+			"%s is not at the merge base, and %s, which this change removes or moves, reads as a list: move it with its lines, and change them in a later change", q.File, h.lost)}}, nil
 	}
 	judged := r.judged(q.Judged)
 	if q.Write != "" {

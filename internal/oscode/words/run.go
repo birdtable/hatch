@@ -281,7 +281,7 @@ func (t tree) ownDoor(ctx context.Context, file, base string, own []word) (fall.
 		if lost == "" {
 			said.Notes = []string{file + " is not at the merge base, so its rows are taken as new"}
 		} else {
-			said.Problems = []string{fmt.Sprintf("%s is not at the merge base, and %s, which this change removes, reads as a words file: move it with its rows, and change them in a later change", file, lost)}
+			said.Problems = []string{fmt.Sprintf("%s is not at the merge base, and %s, which this change removes or moves, reads as a words file: move it with its rows, and change them in a later change", file, lost)}
 		}
 	}
 	lost := len(said.Problems) > 0
