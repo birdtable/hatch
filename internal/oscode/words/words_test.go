@@ -1,6 +1,7 @@
 package words
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -109,7 +110,8 @@ func plants() map[string]string {
 	}
 }
 
-// A word a constant of a join already holds is that constant's hit, and not the join's too.
+// A word a constant of a join already holds is that constant's hit, and not the join's too. A
+// constant declared by itself never ends, so it is read to the bound and said.
 func TestAJoinedConstantsWordIsCountedOnce(t *testing.T) {
 	t.Parallel()
 	words, err := table(builtinWords)
@@ -120,8 +122,49 @@ func TestAJoinedConstantsWordIsCountedOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hits := scanGo(words, []goFile{f}); len(hits) != 1 || hits[0].line != 3 {
+	hits, notes := scanGo(words, []goFile{f})
+	if len(hits) != 1 || hits[0].line != 3 {
 		t.Errorf("hits %+v, want one on line 3", hits)
+	}
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "p/a.go:5: a join too long or too deep") {
+		t.Errorf("notes %q, want one for the constant declared by itself", notes)
+	}
+}
+
+// Constants that each use the next twice make more parts than are read, and that is said.
+func TestAJoinTooLongIsSaidNotRead(t *testing.T) {
+	t.Parallel()
+	words, err := table(builtinWords)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := "package p\n\nconst c0 = \"/tmp/x\"\n"
+	for i := 1; i <= 14; i++ {
+		src += fmt.Sprintf("const c%d = c%d + c%d\n", i, i-1, i-1)
+	}
+	f, err := parseGo("p/a.go", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hits, notes := scanGo(words, []goFile{f})
+	if len(notes) == 0 || !strings.Contains(notes[len(notes)-1], "too long") || len(hits) != 1 {
+		t.Errorf("hits %d, notes %q; want the one literal and a note", len(hits), notes)
+	}
+}
+
+// A package whose folder is its major version goes by the folder above.
+func TestAPackageOfAMajorVersionIsNamed(t *testing.T) {
+	t.Parallel()
+	words, err := table(builtinWords, []byte("ours-run | F | example.com/run/v2.Daemon | selector | - | why | instead\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := parseGo("p/a.go", []byte("package p\n\nimport \"example.com/run/v2\"\n\nvar A = run.Daemon\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hits, _ := scanGo(words, []goFile{f}); len(hits) != 1 || hits[0].id != "ours-run" {
+		t.Errorf("hits %+v, want ours-run", hits)
 	}
 }
 
@@ -154,7 +197,8 @@ func TestEachKindIsSeenAndNoControlIs(t *testing.T) {
 	}
 	slices.SortFunc(files, func(a, b goFile) int { return strings.Compare(a.rel, b.rel) })
 	found := map[string]string{}
-	for _, h := range scanGo(words, files) {
+	hits, _ := scanGo(words, files)
+	for _, h := range hits {
 		if !strings.Contains(found[h.file], kinds[h.id]) {
 			found[h.file] += kinds[h.id]
 		}

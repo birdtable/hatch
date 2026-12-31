@@ -1,15 +1,14 @@
 // Package words is the words half of hatch oscode: it finds the code that knows one operating system
 // by what it says, which is its imports, modes, separators, paths, variables and program names, and
-// TMPDIR set alone. It reports golden text that holds one system's path or variable.
+// TMPDIR set alone.
 //
 // Built on: go/ast, mvdan.cc/sh, the YAML parser, internal/gitrun, which lists the files git knows,
 // and the falling list of oscode/fall.
 // Adds: the built-in table of words, and the scan.
-// Configured by: the caller: its own words, its list, its golden files and the base to hold the list to.
+// Configured by: the caller: its own words, its list and the base to hold the list to.
 package words
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -40,8 +39,6 @@ its whole package.
   --base REV         what the list is held to, at its merge base with HEAD (default "origin/main")
   --write REASON     rewrite the list first: counts are lowered and dead lines dropped. The first list,
                      with none at the merge base, takes every hit with REASON
-  --golden PATHSPEC  golden files to read, a git pathspec; give it again for more. Their hits are
-                     reported and are never red
 
 matches: rooted, first, first-any, env, env-any, envs, suffix, text, unescaped, file, build,
 import, selector, name, compared, mode, octal
@@ -57,15 +54,8 @@ func Half() oscode.Half {
 	return oscode.Half{Name: "words", Summary: "words and paths one system alone has, and TMPDIR set alone", Run: run}
 }
 
-// A repeated is a flag given any number of times.
-type repeated []string
-
-func (r *repeated) String() string     { return strings.Join(*r, ",") }
-func (r *repeated) Set(v string) error { *r = append(*r, v); return nil }
-
 type options struct {
 	dir, words, list, base, write string
-	golden                        repeated
 	changed                       []string
 }
 
@@ -87,7 +77,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	f.StringVar(&o.list, "list", "", "")
 	f.StringVar(&o.base, "base", "origin/main", "")
 	f.StringVar(&o.write, "write", "", "")
-	f.Var(&o.golden, "golden", "")
 	if err := f.Parse(args); err != nil {
 		return oscode.Usage
 	}
@@ -173,10 +162,31 @@ func chosen(all, changed []string) (files []string, seen func(string) bool) {
 	return files, seen
 }
 
+// unknown names each changed file that git neither tracks nor held at the merge base, so a name
+// misspelled or not yet added does not pass in silence. A deleted one was held there.
+func (t tree) unknown(ctx context.Context, base string, changed, tracked []string) []string {
+	var out []string
+	mb, noBase := t.git.MergeBase(ctx, t.root, base, "HEAD")
+	for _, c := range changed {
+		if slices.Contains(tracked, c) {
+			continue
+		}
+		there := false
+		if noBase == nil {
+			var err error
+			_, there, err = fall.At(ctx, t.git, t.root, mb, c)
+			there = there && err == nil
+		}
+		if !there {
+			out = append(out, c+": git neither tracks it nor has it at the merge base, so it was not read")
+		}
+	}
+	return out
+}
+
 // A result is what the scan of a tree gave.
 type result struct {
 	hits   []hit
-	golden []hit    // reported, never red
 	broken []string // files that could not be read or parsed
 	notes  []string // what was not read, and why
 }
@@ -209,43 +219,10 @@ func (t tree) scan(table []word, files []string) result {
 			out.notes = append(out.notes, notes...)
 		}
 	}
-	out.hits = append(out.hits, scanGo(table, goFiles)...)
+	hits, notes := scanGo(table, goFiles)
+	out.hits = append(out.hits, hits...)
+	out.notes = append(out.notes, notes...)
 	return out
-}
-
-// golden reads the golden files the pathspecs name.
-func (t tree) golden(ctx context.Context, table []word, specs []string, seen func(string) bool, out *result) error {
-	done := map[string]bool{}
-	for _, spec := range specs {
-		list, err := t.git.Read(ctx, t.root, []string{"ls-files", "-z", "--"}, gitrun.Expr, spec)
-		if err != nil {
-			return fmt.Errorf("the golden files of --golden %s cannot be listed: %w", spec, err)
-		}
-		if list == "" {
-			return fmt.Errorf("--golden %s names no file git tracks", spec)
-		}
-		for rel := range strings.SplitSeq(list, "\x00") {
-			if rel == "" || done[rel] || !seen(rel) {
-				continue
-			}
-			done[rel] = true
-			t.goldenFile(table, rel, out)
-		}
-	}
-	return nil
-}
-
-func (t tree) goldenFile(table []word, rel string, out *result) {
-	src, ok, err := t.read(rel)
-	switch {
-	case err != nil:
-		out.broken = append(out.broken, fmt.Sprintf("%s cannot be read: %v", rel, err))
-	case !ok:
-	case bytes.IndexByte(src, 0) >= 0:
-		out.notes = append(out.notes, rel+": a binary golden file is not read")
-	default:
-		out.golden = append(out.golden, scanGolden(table, rel, src)...)
-	}
 }
 
 // tables is the built-in table with the project's rows, and the ids of the project's rows.
@@ -269,26 +246,49 @@ func (t tree) tables(file string) (all, own []word, err error) {
 	return all, all[len(built):], nil
 }
 
-// ownDoor opens the list for the project's rows that its words file did not hold at the merge base.
-func (t tree) ownDoor(ctx context.Context, file, base string, own []word) (fall.Door, error) {
+// isWords is whether text is a project's words file with a row.
+func isWords(text []byte) bool {
+	built, err := table(builtinWords)
+	if err != nil {
+		return false
+	}
+	all, err := table(builtinWords, text)
+	return err == nil && len(all) > len(built)
+}
+
+// ownDoor opens the list for the project's rows that its words file did not hold at the merge base,
+// and says where that file is new or lost its name.
+func (t tree) ownDoor(ctx context.Context, file, base string, own []word) (fall.Door, fall.Result, error) {
+	var said fall.Result
 	mb, err := t.git.MergeBase(ctx, t.root, base, "HEAD")
 	if err != nil {
-		return nil, fmt.Errorf("no merge base of %s and HEAD to hold the list to (fetch it, or give --base): %w", base, err)
+		return nil, said, fmt.Errorf("no merge base of %s and HEAD to hold the list to (fetch it, or give --base): %w", base, err)
 	}
 	var was []word
 	text, there, err := fall.Held(ctx, t.git, t.root, mb, file)
 	if err != nil {
-		return nil, fmt.Errorf("the words file: %w", err)
+		return nil, said, fmt.Errorf("the words file: %w", err)
 	}
 	if there {
 		if was, err = table(text); err != nil {
-			return nil, fmt.Errorf("the words at the merge base: %w", err)
+			return nil, said, fmt.Errorf("the words at the merge base: %w", err)
+		}
+	} else {
+		lost, err := fall.Lost(ctx, t.git, t.root, mb, isWords)
+		if err != nil {
+			return nil, said, fmt.Errorf("the words file: %w", err)
+		}
+		if lost == "" {
+			said.Notes = []string{file + " is not at the merge base, so its rows are taken as new"}
+		} else {
+			said.Problems = []string{fmt.Sprintf("%s is not at the merge base, and %s, which this change removes, reads as a words file: move it with its rows, and change them in a later change", file, lost)}
 		}
 	}
+	lost := len(said.Problems) > 0
 	return func(id string) (string, bool) {
 		named := func(w word) bool { return w.id == id }
-		return "row added in " + file, slices.ContainsFunc(own, named) && !slices.ContainsFunc(was, named)
-	}, nil
+		return "row added in " + file, !lost && slices.ContainsFunc(own, named) && !slices.ContainsFunc(was, named)
+	}, said, nil
 }
 
 func check(ctx context.Context, o options, out printer) (int, error) {
@@ -306,11 +306,7 @@ func check(ctx context.Context, o options, out printer) (int, error) {
 	}
 	files, seen := chosen(tracked, o.changed)
 	got := t.scan(table, files)
-	if len(o.golden) == 0 {
-		got.notes = append(got.notes, "golden files weren't read: name them with --golden")
-	} else if err := t.golden(ctx, table, o.golden, seen, &got); err != nil {
-		return 0, err
-	}
+	got.notes = append(got.notes, t.unknown(ctx, o.base, o.changed, tracked)...)
 	held, err := t.hold(ctx, o, table, own, got.hits, seen)
 	if err != nil {
 		return 0, err
@@ -330,45 +326,44 @@ func (t tree) hold(ctx context.Context, o options, table, own []word, hits []hit
 		since[w.id] = w.since
 	}
 	q.Since = func(id string) string { return since[id] }
+	var said fall.Result
 	if o.list != "" && o.words != "" {
-		door, err := t.ownDoor(ctx, o.words, o.base, own)
+		door, about, err := t.ownDoor(ctx, o.words, o.base, own)
 		if err != nil {
 			return fall.Result{}, err
 		}
-		q.Doors = []fall.Door{door}
+		q.Doors, said = []fall.Door{door}, about
 	}
 	held, err := fall.Check(ctx, q)
 	if err != nil {
 		return fall.Result{}, fmt.Errorf("%s: %w", o.list, err)
 	}
+	held.Notes = append(held.Notes, said.Notes...)
+	held.Problems = append(held.Problems, said.Problems...)
 	return held, nil
 }
 
-// report prints each hit that no line spares, then what else is wrong, then what is only reported and
-// what was not read.
+// report prints each hit that no line spares, then what else is wrong and what was not read.
 func report(out printer, table []word, got result, held fall.Result) int {
 	words := map[string]word{tmpID: tmpWord()}
 	for _, row := range table {
 		words[row.id] = row
 	}
-	line := func(prefix string, h hit) {
+	line := func(h hit) {
 		row := words[h.id]
-		out.say("%s%s:%d: kind %s, %s %q: %s. Use %s\n", prefix, h.file, h.line, row.kind, h.id, clipped(h.text), row.why, row.use)
+		out.say("%s:%d: kind %s, %s %q: %s. Use %s\n", h.file, h.line, row.kind, h.id, clipped(h.text), row.why, row.use)
 	}
 	slices.SortStableFunc(got.hits, func(a, b hit) int { return strings.Compare(a.file, b.file) })
 	n := 0
 	for _, h := range got.hits {
 		if !held.Spared[fall.Key{File: h.file, ID: h.id}] {
-			line("", h)
+			line(h)
 			n++
 		}
 	}
 	problems := slices.Concat(got.broken, held.Problems)
 	for _, p := range problems {
 		out.say("%s\n", p)
-	}
-	for _, h := range got.golden {
-		line("report: ", h)
 	}
 	for _, note := range got.notes {
 		out.say("note: %s\n", note)

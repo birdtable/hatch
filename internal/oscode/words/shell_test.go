@@ -24,6 +24,11 @@ func TestTMPDIRAloneIsSeenInScriptsTaskfilesAndWorkflows(t *testing.T) {
 		"a task's env":               {"Taskfile.yml", "version: '3'\ntasks:\n  a:\n    env:\n      TMPDIR: /x\n    cmds:\n      - go test ./...\n", []int{5}},
 		"a task's command":           {"Taskfile.yml", "version: '3'\ntasks:\n  a:\n    cmds:\n      - TMPDIR={{.D}} go test ./...\n", []int{5}},
 		"a task in a template":       {"Taskfile.yml", "version: '3'\ntasks:\n  a:\n    cmds:\n      - '{{if .D}}TMPDIR={{.D}} TMP={{.D}} TEMP={{.D}}{{else}}true{{end}} go test'\n", nil},
+		"a task's deferred command":  {"Taskfile.yml", "version: '3'\ntasks:\n  a:\n    cmds:\n      - defer: TMPDIR=$d go test ./...\n", []int{5}},
+		"an env by alias":            {"Taskfile.yml", "version: '3'\nx: &e\n  TMPDIR: /x\ntasks:\n  a:\n    env: *e\n  b:\n    env: *e\n", []int{3}},
+		"a command by alias":         {".github/workflows/a.yml", "x: &r TMPDIR=$d go test\n" + flow + "      - run: *r\n      - run: *r\n", []int{1}},
+		"all three merged in":        {".github/workflows/a.yml", "x: &e {TMP: /x, TEMP: /x}\n" + flow + "      - env: {<<: *e, TMPDIR: /x}\n        run: go test ./...\n", nil},
+		"TMPDIR merged in":           {".github/workflows/a.yml", "x: &e {TMPDIR: /x}\n" + flow + "      - env: {<<: *e}\n        run: go test ./...\n", []int{1}},
 	} {
 		hits, _, err := scanTemps(tc.file, []byte(tc.src))
 		if err != nil {

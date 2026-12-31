@@ -94,6 +94,40 @@ func TestAProjectsNewRowMayBeListedAndAnOldOneMayNot(t *testing.T) {
 	ran(t, dir, oscode.Red, []string{"--words", "rows.txt", "--list", "list.tsv"}, "1 more than the merge base")
 }
 
+// A list or words file that git cannot pair with its old name is not taken for new.
+func TestAListOrWordsFileThatLostItsNameIsRed(t *testing.T) {
+	t.Parallel()
+	dir := repo(t)
+	put(t, dir, "list.tsv", "p/a.go\tpath-tmp\t1\tthere at the start\n")
+	put(t, dir, "words.txt", "ours-x | F | x-one | first | - | why | instead\n")
+	commit(t, dir)
+	testgit.Out(t, dir, "rm", "-q", "list.tsv", "words.txt")
+	put(t, dir, "new.tsv", "p/a.go\tpath-tmp\t1\tanother reason altogether\n")
+	put(t, dir, "new.txt", "ours-y | F | y-two | first | - | other | words\n")
+	testgit.Out(t, dir, "add", "new.tsv", "new.txt")
+	ran(t, dir, oscode.Red, []string{"--list", "new.tsv"}, "list.tsv, which this change removes, reads as a list")
+	ran(t, dir, oscode.Red, []string{"--list", "new.tsv", "--words", "new.txt"}, "words.txt, which this change removes, reads as a words file")
+}
+
+func TestANewWordsFileSaysItsRowsAreNew(t *testing.T) {
+	t.Parallel()
+	dir := repo(t)
+	put(t, dir, "words.txt", "ours-x | F | x-one | first | - | why | instead\n")
+	ran(t, dir, oscode.Green, []string{"--words", "words.txt", "--list", "list.tsv", "--write", "at the start"}, "words.txt is not at the merge base, so its rows are taken as new")
+}
+
+func TestAChangedFileGitDoesNotKnowIsNamed(t *testing.T) {
+	t.Parallel()
+	dir := repo(t)
+	put(t, dir, "q/new.go", "package q\n")
+	ran(t, dir, oscode.Green, []string{"q/new.go", "q/none.go"}, "q/new.go: git neither tracks it", "q/none.go: git neither tracks it")
+	testgit.Out(t, dir, "rm", "-q", "p/a.go")
+	said := ran(t, dir, oscode.Green, []string{"p/a.go"})
+	if strings.Contains(said, "git neither tracks it") {
+		t.Errorf("a deleted file is named:\n%s", said)
+	}
+}
+
 // A words file git cannot read at the merge base opens the list for no row.
 func TestAWordsFileGitCannotReadOpensNothing(t *testing.T) {
 	t.Parallel()
@@ -116,20 +150,6 @@ func TestAChangedFileIsReadWithItsPackage(t *testing.T) {
 	commit(t, dir)
 	ran(t, dir, oscode.Red, []string{"p/b.go"}, "p/a.go:3")
 	ran(t, dir, oscode.Green, []string{"q/c.go"})
-}
-
-func TestAGoldenFilesHitIsReportedAndIsNotRed(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	gittest.Init(t, dir, "-b", "main")
-	put(t, dir, "out.golden", "wrote /home/x/a\nusage: SHELL\n")
-	commit(t, dir)
-	ran(t, dir, oscode.Green, nil, "golden files weren't read")
-	said := ran(t, dir, oscode.Green, []string{"--golden", "*.golden"}, "report: out.golden:1: kind D, path-home")
-	if strings.Contains(said, "out.golden:2") {
-		t.Fatalf("a word of prose is reported:\n%s", said)
-	}
-	ran(t, dir, oscode.Usage, []string{"--golden", "*.none"}, "names no file")
 }
 
 func TestAFileThatDoesNotParseIsRed(t *testing.T) {
