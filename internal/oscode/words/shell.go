@@ -63,6 +63,7 @@ type temps struct {
 	rel   string
 	hits  []hit
 	notes []string
+	seen  map[*yaml.Node]bool // what has given its hits
 }
 
 func (t *temps) add(line int) {
@@ -173,29 +174,91 @@ func (t *temps) script(src string, off int, beside map[string]bool) error {
 	return nil
 }
 
-// field is the value of key in the mapping m, nil where there is none.
-func field(m *yaml.Node, key string) *yaml.Node {
+// merges bounds the mappings merged one into another: a mapping may merge itself.
+const merges = 16
+
+// behind is the node n stands for, through an alias.
+func behind(n *yaml.Node) *yaml.Node {
+	if n != nil && n.Kind == yaml.AliasNode {
+		return n.Alias
+	}
+	return n
+}
+
+// A pair is a key of a mapping and its value.
+type pair struct{ key, value *yaml.Node }
+
+// pairs are what the mapping m holds, with what it merges in by <<, each value followed through its
+// alias. An own key stands over a merged one.
+func (t *temps) pairs(m *yaml.Node, depth int) []pair {
 	if m == nil || m.Kind != yaml.MappingNode {
 		return nil
 	}
+	var own, merged []pair
 	for i := 0; i+1 < len(m.Content); i += 2 {
-		if m.Content[i].Value == key {
-			return m.Content[i+1]
+		k, v := m.Content[i], behind(m.Content[i+1])
+		if k.Value != "<<" {
+			own = append(own, pair{k, v})
+			continue
+		}
+		from := []*yaml.Node{v}
+		if v != nil && v.Kind == yaml.SequenceNode {
+			from = v.Content
+		}
+		for _, f := range from {
+			if f = behind(f); depth >= merges || f == nil || f.Kind != yaml.MappingNode {
+				t.note(k.Line, "what is merged here is not read")
+				continue
+			}
+			merged = append(merged, t.pairs(f, depth+1)...)
+		}
+	}
+	for _, p := range merged {
+		if !slices.ContainsFunc(own, func(o pair) bool { return o.key.Value == p.key.Value }) {
+			own = append(own, p)
+		}
+	}
+	return own
+}
+
+// note says once what was not read at a line.
+func (t *temps) note(line int, what string) {
+	if n := fmt.Sprintf("%s:%d: %s", t.rel, line, what); !slices.Contains(t.notes, n) {
+		t.notes = append(t.notes, n)
+	}
+}
+
+// field is the value of key in the mapping m, nil where there is none.
+func (t *temps) field(m *yaml.Node, key string) *yaml.Node {
+	for _, p := range t.pairs(m, 0) {
+		if p.key.Value == key {
+			return p.value
 		}
 	}
 	return nil
 }
 
 // values is the values of a mapping.
-func values(m *yaml.Node) []*yaml.Node {
-	if m == nil || m.Kind != yaml.MappingNode {
-		return nil
-	}
+func (t *temps) values(m *yaml.Node) []*yaml.Node {
 	var out []*yaml.Node
-	for i := 1; i < len(m.Content); i += 2 {
-		out = append(out, m.Content[i])
+	for _, p := range t.pairs(m, 0) {
+		out = append(out, p.value)
 	}
 	return out
+}
+
+// once keeps the hits of what read reads of n the first time: a node an alias repeats is one place in
+// the file.
+func (t *temps) once(n *yaml.Node, read func() error) error {
+	had := len(t.hits)
+	err := read()
+	switch {
+	case t.seen[n]:
+		t.hits = t.hits[:had]
+	case len(t.hits) > had:
+		t.seen[n] = true
+	}
+	return err
 }
 
 func text(n *yaml.Node) string {
@@ -208,18 +271,16 @@ func text(n *yaml.Node) string {
 // env reads an env: mapping: the names it sets, with a hit where TMPDIR is there alone.
 func (t *temps) env(m *yaml.Node) map[string]bool {
 	names := map[string]bool{}
-	if m == nil || m.Kind != yaml.MappingNode {
-		return names
-	}
-	line := 0
-	for i := 0; i+1 < len(m.Content); i += 2 {
-		names[m.Content[i].Value] = true
-		if m.Content[i].Value == "TMPDIR" {
-			line = m.Content[i].Line
+	var tmpdir *yaml.Node
+	for _, p := range t.pairs(m, 0) {
+		names[p.key.Value] = true
+		if p.key.Value == "TMPDIR" {
+			tmpdir = p.key
 		}
 	}
-	if line > 0 && !all(names) {
-		t.add(line)
+	if tmpdir != nil && !all(names) && !t.seen[tmpdir] {
+		t.seen[tmpdir] = true
+		t.add(tmpdir.Line)
 	}
 	return names
 }
@@ -234,7 +295,7 @@ func (t *temps) block(n *yaml.Node, beside map[string]bool) error {
 		off = n.Line // the text starts below its mark
 	}
 	src := control.ReplaceAllString(otherwise.ReplaceAllString(n.Value, " ; "), " ")
-	return t.script(templated.ReplaceAllString(src, "x"), off, beside)
+	return t.once(n, func() error { return t.script(templated.ReplaceAllString(src, "x"), off, beside) })
 }
 
 // steps reads the steps of a job or of a composite action. shell is their default, on their runner.
@@ -243,13 +304,14 @@ func (t *temps) steps(of *yaml.Node, shell, on string) error {
 		return nil
 	}
 	for _, s := range of.Content {
-		beside := t.env(field(s, "env"))
-		run := field(s, "run")
+		s = behind(s)
+		beside := t.env(t.field(s, "env"))
+		run := t.field(s, "run")
 		if run == nil {
 			continue
 		}
 		with := shell
-		if own := text(field(s, "shell")); own != "" {
+		if own := text(t.field(s, "shell")); own != "" {
 			with = own
 		}
 		if with == "" && strings.Contains(strings.ToLower(on), "windows") {
@@ -268,18 +330,18 @@ func (t *temps) steps(of *yaml.Node, shell, on string) error {
 
 // workflow reads a workflow or a composite action: each env: and each run: of a Unix shell.
 func (t *temps) workflow(root *yaml.Node) error {
-	t.env(field(root, "env"))
-	shell := text(field(field(field(root, "defaults"), "run"), "shell"))
-	if err := t.steps(field(field(root, "runs"), "steps"), shell, ""); err != nil {
+	t.env(t.field(root, "env"))
+	shell := text(t.field(t.field(t.field(root, "defaults"), "run"), "shell"))
+	if err := t.steps(t.field(t.field(root, "runs"), "steps"), shell, ""); err != nil {
 		return err
 	}
-	for _, job := range values(field(root, "jobs")) {
-		t.env(field(job, "env"))
+	for _, job := range t.values(t.field(root, "jobs")) {
+		t.env(t.field(job, "env"))
 		with := shell
-		if own := text(field(field(field(job, "defaults"), "run"), "shell")); own != "" {
+		if own := text(t.field(t.field(t.field(job, "defaults"), "run"), "shell")); own != "" {
 			with = own
 		}
-		if err := t.steps(field(job, "steps"), with, text(field(job, "runs-on"))); err != nil {
+		if err := t.steps(t.field(job, "steps"), with, text(t.field(job, "runs-on"))); err != nil {
 			return err
 		}
 	}
@@ -295,16 +357,17 @@ func (t *temps) commands(n *yaml.Node, beside map[string]bool) error {
 		return t.block(n, beside)
 	}
 	for _, c := range n.Content {
+		c = behind(c)
 		if c.Kind != yaml.MappingNode {
 			if err := t.block(c, beside); err != nil {
 				return err
 			}
 			continue
 		}
-		own := t.env(field(c, "env"))
+		own := t.env(t.field(c, "env"))
 		maps.Copy(own, beside)
-		for _, k := range []string{"cmd", "sh"} {
-			if err := t.block(field(c, k), own); err != nil {
+		for _, k := range []string{"cmd", "sh", "defer"} {
+			if err := t.block(t.field(c, k), own); err != nil {
 				return err
 			}
 		}
@@ -314,18 +377,18 @@ func (t *temps) commands(n *yaml.Node, beside map[string]bool) error {
 
 // taskfile reads a Taskfile: each env: and each command.
 func (t *temps) taskfile(root *yaml.Node) error {
-	global := t.env(field(root, "env"))
-	for _, task := range values(field(root, "tasks")) {
+	global := t.env(t.field(root, "env"))
+	for _, task := range t.values(t.field(root, "tasks")) {
 		if task.Kind != yaml.MappingNode { // a task written as its command, or as the list of them
 			if err := t.commands(task, global); err != nil {
 				return err
 			}
 			continue
 		}
-		beside := t.env(field(task, "env"))
+		beside := t.env(t.field(task, "env"))
 		maps.Copy(beside, global)
 		for _, k := range []string{"cmd", "cmds", "status"} {
-			if err := t.commands(field(task, k), beside); err != nil {
+			if err := t.commands(t.field(task, k), beside); err != nil {
 				return err
 			}
 		}
@@ -335,7 +398,7 @@ func (t *temps) taskfile(root *yaml.Node) error {
 
 // scanTemps reads a script, a Taskfile or a workflow for TMPDIR set alone.
 func scanTemps(rel string, src []byte) ([]hit, []string, error) {
-	t := &temps{rel: rel}
+	t := &temps{rel: rel, seen: map[*yaml.Node]bool{}}
 	workflow, taskfile := isWorkflow(rel), isTaskfile(rel)
 	if !workflow && !taskfile {
 		if !isShell(rel, src) {

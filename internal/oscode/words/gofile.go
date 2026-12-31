@@ -7,6 +7,7 @@ import (
 	"go/parser"
 	"go/token"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,6 +56,12 @@ func parseGo(rel string, src []byte) (goFile, error) {
 		switch {
 		case im.Name == nil:
 			f.names[strings.TrimPrefix(path.Base(p), "go-")] = p // go-testkit's package is testkit
+			// A major version's folder is no name: example.com/yaml/v2 is package yaml.
+			if major.MatchString(path.Base(p)) {
+				if short := strings.TrimPrefix(path.Base(path.Dir(p)), "go-"); f.names[short] == "" {
+					f.names[short] = p
+				}
+			}
 		case im.Name.Name == ".":
 			f.bare = append(f.bare, p)
 		default:
@@ -63,6 +70,8 @@ func parseGo(rel string, src []byte) (goFile, error) {
 	}
 	return f, nil
 }
+
+var major = regexp.MustCompile(`^v([2-9]|[1-9][0-9]+)$`)
 
 // named is "path.Name" where e names a thing of a package the file imports, else "".
 func (f goFile) named(e ast.Expr) string {
@@ -86,7 +95,7 @@ type goPackage struct {
 func (f goFile) pkg() string { return path.Dir(f.rel) + " " + f.ast.Name.Name }
 
 // scanGo is every hit of table in files, which are whole packages.
-func scanGo(table []word, files []goFile) []hit {
+func scanGo(table []word, files []goFile) ([]hit, []string) {
 	pkgs := map[string]*goPackage{}
 	for _, f := range files {
 		p := pkgs[f.pkg()]
@@ -101,11 +110,13 @@ func scanGo(table []word, files []goFile) []hit {
 		p.seps = separators(p.files)
 	}
 	var out []hit
+	var notes []string
 	for _, f := range files {
-		r := &reader{table: table, goFile: f, pkg: pkgs[f.pkg()], skip: map[ast.Node]bool{}}
+		r := &reader{table: table, goFile: f, pkg: pkgs[f.pkg()], skip: map[ast.Node]bool{}, unjoined: map[ast.Node]bool{}}
 		out = append(out, r.read()...)
+		notes = append(notes, r.notes...)
 	}
-	return out
+	return out, notes
 }
 
 // packageConsts adds to into the constants file declares outside a function.
@@ -132,6 +143,9 @@ type reader struct {
 	pkg   *goPackage
 	skip  map[ast.Node]bool // nodes that count for nothing where they stand
 	hits  []hit
+	notes []string
+	// The parts of a join that was not read whole, which are then read one by one.
+	unjoined map[ast.Node]bool
 }
 
 func (r *reader) add(w word, n ast.Node, text string) {
@@ -243,9 +257,20 @@ func (r *reader) binary(x *ast.BinaryExpr) bool {
 			r.byMatch(matchMode, "Mode", x)
 		}
 	case token.ADD:
-		var named []string
-		if v, ok := r.fold(x, 0, &named); ok {
-			r.text(v, x, named)
+		if r.unjoined[x] {
+			return true
+		}
+		j := &join{}
+		v, ok := r.fold(x, 0, j)
+		switch {
+		case j.cut:
+			r.notes = append(r.notes, fmt.Sprintf("%s:%d: a join too long or too deep is not read whole", r.rel, r.set.Position(x.Pos()).Line))
+			ast.Inspect(x, func(n ast.Node) bool {
+				r.unjoined[n] = true
+				return true
+			})
+		case ok:
+			r.text(v, x, j.named)
 			return false
 		}
 	}
@@ -258,7 +283,7 @@ func (r *reader) literal(x *ast.BasicLit) {
 		r.byMatch(matchOctal, "0", x)
 	}
 	if x.Kind == token.STRING {
-		if v, ok := r.fold(x, 0, nil); ok {
+		if v, ok := r.fold(x, 0, &join{}); ok {
 			r.text(v, x, nil)
 		}
 	}
@@ -302,14 +327,25 @@ func (r *reader) constant(id *ast.Ident) ast.Expr {
 	return nil
 }
 
-// deepest bounds the constants followed, one through another: code that does not compile may declare one by itself.
-const deepest = 16
+// A join is bounded by the constants followed, one through another, since code that does not compile
+// may declare one by itself, and by the parts read in all, since each may use the next many times.
+const (
+	deepest = 16
+	longest = 10000
+)
+
+// A join is what one fold went through.
+type join struct {
+	named []string // the value of each constant it used by name
+	parts int
+	cut   bool // a bound ended it
+}
 
 // fold is the value of a constant string or char: a literal, a constant the file or its package
-// declares, a parenthesised one, or a + of such. The value of each constant it goes through is added
-// to named. A constant of another package is not followed.
-func (r *reader) fold(e ast.Expr, depth int, named *[]string) (string, bool) {
-	if depth > deepest {
+// declares, a parenthesised one, or a + of such. A constant of another package is not followed.
+func (r *reader) fold(e ast.Expr, depth int, j *join) (string, bool) {
+	if j.parts++; depth > deepest || j.parts > longest {
+		j.cut = true
 		return "", false
 	}
 	switch x := e.(type) {
@@ -320,34 +356,41 @@ func (r *reader) fold(e ast.Expr, depth int, named *[]string) (string, bool) {
 		v, err := strconv.Unquote(x.Value)
 		return v, err == nil
 	case *ast.ParenExpr:
-		return r.fold(x.X, depth, named)
+		return r.fold(x.X, depth, j)
 	case *ast.BinaryExpr:
 		if x.Op != token.ADD {
 			return "", false
 		}
-		a, ok := r.fold(x.X, depth, named)
+		a, ok := r.fold(x.X, depth, j)
 		if !ok {
 			return "", false
 		}
-		b, ok := r.fold(x.Y, depth, named)
+		b, ok := r.fold(x.Y, depth, j)
 		return a + b, ok
 	case *ast.Ident:
-		c := r.constant(x)
-		if c == nil {
-			return "", false
-		}
-		v, ok := r.fold(c, depth+1, nil)
-		if ok && named != nil {
-			*named = append(*named, v)
-		}
-		return v, ok
+		return r.used(x, depth, j)
 	}
 	return "", false
 }
 
+// used is the value of the constant id names, which is kept with the join's.
+func (r *reader) used(id *ast.Ident, depth int, j *join) (string, bool) {
+	c := r.constant(id)
+	if c == nil {
+		return "", false
+	}
+	had := len(j.named)
+	v, ok := r.fold(c, depth+1, j)
+	j.named = j.named[:had] // what it is made of is a hit where it is declared
+	if ok {
+		j.named = append(j.named, v)
+	}
+	return v, ok
+}
+
 // fixed is whether e is a value written in the code.
 func (r *reader) fixed(e ast.Expr) bool {
-	_, ok := r.fold(e, 0, nil)
+	_, ok := r.fold(e, 0, &join{})
 	return ok
 }
 

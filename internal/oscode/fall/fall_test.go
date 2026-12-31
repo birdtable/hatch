@@ -168,7 +168,7 @@ func TestRewriteOnlyLowersUnlessADoorIsOpen(t *testing.T) {
 func TestGitsNameStatusIsRead(t *testing.T) {
 	t.Parallel()
 	c := parseChanges("M\x00m.go\x00R087\x00from.go\x00to.go\x00A\x00added.go\x00D\x00d.go\x00")
-	if !maps.Equal(c.Moved, map[string]string{"to.go": "from.go"}) || !slices.Equal(c.Added, []string{"added.go"}) {
+	if !maps.Equal(c.Moved, map[string]string{"to.go": "from.go"}) || !slices.Equal(c.Added, []string{"added.go"}) || !slices.Equal(c.Gone, []string{"d.go"}) {
 		t.Errorf("read %+v", c)
 	}
 }

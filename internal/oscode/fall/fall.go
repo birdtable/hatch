@@ -127,10 +127,11 @@ func opened(id string, doors []Door) (string, bool) {
 	return "", false
 }
 
-// Changes are the files the change since the merge base moved and added.
+// Changes are the files the change since the merge base moved, added and removed.
 type Changes struct {
 	Moved map[string]string // the path now to the path at the merge base, which is gone
 	Added []string
+	Gone  []string // removed, or moved and changed too much for git to pair
 }
 
 // above is whether the folder of from holds, or is, the folder of to.
