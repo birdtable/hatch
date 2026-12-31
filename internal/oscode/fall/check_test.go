@@ -3,6 +3,7 @@ package fall
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -93,6 +94,14 @@ func TestCheckHoldsTheListToTheMergeBase(t *testing.T) {
 	q.Judged = func(string) bool { return false }
 	put(t, dir, "list.tsv", "a.go\tx\t2\twhy\n")
 	said(t, check(t, q).Problems, "a.go x: it has a line and nothing for it to hold")
+
+	// A rewrite says which new file it left with no line.
+	put(t, dir, "c.go", "package c\n")
+	git(t, dir, "add", "c.go")
+	q.Judged, q.Write, q.Found = nil, "why", map[Key]int{{"c.go", "x"}: 1}
+	if notes := check(t, q).Notes; !slices.ContainsFunc(notes, func(n string) bool { return strings.HasPrefix(n, "c.go is new") }) {
+		t.Errorf("a rewrite with a new file: notes %q, want one for c.go", notes)
+	}
 }
 
 // A list git cannot read at the merge base is not one that was not there: a new line stays refused.
