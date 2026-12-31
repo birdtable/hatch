@@ -49,9 +49,9 @@ func land(t *testing.T, dir string) {
 
 // calls1, calls2 and calls3 use a banned call once, twice and three times.
 const (
-	calls1 = "package a\n\nimport \"os\"\n\nvar _ = os.Chmod\n"
-	calls2 = calls1 + "\nvar _ = os.Chmod\n"
-	calls3 = calls2 + "\nvar _ = os.Chmod\n"
+	calls1 = "package a\n\nimport \"os\"\n\nvar _ = os.Chdir\n"
+	calls2 = calls1 + "\nvar _ = os.Chdir\n"
+	calls3 = calls2 + "\nvar _ = os.Chdir\n"
 )
 
 // run is Check on the whole module in dir: what it answered and what it wrote.
@@ -80,7 +80,7 @@ func TestTheListOnlyFalls(t *testing.T) {
 	}
 
 	put(t, dir, "a.go", calls3)
-	if red, out, errs := run(t, q); !red || !slices.Equal(rows(out), []string{"a.go os.Chmod"}) {
+	if red, out, errs := run(t, q); !red || !slices.Equal(rows(out), []string{"a.go os.Chdir"}) {
 		t.Errorf("one use more: red %v, %q\n%s", red, out, errs)
 	}
 	q.Write = "asked for"
@@ -111,10 +111,10 @@ func TestAProjectAddsBansAndNothingElse(t *testing.T) {
 		t.Errorf("the change that bans adds its lines: red\n%s%s", out, errs)
 	}
 
-	put(t, dir, "own.txt", "os.Chmod allow we like it\n")
+	put(t, dir, "own.txt", "os.Chdir allow we like it\n")
 	var o, e bytes.Buffer
 	q.Environ, q.Base = os.Environ(), "main"
-	if _, err := Check(t.Context(), q, &o, &e); err == nil || !strings.Contains(err.Error(), "os.Chmod allow") {
+	if _, err := Check(t.Context(), q, &o, &e); err == nil || !strings.Contains(err.Error(), "os.Chdir allow") {
 		t.Errorf("an allow in a project's file: %v", err)
 	}
 }
@@ -123,13 +123,13 @@ func TestAProjectsTagsAreRead(t *testing.T) {
 	t.Parallel()
 	dir := committed(t, map[string]string{
 		"a.go":    "package a\n",
-		"b.go":    "//go:build machine\n\npackage a\n\nimport \"os\"\n\nvar _ = os.Chmod\n",
+		"b.go":    "//go:build machine\n\npackage a\n\nimport \"os\"\n\nvar _ = os.Chdir\n",
 		"own.txt": "tag machine\n",
 	})
 	if _, out, errs := run(t, Request{Dir: dir}); !slices.Equal(rows(out), []string{"b.go unread"}) {
 		t.Errorf("without the tag: %q\n%s", out, errs)
 	}
-	if _, out, errs := run(t, Request{Dir: dir, Project: "own.txt"}); !slices.Equal(rows(out), []string{"b.go os.Chmod"}) {
+	if _, out, errs := run(t, Request{Dir: dir, Project: "own.txt"}); !slices.Equal(rows(out), []string{"b.go os.Chdir"}) {
 		t.Errorf("with the tag: %q\n%s", out, errs)
 	}
 }
@@ -198,5 +198,22 @@ func TestGoReleaseOfAModfile(t *testing.T) {
 		if got := goRelease([]byte(text)); got != want {
 			t.Errorf("%q asks for %q, want %q", text, got, want)
 		}
+	}
+}
+
+// A call nothing of ours covers is named and counted and is not red, and a project may ban it.
+func TestAReportIsNotRed(t *testing.T) {
+	t.Parallel()
+	dir := committed(t, map[string]string{
+		"a.go":    "package a\n\nimport \"os\"\n\nvar _ = os.Link\n",
+		"own.txt": "os.Link ban copy the file\n",
+	})
+	red, out, errs := run(t, Request{Dir: dir})
+	if red || out != "" || !strings.Contains(errs, "a.go:5: os.Link: reported, not red") ||
+		!strings.Contains(errs, "1 uses reported in 1 lines") {
+		t.Errorf("a report: red %v, %q\n%s", red, out, errs)
+	}
+	if red, out, errs := run(t, Request{Dir: dir, Project: "own.txt"}); !red || !slices.Equal(rows(out), []string{"a.go os.Link"}) {
+		t.Errorf("a report the project bans: red %v, %q\n%s", red, out, errs)
 	}
 }

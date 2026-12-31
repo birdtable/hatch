@@ -23,6 +23,8 @@ type module struct {
 // found is what one reading of a module said against the decisions.
 type found struct {
 	counts map[refusal]int
+	// reported counts the uses that are named and are not red.
+	reported map[refusal]int
 	// judged are the files whose lines in a list this reading can speak for.
 	judged map[string]bool
 	// open are the identifiers with no decision, each with why it differs.
@@ -60,7 +62,7 @@ func find(ctx context.Context, m module, ds map[string]decision, stderr io.Write
 	}
 	f := &found{judged: map[string]bool{}, open: undecided(c, ds), version: version, differ: len(c.Differ)}
 	var met map[string]bool
-	f.counts, met = refusals(r.uses, ds, f.open, version, stderr)
+	f.counts, f.reported, met = refusals(r.uses, ds, f.open, version, stderr)
 	for _, file := range r.files {
 		f.judged[file] = true
 	}
@@ -83,20 +85,27 @@ func find(ctx context.Context, m module, ds map[string]decision, stderr io.Write
 func (f *found) sum(refused int, stderr io.Writer) {
 	say(stderr, "calls: %d uses refused in %d lines; %d identifiers differ by system, %d undecided",
 		refused, len(f.counts), f.differ, len(f.open))
+	reported := 0
+	for _, n := range f.reported {
+		reported += n
+	}
+	say(stderr, "calls: %d uses reported in %d lines, not red until a tag covers them", reported, len(f.reported))
 }
 
-// refusals counts the uses that are banned or undecided, saying each, and names the undecided
-// identifiers it met.
-func refusals(uses []use, ds map[string]decision, open map[string]string, version string, stderr io.Writer) (map[refusal]int, map[string]bool) {
+// refusals counts the uses that are banned or undecided, and apart from them those that are only
+// reported, saying each, and names the undecided identifiers it met.
+func refusals(uses []use, ds map[string]decision, open map[string]string, version string, stderr io.Writer) (red, reported map[refusal]int, met map[string]bool) {
 	slices.SortFunc(uses, func(a, b use) int {
 		return cmp.Or(strings.Compare(a.file, b.file), cmp.Compare(a.line, b.line), strings.Compare(a.id, b.id))
 	})
-	counts, met := map[refusal]int{}, map[string]bool{}
+	red, reported, met = map[refusal]int{}, map[refusal]int{}, map[string]bool{}
 	for _, u := range uses {
 		path, _ := census.Split(u.id)
 		d := cmp.Or(ds[u.id], ds[path+".*"])
-		why := ""
+		why, counts := "", red
 		switch {
+		case d.kind == report:
+			why, counts = "reported, not red: "+d.text, reported
 		case d.kind == ban:
 			why = "banned: " + d.text
 		case open[u.id] != "":
@@ -107,7 +116,7 @@ func refusals(uses []use, ds map[string]decision, open map[string]string, versio
 		counts[refusal{u.file, u.id, why}]++
 		say(stderr, "%s:%d: %s: %s", u.file, u.line, u.id, why)
 	}
-	return counts, met
+	return red, reported, met
 }
 
 // list writes the lines of counts in order of file and identifier, and returns their sum.

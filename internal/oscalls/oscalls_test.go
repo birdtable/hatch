@@ -80,7 +80,7 @@ func TestPlantsAreRefused(t *testing.T) {
 		"a.go": "package a\n\nimport \"os\"\n\nfunc F() { _ = os.Chown(\"x\", 0, 0) }\n",
 		"a_test.go": "package a\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\n" +
 			"func TestF(t *testing.T) { remove := os.Remove; _ = remove(\"x\") }\n",
-		"a_windows.go": "package a\n\nimport x \"os\"\n\nfunc g() {\n\t_ = x.Chmod(\"x\", 0)\n\t_ = x.ProcAttr{Sys: nil}\n}\n",
+		"a_windows.go": "package a\n\nimport x \"os\"\n\nfunc g() {\n\t_ = x.Chdir(\"x\")\n\t_ = x.ProcAttr{Sys: nil}\n}\n",
 		"b.go":         "//go:build never\n\npackage a\n",
 	})
 	var out, errs bytes.Buffer
@@ -91,7 +91,7 @@ func TestPlantsAreRefused(t *testing.T) {
 	want := []string{
 		"a.go os.Chown",
 		"a_test.go os.Remove",
-		"a_windows.go os.Chmod",
+		"a_windows.go os.Chdir",
 		"a_windows.go os.ProcAttr",
 		"a_windows.go os.ProcAttr.Sys",
 		"b.go unread",
@@ -99,7 +99,7 @@ func TestPlantsAreRefused(t *testing.T) {
 	if got := rows(out.String()); !slices.Equal(got, want) || n != len(want) {
 		t.Errorf("refused %d uses %q, want %q\n%s", n, got, want, errs.String())
 	}
-	for _, say := range []string{"a_windows.go:6: os.Chmod", "b.go: not read: no load builds it", "undecided at go"} {
+	for _, say := range []string{"a_windows.go:6: os.Chdir", "b.go: not read: no load builds it", "undecided at go"} {
 		if !strings.Contains(errs.String(), say) {
 			t.Errorf("stderr does not say %q:\n%s", say, errs.String())
 		}
@@ -112,13 +112,13 @@ func TestReadByTypes(t *testing.T) {
 	dir := plant(t, map[string]string{
 		"a.go": "package a\n\nimport (\n\t\"os\"\n\t_ \"os/user\"\n)\n\n" +
 			"type box struct{ os.ProcAttr }\n\n" +
-			"func F(f *os.File, b box) { _ = f.Chmod(0); _ = b.Sys }\n",
+			"func F(f *os.File, b box) { _ = f.Chdir(); _ = b.Sys }\n",
 	})
 	var out, errs bytes.Buffer
 	if _, err := judge(t.Context(), module{dir: dir, environ: os.Environ(), patterns: []string{"./..."}}, decisions(t), &out, &errs); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"a.go os.File.Chmod", "a.go os.ProcAttr", "a.go os.ProcAttr.Sys", "a.go os/user.*"}
+	want := []string{"a.go os.File.Chdir", "a.go os.ProcAttr", "a.go os.ProcAttr.Sys", "a.go os/user.*"}
 	if got := rows(out.String()); !slices.Equal(got, want) {
 		t.Errorf("refused %q, want %q", got, want)
 	}
@@ -129,13 +129,13 @@ func TestReadsWithCgoOn(t *testing.T) {
 	t.Parallel()
 	dir := plant(t, map[string]string{
 		"a.go": "package a\n",
-		"b.go": "//go:build cgo\n\npackage a\n\nimport \"C\"\n\nimport \"os\"\n\nvar _ = os.Chmod\n",
+		"b.go": "//go:build cgo\n\npackage a\n\nimport \"C\"\n\nimport \"os\"\n\nvar _ = os.Chdir\n",
 	})
 	var out, errs bytes.Buffer
 	if _, err := judge(t.Context(), module{dir: dir, environ: os.Environ(), patterns: []string{"./..."}}, decisions(t), &out, &errs); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := rows(out.String()), []string{"b.go os.Chmod"}; !slices.Equal(got, want) {
+	if got, want := rows(out.String()), []string{"b.go os.Chdir"}; !slices.Equal(got, want) {
 		t.Errorf("refused %q, want %q\n%s", got, want, errs.String())
 	}
 }
@@ -166,14 +166,14 @@ func TestPathsAreFromTheRepositorysRoot(t *testing.T) {
 	repo := plant(t, map[string]string{
 		".git/HEAD":  "",
 		"sub/go.mod": "module sub\n\ngo 1.27.4\n",
-		"sub/a.go":   "package a\n\nimport \"os\"\n\nvar _ = os.Chmod\n",
+		"sub/a.go":   "package a\n\nimport \"os\"\n\nvar _ = os.Chdir\n",
 		"sub/b.go":   "//go:build never\n\npackage a\n",
 	})
 	var out, errs bytes.Buffer
 	if _, err := judge(t.Context(), module{dir: filepath.Join(repo, "sub"), environ: os.Environ(), patterns: []string{"./..."}}, decisions(t), &out, &errs); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := rows(out.String()), []string{"sub/a.go os.Chmod", "sub/b.go unread"}; !slices.Equal(got, want) {
+	if got, want := rows(out.String()), []string{"sub/a.go os.Chdir", "sub/b.go unread"}; !slices.Equal(got, want) {
 		t.Errorf("refused %q, want %q\n%s", got, want, errs.String())
 	}
 }
@@ -194,10 +194,10 @@ func TestParseRefuses(t *testing.T) {
 	for _, text := range []string{
 		"",
 		"os.* allow it is fine\n",
-		"os.Chmod ban use something else\n",
-		"os.Chmod allow\n",
+		"os.Chdir ban use something else\n",
+		"os.Chdir allow\n",
 		"os.Chmod allow why\nos.Chdir allow why\n",
-		"os.Chmod allow why\nos.Chmod allow why\n",
+		"os.Chdir allow why\nos.Chdir allow why\n",
 	} {
 		if _, err := parse(text); err == nil {
 			t.Errorf("parse(%q) took it", text)
@@ -209,18 +209,18 @@ func TestParseRefuses(t *testing.T) {
 // no load can build.
 func TestAPartialRunOfAOneSystemFolder(t *testing.T) {
 	t.Parallel()
-	const use = "package a\n\nimport \"os\"\n\nvar _ = os.Chmod\n"
+	const use = "package a\n\nimport \"os\"\n\nvar _ = os.Chdir\n"
 	dir := plant(t, map[string]string{
 		"win/a_windows.go": use,
-		"cg/a.go":          "//go:build cgo\n\npackage a\n\nimport \"C\"\n\nimport \"os\"\n\nvar _ = os.Chmod\n",
+		"cg/a.go":          "//go:build cgo\n\npackage a\n\nimport \"C\"\n\nimport \"os\"\n\nvar _ = os.Chdir\n",
 		"none/a.go":        "//go:build never\n\n" + use,
 	})
 	for folder, want := range map[string]struct {
 		rows []string
 		say  string
 	}{
-		"win":  {[]string{"win/a_windows.go os.Chmod"}, "os.Chmod"},
-		"cg":   {[]string{"cg/a.go os.Chmod"}, "os.Chmod"},
+		"win":  {[]string{"win/a_windows.go os.Chdir"}, "os.Chdir"},
+		"cg":   {[]string{"cg/a.go os.Chdir"}, "os.Chdir"},
 		"none": {nil, "none/a.go: not read"},
 	} {
 		var out, errs bytes.Buffer
