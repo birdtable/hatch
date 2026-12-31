@@ -212,7 +212,7 @@ func (r *reader) node(n ast.Node) bool {
 			r.devNull(e)
 		}
 	case *ast.BinaryExpr:
-		r.binary(x)
+		return r.binary(x)
 	case *ast.BasicLit:
 		r.literal(x)
 	}
@@ -230,7 +230,8 @@ func (r *reader) call(x *ast.CallExpr) {
 	}
 }
 
-func (r *reader) binary(x *ast.BinaryExpr) {
+// A join of constants is read once, whole.
+func (r *reader) binary(x *ast.BinaryExpr) bool {
 	switch x.Op { //nolint:exhaustive // no other operator says anything of a system
 	case token.EQL, token.NEQ:
 		r.devNull(x.X)
@@ -241,24 +242,34 @@ func (r *reader) binary(x *ast.BinaryExpr) {
 		if modeCall(x.X) || modeCall(x.Y) {
 			r.byMatch(matchMode, "Mode", x)
 		}
+	case token.ADD:
+		var named []string
+		if v, ok := r.fold(x, 0, &named); ok {
+			r.text(v, x, named)
+			return false
+		}
 	}
+	return true
 }
 
-// literal reads a number and a string. A string is read as written: a + of constants is not joined.
+// literal reads a number and a string.
 func (r *reader) literal(x *ast.BasicLit) {
 	if octalLiteral(x) {
 		r.byMatch(matchOctal, "0", x)
 	}
-	if x.Kind != token.STRING {
-		return
+	if x.Kind == token.STRING {
+		if v, ok := r.fold(x, 0, nil); ok {
+			r.text(v, x, nil)
+		}
 	}
-	s, err := strconv.Unquote(x.Value)
-	if err != nil {
-		return
-	}
+}
+
+// text adds a hit at n for each row whose pattern v holds, but one that a string of named holds
+// already: that word is a hit where the constant is declared.
+func (r *reader) text(v string, n ast.Node, named []string) {
 	for _, w := range r.table {
-		if w.texts() && w.re.MatchString(s) {
-			r.add(w, x, s)
+		if w.texts() && w.re.MatchString(v) && !slices.ContainsFunc(named, w.re.MatchString) {
+			r.add(w, n, v)
 		}
 	}
 }
@@ -291,20 +302,53 @@ func (r *reader) constant(id *ast.Ident) ast.Expr {
 	return nil
 }
 
-// fixed is whether e is a char or a string written in the code, or a constant that holds one.
-func (r *reader) fixed(e ast.Expr) bool {
+// deepest bounds the constants followed: code that does not compile may declare one by itself.
+const deepest = 16
+
+// fold is the value of a constant string or char: a literal, a constant the file or its package
+// declares, a parenthesised one, or a + of such. The value of each constant it goes through is added
+// to named. A constant of another package is not followed.
+func (r *reader) fold(e ast.Expr, depth int, named *[]string) (string, bool) {
+	if depth > deepest {
+		return "", false
+	}
 	switch x := e.(type) {
 	case *ast.BasicLit:
-		return x.Kind == token.CHAR || x.Kind == token.STRING
+		if x.Kind != token.STRING && x.Kind != token.CHAR {
+			return "", false
+		}
+		v, err := strconv.Unquote(x.Value)
+		return v, err == nil
 	case *ast.ParenExpr:
-		return r.fixed(x.X)
+		return r.fold(x.X, depth+1, named)
 	case *ast.BinaryExpr:
-		return x.Op == token.ADD && r.fixed(x.X) && r.fixed(x.Y)
+		if x.Op != token.ADD {
+			return "", false
+		}
+		a, ok := r.fold(x.X, depth+1, named)
+		if !ok {
+			return "", false
+		}
+		b, ok := r.fold(x.Y, depth+1, named)
+		return a + b, ok
 	case *ast.Ident:
-		v := r.constant(x)
-		return v != nil && r.fixed(v)
+		c := r.constant(x)
+		if c == nil {
+			return "", false
+		}
+		v, ok := r.fold(c, depth+1, nil)
+		if ok && named != nil {
+			*named = append(*named, v)
+		}
+		return v, ok
 	}
-	return false
+	return "", false
+}
+
+// fixed is whether e is a value written in the code.
+func (r *reader) fixed(e ast.Expr) bool {
+	_, ok := r.fold(e, 0, nil)
+	return ok
 }
 
 // octalLiteral is whether an integer is written in octal, 0o755 or 0755.

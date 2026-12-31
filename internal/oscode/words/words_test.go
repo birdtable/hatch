@@ -53,7 +53,8 @@ func plants() map[string]string {
 		"p/d3.go":           pkg + "var D = \"PATH=/" + "usr/bin:" + "/" + "bin\"\n",
 		"plain/comment.go":  pkg + "// syscall, os.FileMode, filepath.Separator and /" + "home/x in a comment name no system.\nvar Plain = 1\n",
 		"plain/url.go":      pkg + "var U = \"https://example.org/home/x\"\n",
-		"plain/join.go":     pkg + "const dir = \"/ho\"\n\nvar J = dir + \"me/x\"\n",
+		"p/d12.go":          pkg + "const dir = \"/ho\"\n\nvar J = dir + \"me/x\"\n",
+		"p/e9.go":           pkg + "var E = \"LocalAppData\"\n",
 		"plain/word.go":     pkg + "var W = \"the /tmpl and /homes folders\"\n",
 		"plain/local.go":    pkg + "var os = struct{ FileMode, PathSeparator int }{}\n\nvar L = os.FileMode + os.PathSeparator\n",
 		"plain/mode.go":     pkg + "type M struct{}\n\nfunc (M) Mode() int { return 1 }\n\nvar P = M{}.Mode() + 644\n",
@@ -88,6 +89,22 @@ func plants() map[string]string {
 		"p/c1.go":           pkg + "import \"path/filepath\"\n\nfunc f() bool { return '/' == filepath.Separator }\n",
 		"plain/sep.go":      pkg + "import \"path/filepath\"\n\nfunc f(r rune) bool { return r == filepath.Separator }\n",
 		"p/c2.go":           pkg + "import \"os\"\n\nvar C = os.PathSeparator == '/'\n",
+	}
+}
+
+// A word a constant of a join already holds is that constant's hit, and not the join's too.
+func TestAJoinedConstantsWordIsCountedOnce(t *testing.T) {
+	t.Parallel()
+	words, err := table(builtinWords)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := parseGo("p/a.go", []byte("package p\n\nconst dir = \"/tmp\"\n\nconst loop = loop + \"x\"\n\nvar A = dir + \"/y\"\nvar B = loop\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hits := scanGo(words, []goFile{f}); len(hits) != 1 || hits[0].line != 3 {
+		t.Errorf("hits %+v, want one on line 3", hits)
 	}
 }
 
