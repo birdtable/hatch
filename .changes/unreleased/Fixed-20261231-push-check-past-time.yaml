@@ -1,4 +1,0 @@
-kind: Fixed
-body: |-
-    A push that runs past the push check's time says "which is not a finding" only when the check was cut off. A check that ended by itself past the time is refused as before, and the message says what it ended with.
-time: 2026-12-31T19:30:00Z
