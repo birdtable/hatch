@@ -20,6 +20,11 @@ func (r *reader) errorWords(e ast.Expr) {
 		}
 	}
 	v, ok := r.fold(e, 0, &join{})
+	if b, joined := e.(*ast.BinaryExpr); !ok && joined && b.Op == token.ADD {
+		r.errorWords(b.X) // a text matched against that is joined to a value
+		r.errorWords(b.Y)
+		return
+	}
 	if !ok {
 		return // what is not fixed text may hold what the file writes
 	}
