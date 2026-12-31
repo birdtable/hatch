@@ -3,17 +3,25 @@
 #   <name> ban <hatch version it came in> <what to call instead>
 #   <name> report <hatch version it came in> <what to call instead, and what is missing>
 #   <name> allow <why it is the same on every system>
+# A go release before the text (ban <version> go1.28 <instead>, allow go1.28 <why>) is the one the
+# census finds the name from: under an earlier Go the line is not stale. Under a Go newer than hatch's
+# own, a line whose name is gone is printed by hatch's test, not red.
 # A report is named and counted and is not red: no library of ours covers the call at a tag yet.
 # <path>.* is a whole package, and is banned, never allowed. A name the census only reaches through
 # (unexported, or a method as <path>..<name>) is a root, and is allowed only. Only an allow stops the
 # reach: an identifier that differs only through allowed names needs no line. One with no line is
 # undecided: red where it is used.
 archive/tar.FileInfoNames allow the doc names the lookup of a user's name that a FileInfoNames lets the caller skip; the interface itself is the same on every system
+crypto/internal/entropy/scratch.mmap allow go1.28 scratch memory for the system's randomness, mapped where the system can and allocated where not: the bytes are the same
+crypto/internal/entropy/scratch.munmap allow go1.28 gives that scratch memory back
 crypto/internal/entropy/v1.0.0.Seed allow the system's randomness on every system, as crypto/rand.Read's
 crypto/internal/sysrand.read allow the system's randomness on every system, as crypto/rand.Read's
+crypto/internal/upki.OpenIndex allow go1.28 reads the machine's revocation cache, which is checked where the machine has one, as its root certificates are its own; a machine with none is not checked
+crypto/internal/upki.readFilterFile allow go1.28 reads a file of that cache whole on every system; Windows opens it so that its producer can still replace it
 crypto/rand.Read allow it reads the system's randomness on every system and never fails; the doc lists which call each system uses
 crypto/rand.Reader allow the system's randomness on every system; the doc lists which call each system uses
 crypto/tls.Listen allow the generic dialer or listener: a tcp or udp network means the same on every system; a unix or ip network named in its string is not seen: these lines ban names, not network strings
+crypto/tls.UPKIRevocationConfig.Directory allow go1.28 a path the caller gives; only the default, when it is empty, is each system's usual cache directory
 crypto/x509..systemVerify allow the system's trusted roots, which a TLS client wants on each system
 crypto/x509.Certificate.Verify allow the system's trusted roots, which a TLS client wants on each system, when Roots is nil
 crypto/x509.SetFallbackRoots allow roots a program brings for a system with none; the doc names a debug setting
@@ -125,6 +133,7 @@ mime.ExtensionsByType allow the built-in table, with the system's own types adde
 mime.TypeByExtension allow the built-in table, with the system's own types added where it has any; nothing may be decided by a MIME type
 mime/multipart.Form.RemoveAll allow keeps a large part in a temp file of its own and removes it in RemoveAll, made and removed the same way on every system
 mime/multipart.Reader.ReadForm allow keeps a large part in a temp file of its own and removes it in RemoveAll, made and removed the same way on every system
+mime/multipart.Reader.ReadFormWithLimits allow go1.28 keeps a large part in a temp file of its own and removes it in RemoveAll, made and removed the same way on every system
 net..Close allow the call means the same on every system: each system's sockets carry it
 net..Error allow an error's message, which each system words its own way; what the error is means the same on every system
 net..MultipathTCP allow whether a TCP socket is multipath, which a system that has none answers false
@@ -240,6 +249,7 @@ net.UnixListener.Close allow it names syscall only for EINVAL on a listener that
 net.UnixListener.File allow the socket as an os.File, to hand to a child; sockets a service manager passes are go-socket's
 net.UnixListener.SetDeadline allow it names syscall only for EINVAL on a listener that is not open, the same on every system
 net.UnixListener.SyscallConn allow a raw descriptor, usable only through syscall, which is banned
+net.interfaceTable allow the machine's interfaces, read in the system's own way, with the same answer's shape on every system
 net.lookupProtocol allow a name lookup means the same on every system: the system's resolver or Go's own answers it
 net/http.AllowQuerySemicolons allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
 net/http.Client.CloseIdleConnections allow net/http logs to the log package's logger when a Server has no ErrorLog, a cookie is invalid or a transport answers wrongly; its transport reads the proxy variables, the same names on every system; Dir refuses a name with the system's separator; it listens and dials on TCP only
@@ -500,6 +510,7 @@ runtime/debug.FreeOSMemory allow the runtime's own memory and scheduling, which 
 runtime/debug.PrintStack allow it writes the same on every system, to a writer the program sets; who may call it is a product's own lint
 runtime/debug.SetMaxThreads allow the runtime's own memory and scheduling, which mean the same on every system
 runtime/pprof..readMapping allow a profile's figures are the system's to measure; the profile's form is the same on every system
+runtime/pprof.Profile allow go1.28 a profile the program fills and writes in the same format; what the runtime's own memory profiles can total is as each system counts memory
 runtime/pprof.addMaxRSS allow a profile's figures are the system's to measure; the profile's form is the same on every system
 syscall.* ban v0.35.0 call the platform library that covers the need
 testing..sub allow the test runner's own clock, which a benchmark reads the same way on every system
