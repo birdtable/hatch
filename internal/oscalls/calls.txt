@@ -13,7 +13,7 @@ crypto/internal/entropy/v1.0.0.Seed allow the system's randomness on every syste
 crypto/internal/sysrand.read allow the system's randomness on every system, as crypto/rand.Read's
 crypto/rand.Read allow it reads the system's randomness on every system and never fails; the doc lists which call each system uses
 crypto/rand.Reader allow the system's randomness on every system; the doc lists which call each system uses
-crypto/tls.Listen allow the generic dialer or listener: a tcp or udp network means the same on every system; the unix and ip networks it also takes are refused by their own lines, as DialUnix's and ListenIP's ban lines say
+crypto/tls.Listen allow the generic dialer or listener: a tcp or udp network means the same on every system; a unix or ip network named in its string is not seen: these lines ban names, not network strings
 crypto/x509..systemVerify allow the system's trusted roots, which a TLS client wants on each system
 crypto/x509.Certificate.Verify allow the system's trusted roots, which a TLS client wants on each system, when Roots is nil
 crypto/x509.SetFallbackRoots allow roots a program brings for a system with none; the doc names a debug setting
@@ -152,14 +152,14 @@ net..writeBuffers allow the call means the same on every system: each system's s
 net.Buffers allow the bytes written are the same on every system; the doc says some systems write them in one call
 net.Dial allow the call means the same on every system; the doc says the system may bound how long a dial waits
 net.DialIP ban v0.35.0 nothing of ours opens a raw IP or a unix datagram socket, or takes a connection from a file
-net.DialTimeout allow the generic dialer or listener: a tcp or udp network means the same on every system; the unix and ip networks it also takes are refused by their own lines, as DialUnix's and ListenIP's ban lines say
+net.DialTimeout allow the generic dialer or listener: a tcp or udp network means the same on every system; a unix or ip network named in its string is not seen: these lines ban names, not network strings
 net.DialUnix ban v0.35.0 use go-socket for a local stream socket; nothing of ours opens a datagram one
 net.Dialer allow it names syscall only in the Control fields, which hand over a raw descriptor, usable only through syscall, which is banned
 net.Dialer.Control allow a raw descriptor, usable only through syscall, which is banned
 net.Dialer.ControlContext allow a raw descriptor, usable only through syscall, which is banned
 net.Dialer.Deadline allow a deadline means the same on every system; the doc says the system may end a dial sooner
-net.Dialer.Dial allow the generic dialer or listener: a tcp or udp network means the same on every system; the unix and ip networks it also takes are refused by their own lines, as DialUnix's and ListenIP's ban lines say
-net.Dialer.DialContext allow the generic dialer or listener: a tcp or udp network means the same on every system; the unix and ip networks it also takes are refused by their own lines, as DialUnix's and ListenIP's ban lines say
+net.Dialer.Dial allow the generic dialer or listener: a tcp or udp network means the same on every system; a unix or ip network named in its string is not seen: these lines ban names, not network strings
+net.Dialer.DialContext allow the generic dialer or listener: a tcp or udp network means the same on every system; a unix or ip network named in its string is not seen: these lines ban names, not network strings
 net.Dialer.DialIP ban v0.35.0 nothing of ours opens a raw IP or a unix datagram socket, or takes a connection from a file
 net.Dialer.DialUnix ban v0.35.0 use go-socket for a local stream socket; nothing of ours opens a datagram one
 net.Dialer.KeepAlive allow keep-alive means the same on every system; the doc says the system picks the probe count
@@ -184,17 +184,17 @@ net.InterfaceByIndex allow the machine's interfaces, read in the system's own wa
 net.InterfaceByName allow the machine's interfaces, read in the system's own way, with the same answer's shape on every system
 net.Interfaces allow the machine's interfaces, read in the system's own way, with the same answer's shape on every system
 net.KeepAliveConfig allow keep-alive means the same on every system; the doc says old Windows releases take only some settings
-net.Listen allow the generic dialer or listener: a tcp or udp network means the same on every system; the unix and ip networks it also takes are refused by their own lines, as DialUnix's and ListenIP's ban lines say
+net.Listen allow the generic dialer or listener: a tcp or udp network means the same on every system; a unix or ip network named in its string is not seen: these lines ban names, not network strings
 net.ListenConfig allow it names syscall only in the Control field, which hands over a raw descriptor, usable only through syscall, which is banned
 net.ListenConfig.Control allow a raw descriptor, usable only through syscall, which is banned
 net.ListenConfig.KeepAlive allow keep-alive means the same on every system; the doc says the system picks the probe count
 net.ListenConfig.KeepAliveConfig allow keep-alive means the same on every system; the doc says a system may not take every setting
-net.ListenConfig.Listen allow the generic dialer or listener: a tcp or udp network means the same on every system; the unix and ip networks it also takes are refused by their own lines, as DialUnix's and ListenIP's ban lines say
-net.ListenConfig.ListenPacket allow the generic dialer or listener: a tcp or udp network means the same on every system; the unix and ip networks it also takes are refused by their own lines, as DialUnix's and ListenIP's ban lines say
+net.ListenConfig.Listen allow the generic dialer or listener: a tcp or udp network means the same on every system; a unix or ip network named in its string is not seen: these lines ban names, not network strings
+net.ListenConfig.ListenPacket allow the generic dialer or listener: a tcp or udp network means the same on every system; a unix or ip network named in its string is not seen: these lines ban names, not network strings
 net.ListenConfig.MultipathTCP allow MPTCP where the system has it and plain TCP where not, so a connection works on every system
 net.ListenConfig.SetMultipathTCP allow MPTCP where the system has it and plain TCP where not, so a connection works on every system
 net.ListenIP ban v0.35.0 nothing of ours opens a raw IP or a unix datagram socket, or takes a connection from a file
-net.ListenPacket allow the generic dialer or listener: a tcp or udp network means the same on every system; the unix and ip networks it also takes are refused by their own lines, as DialUnix's and ListenIP's ban lines say
+net.ListenPacket allow the generic dialer or listener: a tcp or udp network means the same on every system; a unix or ip network named in its string is not seen: these lines ban names, not network strings
 net.ListenUnix ban v0.35.0 use go-socket for a local stream socket; nothing of ours opens a datagram one
 net.ListenUnixgram ban v0.35.0 nothing of ours opens a raw IP or a unix datagram socket, or takes a connection from a file
 net.OpError.Temporary allow deprecated: it asks the wrapped error's own Temporary, the same on every system
@@ -212,7 +212,7 @@ net.TCPConn.WriteTo allow it names syscall only for EINVAL on a connection that 
 net.TCPListener.Accept allow it names syscall only for EINVAL on a listener that is not open, the same on every system
 net.TCPListener.AcceptTCP allow it names syscall only for EINVAL on a listener that is not open, the same on every system
 net.TCPListener.Close allow it names syscall only for EINVAL on a listener that is not open, the same on every system
-net.TCPListener.File allow the socket as an os.File, to hand to a child; sockets a service manager passes are go-socket's (row unix-socket-listen)
+net.TCPListener.File allow the socket as an os.File, to hand to a child; sockets a service manager passes are go-socket's
 net.TCPListener.SetDeadline allow it names syscall only for EINVAL on a listener that is not open, the same on every system
 net.TCPListener.SyscallConn allow a raw descriptor, usable only through syscall, which is banned
 net.UDPConn.ReadFromUDPAddrPort allow it names syscall only for EINVAL on a connection that is not open, the same on every system
@@ -237,7 +237,7 @@ net.UnixConn.WriteToUnix allow it names syscall only for EINVAL on a connection 
 net.UnixListener.Accept allow it names syscall only for EINVAL on a listener that is not open, the same on every system
 net.UnixListener.AcceptUnix allow it names syscall only for EINVAL on a listener that is not open, the same on every system
 net.UnixListener.Close allow it names syscall only for EINVAL on a listener that is not open, the same on every system
-net.UnixListener.File allow the socket as an os.File, to hand to a child; sockets a service manager passes are go-socket's (row unix-socket-listen)
+net.UnixListener.File allow the socket as an os.File, to hand to a child; sockets a service manager passes are go-socket's
 net.UnixListener.SetDeadline allow it names syscall only for EINVAL on a listener that is not open, the same on every system
 net.UnixListener.SyscallConn allow a raw descriptor, usable only through syscall, which is banned
 net.lookupProtocol allow a name lookup means the same on every system: the system's resolver or Go's own answers it
