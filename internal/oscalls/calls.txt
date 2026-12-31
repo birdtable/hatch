@@ -353,7 +353,7 @@ os..readFrom allow the file API: a file's operations mean the same on every syst
 os..readdir allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
 os..writeTo allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
 os.Chdir ban v0.35.0 keep the folder the run started in and pass paths, or set the folder of the child in go-proc
-os.Chmod report v0.35.0 a new file takes its mode from go-files' write.File with write.Mode; in a test, go-files' trust/trusttest.Deny shuts a file or folder, trusttest.DenyWrite (from go-files v0.42.0) shuts one against writing alone, and trusttest.Loosen opens it to others; a script a test starts: testkit.WriteProgram (go-testkit v0.14.0) or go-files' filestest.WriteProgram; a tree left read-only: filestest.ReadOnly (go-files v0.43.0); to remove one: confine.RemoveAllOwned
+os.Chmod report v0.35.0 a new file takes its mode from go-files' write.File with write.Mode; in a test, go-files' trust/trusttest.Deny shuts a file or folder, trusttest.DenyWrite (from go-files v0.42.0) shuts one against writing alone, and trusttest.Loosen opens it to others; a script a test starts: testkit.WriteProgram (go-testkit v0.14.0) or go-files' filestest.WriteProgram (go-files v0.16.1); a tree left read-only: filestest.ReadOnly (go-files v0.43.0); to remove one: confine.RemoveAllOwned (go-files v0.16.1)
 os.Chown ban v0.35.0 write.Owner sets the owner of a file as it is written; nothing of ours changes the owner of what is there
 os.Chtimes allow a file's access and change times, which every system keeps, set the same way
 os.Clearenv ban v0.35.0 it also takes away what Windows needs to run a program, SYSTEMROOT first; unset the variables you mean, each by name
@@ -365,7 +365,7 @@ os.Executable allow the answer has the system's separators, and its links are re
 os.Exit allow it ends the process with the code on every system; who may call it is a product's own lint
 os.ExpandEnv allow it expands by the same rule on every system; a variable that only one system sets is found by its name
 os.File.Chdir ban v0.35.0 keep the folder the run started in and pass paths, or set the folder of the child in go-proc
-os.File.Chmod report v0.35.0 a new file takes its mode from go-files' write.File with write.Mode; in a test, go-files' trust/trusttest.Deny shuts a file or folder, trusttest.DenyWrite (from go-files v0.42.0) shuts one against writing alone, and trusttest.Loosen opens it to others; a script a test starts: testkit.WriteProgram (go-testkit v0.14.0) or go-files' filestest.WriteProgram; a tree left read-only: filestest.ReadOnly (go-files v0.43.0); to remove one: confine.RemoveAllOwned
+os.File.Chmod report v0.35.0 a new file takes its mode from go-files' write.File with write.Mode; in a test, go-files' trust/trusttest.Deny shuts a file or folder, trusttest.DenyWrite (from go-files v0.42.0) shuts one against writing alone, and trusttest.Loosen opens it to others; a script a test starts: testkit.WriteProgram (go-testkit v0.14.0) or go-files' filestest.WriteProgram (go-files v0.16.1); a tree left read-only: filestest.ReadOnly (go-files v0.43.0); to remove one: confine.RemoveAllOwned (go-files v0.16.1)
 os.File.Close allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
 os.File.Fd allow a raw descriptor, usable only through syscall, which is banned
 os.File.Seek allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
@@ -428,9 +428,9 @@ os.ReadDir allow the file API: it takes a host path, which the system reads in i
 os.Readlink ban v0.35.0 read a link's target with go-files' confine.Readlink
 os.Remove ban v0.35.0 remove with go-files' confine.Remove or confine.RemoveAll
 os.RemoveAll ban v0.35.0 remove with go-files' confine.Remove or confine.RemoveAll
-os.Rename ban-tests v0.36.0 new content: go-files' write.File; a file already written, over one in its folder: write.Replace (go-files v0.43.0); to a new name: confine.RenameNoReplace; a link is made where it is wanted, with testkit.Link | new content: go-files' write.File; a file already written, over one in its folder: write.Replace (go-files v0.43.0); to a new name: confine.RenameNoReplace; nothing of ours moves a link itself, or a file with a second name, yet
+os.Rename ban-tests v0.36.0 new content: go-files' write.File; a file already written, over one in its folder: write.Replace (go-files v0.43.0); to a new name: confine.RenameNoReplace (go-files v0.16.1); a link is made where it is wanted, with testkit.Link (go-testkit v0.3.1) | new content: go-files' write.File; a file already written, over one in its folder: write.Replace (go-files v0.43.0); to a new name: confine.RenameNoReplace (go-files v0.16.1); nothing of ours moves a link itself, or a file with a second name, yet
 os.Root allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
-os.Root.Chmod report v0.35.0 a new file takes its mode from go-files' write.File with write.Mode; in a test, go-files' trust/trusttest.Deny shuts a file or folder, trusttest.DenyWrite (from go-files v0.42.0) shuts one against writing alone, and trusttest.Loosen opens it to others; a script a test starts: testkit.WriteProgram (go-testkit v0.14.0) or go-files' filestest.WriteProgram; a tree left read-only: filestest.ReadOnly (go-files v0.43.0); to remove one: confine.RemoveAllOwned
+os.Root.Chmod report v0.35.0 a new file takes its mode from go-files' write.File with write.Mode; in a test, go-files' trust/trusttest.Deny shuts a file or folder, trusttest.DenyWrite (from go-files v0.42.0) shuts one against writing alone, and trusttest.Loosen opens it to others; a script a test starts: testkit.WriteProgram (go-testkit v0.14.0) or go-files' filestest.WriteProgram (go-files v0.16.1); a tree left read-only: filestest.ReadOnly (go-files v0.43.0); to remove one: confine.RemoveAllOwned (go-files v0.16.1)
 os.Root.Chown ban v0.35.0 write.Owner sets the owner of a file as it is written; nothing of ours changes the owner of what is there
 os.Root.Chtimes allow a file's access and change times, which every system keeps, set the same way
 os.Root.Create allow the file API: it takes a host path, which the system reads in its own form, and joins names inside os with the system's separator, as filepath.Join does
@@ -444,9 +444,9 @@ os.Root.ReadFile allow the file API: it takes a host path, which the system read
 os.Root.Readlink ban v0.35.0 read a link's target with go-files' confine.Readlink
 os.Root.Remove ban v0.35.0 remove with go-files' confine.Remove or confine.RemoveAll
 os.Root.RemoveAll ban v0.35.0 remove with go-files' confine.Remove or confine.RemoveAll
-os.Root.Rename ban v0.36.0 new content: go-files' write.File; a file already written, over one in its folder: write.Replace (go-files v0.43.0); to a new name: confine.RenameNoReplace
+os.Root.Rename ban v0.36.0 new content: go-files' write.File; a file already written, over one in its folder: write.Replace (go-files v0.43.0); to a new name: confine.RenameNoReplace (go-files v0.16.1)
 os.Root.Stat allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
-os.Root.Symlink ban v0.36.0 confine.LinkFile or confine.LinkFolder (go-files v0.5.0), to an absolute target; in a test, testkit.Link (go-testkit v0.21.0), which takes any target
+os.Root.Symlink ban v0.36.0 confine.LinkFile or confine.LinkFolder (go-files v0.16.1), to an absolute target; in a test, testkit.Link (go-testkit v0.21.0), which takes any target
 os.Root.WriteFile allow the file API: it takes a host path, which the system reads in its own form, and joins names inside os with the system's separator, as filepath.Join does
 os.SameFile allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
 os.Setenv allow it sets one variable of this process the same way on every system; a variable that only one system reads is found by its name, by hatch oscode words
@@ -456,7 +456,7 @@ os.Stat allow the file API: a file's operations mean the same on every system, a
 os.Stderr allow the process's error output on every system; who may write to it is a product's own lint
 os.Stdin allow the input every system gives a process; writing past the console library is banned
 os.Stdout allow the process's output on every system; who may write to it is a product's own lint
-os.Symlink ban v0.36.0 confine.LinkFile or confine.LinkFolder (go-files v0.5.0), to an absolute target; in a test, testkit.Link (go-testkit v0.21.0), which takes any target
+os.Symlink ban v0.36.0 confine.LinkFile or confine.LinkFolder (go-files v0.16.1), to an absolute target; in a test, testkit.Link (go-testkit v0.21.0), which takes any target
 os.TempDir ban-tests v0.36.0 testkit.SystemTemp for the folder's path, or testkit.SetTemp to move it, both from go-testkit v0.21.0 | take a scratch folder from the caller; outside a test nothing of ours answers the system's temporary folder yet
 os.Truncate allow the file API: a file's operations mean the same on every system, and its modes are decided by the lines that set them
 os.Unsetenv allow it unsets a variable of this process the same way on every system
