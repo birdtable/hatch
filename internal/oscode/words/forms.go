@@ -101,11 +101,13 @@ func setsInBody(body *ast.BlockStmt, v ast.Expr) bool {
 
 var (
 	// goBuilds opens a go build, or a go test -c, which builds one too.
-	goBuilds = regexp.MustCompile(`\bgo\s+(?:-C\s+(?:` + shellWord + `)\s+)?(?:build|test)\s`)
-	// buildOut is where -o puts what a command builds.
-	buildOut = regexp.MustCompile(`\s--?o(?:=|\s+)(` + shellWord + `)`)
-	// commandEnd is where a command ends: at the shell's next one, or at the next line of the YAML's.
-	commandEnd = regexp.MustCompile(`&&|\|\||;|\s\|\s|\n\s*\n|\n\s*- |\n\s*[\w-]+:(?:\s|$)`)
+	goBuilds = regexp.MustCompile(`\bgo\s+(?:-C\s+(?:` + shellWord + `)\s+)?(?:build|test)\b`)
+	// blank is what stands between two words of one command: a new line only after a backslash.
+	blank = regexp.MustCompile(`^(?:[ \t]|\\\n)+`)
+	// argument is the next word of a command, or a redirection in it.
+	argument = regexp.MustCompile(`^(?:` + shellWord + `|\d*[<>]+&?)`)
+	// folds opens a YAML block that folds its lines, so that a new line in it is a space.
+	folds = regexp.MustCompile(`(?:^\s*-|:)\s+>[-+0-9]*\s*$`)
 	// variable is one in a name, the shell's or go-task's.
 	variable = regexp.MustCompile(`\$\{?(\w+)\}?|\{\{\s*\.(\w+)\s*\}\}`)
 	// exeNamed is a name with the system's own ending: go-task's word for it, go's, or written out.
@@ -113,7 +115,7 @@ var (
 )
 
 // shellWord is one word of a command: a template and a quoted text are whole, spaces and all.
-const shellWord = `(?:\$\((?:[^()\n]|\([^()\n]*\))*\)|\{\{.*?\}\}|"(?:\{\{.*?\}\}|[^"])*"|'[^']*'|[^\s"'])+`
+const shellWord = `(?:\$\((?:[^()\n]|\([^()\n]*\))*\)|\{\{.*?\}\}|"(?:\{\{.*?\}\}|[^"])*"|'[^']*'|\\.|[^\s"';&|()<>\\])+`
 
 // outputHits is a hit for each program a Taskfile or a shell script builds under a name that gets no
 // .exe: the name has no ending of the system's, nor has what the variable it is was given. A folder is
@@ -123,6 +125,9 @@ func outputHits(table []word, rel string, src []byte) []hit {
 		return nil
 	}
 	lines := strings.Split(strings.ReplaceAll(string(src), "\r\n", "\n"), "\n")
+	if isTaskfile(rel) {
+		fold(lines)
+	}
 	for i, l := range lines {
 		if strings.HasPrefix(strings.TrimSpace(l), "#") {
 			lines[i] = "" // a comment builds nothing
@@ -131,25 +136,62 @@ func outputHits(table []word, rel string, src []byte) []hit {
 	text := strings.Join(lines, "\n")
 	var out []hit
 	for _, at := range goBuilds.FindAllStringIndex(text, -1) {
-		command := text[at[0]:]
-		if end := commandEnd.FindStringIndex(command); end != nil {
-			command = command[:end[0]]
-		}
-		m := buildOut.FindStringSubmatch(command)
-		if m == nil {
+		given, ok := outputName(text[at[1]:])
+		if !ok {
 			continue
 		}
-		name := strings.Trim(m[1], `"'`)
+		name := strings.Trim(given, `"'`)
 		if strings.HasSuffix(name, "/") || name == "/dev/null" || ends(text, at[0], name) {
 			continue
 		}
 		for _, w := range table {
 			if w.match == matchOutput && !slices.Contains(w.home, path.Dir(rel)) {
-				out = append(out, hit{rel, strings.Count(text[:at[0]], "\n") + 1, w.id, m[1]})
+				out = append(out, hit{rel, strings.Count(text[:at[0]], "\n") + 1, w.id, given})
 			}
 		}
 	}
 	return out
+}
+
+// outputName is where -o puts what the command that goes on in rest builds. The command is read word by
+// word, so that what a quoted text or a $( ) holds ends nothing.
+func outputName(rest string) (string, bool) {
+	put := false // the word before was -o
+	for {
+		rest = rest[len(blank.FindString(rest)):]
+		w := argument.FindString(rest)
+		switch {
+		case w == "" || strings.HasPrefix(w, "#"):
+			return "", false
+		case put:
+			return w, true
+		}
+		if v, ok := strings.CutPrefix(strings.TrimPrefix(w, "-"), "-o="); ok {
+			return v, true
+		}
+		put = w == "-o" || w == "--o"
+		rest = rest[len(w):]
+	}
+}
+
+// fold ends each line of a folded block but its last with a backslash, so that the block reads as the one
+// line YAML makes of it, and every line keeps its number.
+func fold(lines []string) {
+	depth := func(l string) int {
+		if strings.TrimSpace(l) == "" {
+			return 0
+		}
+		return len(l) - len(strings.TrimLeft(l, " "))
+	}
+	for i := 0; i+1 < len(lines); i++ {
+		if !folds.MatchString(lines[i]) {
+			continue
+		}
+		body := depth(lines[i+1])
+		for j := i + 1; body > 0 && j+1 < len(lines) && depth(lines[j+1]) >= body; j++ {
+			lines[j] += " \\"
+		}
+	}
 }
 
 // ends is whether name, built at text[at:], has the system's ending: in itself, or in what one of its
