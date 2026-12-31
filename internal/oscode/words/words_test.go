@@ -85,7 +85,8 @@ func plants() map[string]string {
 		"plain/perm4.go":    pkg + "import \"os\"\n\nfunc f(r *os.Root, h interface{ SetMode(uint32) }) error {\n\th.SetMode(0o755)\n\treturn r.MkdirAll(\"d\", 0o700)\n}\n",
 		"plain/perm5.go":    pkg + "import \"github.com/birdtable/go-files/write\"\nimport c \"github.com/birdtable/go-files/confine\"\n\nvar W = write.Mode(0o600)\nvar M = c.Mkdir\nvar D, _ = c.Mkdir(nil, \"d\", 0o700)\n",
 		"plain/perm6.go":    pkg + "import \"github.com/birdtable/go-files/trust/trusttest\"\n\nfunc f() { trusttest.Perm(nil, \"p\", 0o700) }\n",
-		"p/c1.go":           pkg + "import \"path/filepath\"\n\nfunc f(r rune) bool { return r == filepath.Separator }\n",
+		"p/c1.go":           pkg + "import \"path/filepath\"\n\nfunc f() bool { return '/' == filepath.Separator }\n",
+		"plain/sep.go":      pkg + "import \"path/filepath\"\n\nfunc f(r rune) bool { return r == filepath.Separator }\n",
 		"p/c2.go":           pkg + "import \"os\"\n\nvar C = os.PathSeparator == '/'\n",
 	}
 }

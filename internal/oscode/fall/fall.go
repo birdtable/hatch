@@ -149,15 +149,20 @@ func (c counts) set(k Key, n int) {
 	c[k.File][k.ID] = n
 }
 
-// lostBy is how far each line of the base fell, a moved file's aside: its lines went with it.
+// lostBy is how far each line of the base fell. A moved file's line fell by what its new path did not
+// take, which is open to a file split off it, whichever of the two git calls the move.
 func lostBy(now, base List, c Changes) counts {
-	moved := map[string]bool{}
-	for _, from := range c.Moved {
-		moved[from] = true
+	moved := map[string]string{}
+	for to, from := range c.Moved {
+		moved[from] = to
 	}
 	out := counts{}
 	for k, was := range base {
-		if n := was.Count - now[k].Count; n > 0 && !moved[k.File] {
+		n := was.Count - now[k].Count
+		if to, ok := moved[k.File]; ok {
+			n -= now[Key{to, k.ID}].Count
+		}
+		if n > 0 {
 			out.set(k, n)
 		}
 	}

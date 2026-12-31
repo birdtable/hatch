@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -67,13 +68,21 @@ func (r repo) read(rel string) (l List, there bool, err error) {
 	return l, true, err
 }
 
-// at is the text of rel at the commit mb; there is false where it has none.
-func (r repo) at(ctx context.Context, mb, rel string) (text []byte, there bool, err error) {
-	expr := mb + ":" + rel
-	if !r.git.Has(ctx, r.root, expr) {
+// At is the text of rel, a path from the root, at the commit rev. there is false only where git has
+// answered that rev holds no such path: any failure is an error.
+func At(ctx context.Context, git gitrun.Git, root, rev, rel string) (text []byte, there bool, err error) {
+	// git reads the path as written, so one that is not clean would name nothing and read as absent.
+	if rel != path.Clean(rel) || strings.Contains(rel, `\`) || !filepath.IsLocal(filepath.FromSlash(rel)) || rel == "." {
+		return nil, false, fmt.Errorf("%s is not a clean path from the root, with /", rel)
+	}
+	entry, err := git.Tree(ctx, root, rev, rel, false)
+	if err != nil {
+		return nil, false, fmt.Errorf("%s at the merge base cannot be looked for: %w", rel, err)
+	}
+	if entry == "" {
 		return nil, false, nil
 	}
-	s, err := r.git.Blob(ctx, r.root, expr)
+	s, err := git.Blob(ctx, root, rev+":"+rel)
 	if err != nil {
 		return nil, false, fmt.Errorf("%s at the merge base cannot be read: %w", rel, err)
 	}
@@ -150,7 +159,7 @@ func (r repo) held(ctx context.Context, q Request) (held, error) {
 		return held{}, fmt.Errorf("no merge base of %s and HEAD to hold the list to (fetch it, or name another): %w", q.Base, err)
 	}
 	h := held{list: List{}, doors: q.Doors}
-	text, there, err := r.at(ctx, mb, q.File)
+	text, there, err := At(ctx, r.git, r.root, mb, q.File)
 	if err != nil {
 		return held{}, err
 	}
@@ -162,7 +171,7 @@ func (r repo) held(ctx context.Context, q Request) (held, error) {
 	if h.changes, err = r.changes(ctx, mb); err != nil {
 		return held{}, err
 	}
-	was, _, err := r.at(ctx, mb, shim.PinPath)
+	was, _, err := At(ctx, r.git, r.root, mb, shim.PinPath)
 	if err != nil {
 		return held{}, err
 	}
@@ -183,6 +192,21 @@ func (r repo) judged(read func(string) bool) func(string) bool {
 		_, err := os.Lstat(filepath.Join(r.root, filepath.FromSlash(file)))
 		return errors.Is(err, fs.ErrNotExist)
 	}
+}
+
+// byHand says of each new file that was left with no line that a rewrite adds none: a file split off
+// another takes its lines from that one, and which one is for its writer to say.
+func byHand(list List, found map[Key]int, added []string) []string {
+	var out []string
+	for _, f := range added {
+		for k := range found {
+			if _, ok := list[k]; !ok && k.File == f {
+				out = append(out, f+" is new, and a rewrite adds it no line: where it is split off another file, write its lines by hand")
+				break
+			}
+		}
+	}
+	return out
 }
 
 // Check holds what was found to the list: exact counts, and nothing more than the merge base had. A
@@ -222,6 +246,9 @@ func Check(ctx context.Context, q Request) (Result, error) {
 	}
 	var out Result
 	out.Spared, out.Problems = list.Hold(q.Found, judged)
+	if q.Write != "" {
+		out.Notes = append(out.Notes, byHand(list, q.Found, h.changes.Added)...)
+	}
 	if h.there {
 		out.Problems = append(out.Problems, Grown(list, h.list, h.changes, h.doors...)...)
 	} else {

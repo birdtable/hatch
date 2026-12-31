@@ -276,12 +276,12 @@ func (t tree) ownDoor(ctx context.Context, file, base string, own []word) (fall.
 		return nil, fmt.Errorf("no merge base of %s and HEAD to hold the list to (fetch it, or give --base): %w", base, err)
 	}
 	var was []word
-	if at := mb + ":" + file; t.git.Has(ctx, t.root, at) {
-		text, err := t.git.Blob(ctx, t.root, at)
-		if err != nil {
-			return nil, fmt.Errorf("the words file at the merge base: %w", err)
-		}
-		if was, err = table([]byte(text)); err != nil {
+	text, there, err := fall.At(ctx, t.git, t.root, mb, file)
+	if err != nil {
+		return nil, fmt.Errorf("the words file: %w", err)
+	}
+	if there {
+		if was, err = table(text); err != nil {
 			return nil, fmt.Errorf("the words at the merge base: %w", err)
 		}
 	}
