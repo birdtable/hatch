@@ -31,7 +31,11 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(patterns) == 0 {
 		patterns = []string{"./..."}
 	}
-	refused, err := judge(ctx, *dir, patterns, stdout, stderr)
+	ds, err := parse(calls)
+	refused := 0
+	if err == nil {
+		refused, err = judge(ctx, *dir, patterns, ds, stdout, stderr)
+	}
 	switch {
 	case err != nil:
 		fmt.Fprintf(stderr, "calls: %v\n", err)
@@ -44,11 +48,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 // judge reads dir's packages against the decisions, prints what it found and returns how many uses
 // are refused.
-func judge(ctx context.Context, dir string, patterns []string, stdout, stderr io.Writer) (int, error) {
-	ds, err := parse(calls)
-	if err != nil {
-		return 0, err
-	}
+func judge(ctx context.Context, dir string, patterns []string, ds map[string]decision, stdout, stderr io.Writer) (int, error) {
 	c, version, err := census.OfDir(ctx, dir)
 	if err != nil {
 		return 0, err
