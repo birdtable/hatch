@@ -59,7 +59,7 @@ func TestTheBuiltInPushCheckIsLeakAndGofmtInTenSeconds(t *testing.T) {
 		t.Errorf("the warm-up is %q, want %q", b.warm, want)
 	}
 	want := [][]string{{"leak", "--names-list-env", "GRAGAS_NAMES_FILE"}}
-	if !slices.EqualFunc(b.checks, want, slices.Equal) || b.budget != 10*time.Second {
+	if !slices.EqualFunc(b.checks, want, slices.Equal) || b.budget != time.Minute {
 		t.Errorf("the checks are %q in %s", b.checks, b.budget)
 	}
 	if want := []string{"gofmt", "-l", "."}; !slices.Equal(b.gofmt, want) {
@@ -298,7 +298,7 @@ func TestTheShimsPushIsRefusedPastItsBudget(t *testing.T) {
 	tr, head := shimTree(t, standinCfg{hang: []string{"leak"}}, releasePin)
 	standinCheck(t, tr, 3*time.Second)
 	code, out := shimPush(t, tr, head)
-	if code != exitRefused || !strings.Contains(out, "ran past its 3s at hatch standin-task") {
+	if code != exitRefused || !strings.Contains(out, "ran past its 3s at hatch standin-task: time ran out, which is not a finding") {
 		t.Errorf("exit %d, want %d and the budget's refusal:\n%s", code, exitRefused, out)
 	}
 	if got, want := tr.calls(t), []string{"warm @top"}; !slices.Equal(got, want) {
