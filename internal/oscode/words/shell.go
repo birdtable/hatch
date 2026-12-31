@@ -2,6 +2,7 @@ package words
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"maps"
 	"path"
@@ -63,7 +64,10 @@ type temps struct {
 	rel   string
 	hits  []hit
 	notes []string
-	seen  map[*yaml.Node]bool // what has given its hits
+	seen  map[*yaml.Node]bool // the env: keys that have given their hit
+	// given is, for a script, the hits each of its lines has given.
+	given  map[*yaml.Node]map[int]int
+	walked int // the pairs and merged mappings read in this file
 }
 
 func (t *temps) add(line int) {
@@ -174,8 +178,12 @@ func (t *temps) script(src string, off int, beside map[string]bool) error {
 	return nil
 }
 
-// merges bounds the mappings merged one into another: a mapping may merge itself.
-const merges = 16
+// merges bounds the mappings merged one into another, and mapped what is read through them in one
+// file: a mapping may merge itself, and more than once.
+const (
+	merges = 16
+	mapped = 100000
+)
 
 // behind is the node n stands for, through an alias.
 func behind(n *yaml.Node) *yaml.Node {
@@ -194,6 +202,9 @@ func (t *temps) pairs(m *yaml.Node, depth int) []pair {
 	if m == nil || m.Kind != yaml.MappingNode {
 		return nil
 	}
+	if t.walked += 1 + len(m.Content)/2; t.walked > mapped {
+		return nil
+	}
 	var own, merged []pair
 	for i := 0; i+1 < len(m.Content); i += 2 {
 		k, v := m.Content[i], behind(m.Content[i+1])
@@ -205,6 +216,7 @@ func (t *temps) pairs(m *yaml.Node, depth int) []pair {
 		if v != nil && v.Kind == yaml.SequenceNode {
 			from = v.Content
 		}
+		t.walked += len(from)
 		for _, f := range from {
 			if f = behind(f); depth >= merges || f == nil || f.Kind != yaml.MappingNode {
 				t.note(k.Line, "what is merged here is not read")
@@ -247,17 +259,23 @@ func (t *temps) values(m *yaml.Node) []*yaml.Node {
 	return out
 }
 
-// once keeps the hits of what read reads of n the first time: a node an alias repeats is one place in
-// the file.
+// once keeps of what read reads of n what no earlier use of n gave. A node an alias repeats is one
+// place in the file, and each use of it is judged with its own names.
 func (t *temps) once(n *yaml.Node, read func() error) error {
 	had := len(t.hits)
 	err := read()
-	switch {
-	case t.seen[n]:
-		t.hits = t.hits[:had]
-	case len(t.hits) > had:
-		t.seen[n] = true
+	if t.given[n] == nil {
+		t.given[n] = map[int]int{}
 	}
+	now := map[int]int{}
+	kept := t.hits[:had]
+	for _, h := range t.hits[had:] {
+		if now[h.line]++; now[h.line] > t.given[n][h.line] {
+			t.given[n][h.line] = now[h.line]
+			kept = append(kept, h)
+		}
+	}
+	t.hits = kept
 	return err
 }
 
@@ -398,7 +416,7 @@ func (t *temps) taskfile(root *yaml.Node) error {
 
 // scanTemps reads a script, a Taskfile or a workflow for TMPDIR set alone.
 func scanTemps(rel string, src []byte) ([]hit, []string, error) {
-	t := &temps{rel: rel, seen: map[*yaml.Node]bool{}}
+	t := &temps{rel: rel, seen: map[*yaml.Node]bool{}, given: map[*yaml.Node]map[int]int{}}
 	workflow, taskfile := isWorkflow(rel), isTaskfile(rel)
 	if !workflow && !taskfile {
 		if !isShell(rel, src) {
@@ -419,5 +437,9 @@ func scanTemps(rel string, src []byte) ([]hit, []string, error) {
 		read = t.taskfile
 	}
 	err := read(doc.Content[0])
+	if err == nil && t.walked > mapped {
+		err = fmt.Errorf("%s is not read: more is merged into its mappings than is read", rel)
+	}
+	slices.SortStableFunc(t.hits, func(a, b hit) int { return cmp.Compare(a.line, b.line) })
 	return t.hits, t.notes, err
 }
