@@ -47,6 +47,7 @@ jobs:
           - { break: doors, pkg: fall, test: TestCheckHoldsTheListToTheMergeBase }
           - { break: half, pkg: ".", test: TestRunRunsTheHalfItIsNamed }
           - { break: folder, pkg: fall, test: TestTheListOnlyFalls }
+          - { break: byhand, pkg: fall, test: TestCheckHoldsTheListToTheMergeBase }
           - { break: w-import, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
           - { break: w-mode, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
           - { break: w-octal, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
