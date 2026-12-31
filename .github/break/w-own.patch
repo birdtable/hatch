@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/run.go b/internal/oscode/words/run.go
+index 086f827..d16bc3e 100644
+--- a/internal/oscode/words/run.go
++++ b/internal/oscode/words/run.go
+@@ -287,7 +287,7 @@ func (t tree) ownDoor(ctx context.Context, file, base string, own []word) (fall.
+ 	}
+ 	return func(id string) (string, bool) {
+ 		named := func(w word) bool { return w.id == id }
+-		return "row added in " + file, slices.ContainsFunc(own, named) && !slices.ContainsFunc(was, named)
++		return "row added in " + file, slices.ContainsFunc(own, named) && len(was) < 0
+ 	}, nil
+ }
+ 

@@ -1,8 +1,8 @@
 diff --git a/internal/oscode/fall/check.go b/internal/oscode/fall/check.go
-index 99f7e03..dcefbec 100644
+index 72c6df0..c454e07 100644
 --- a/internal/oscode/fall/check.go
 +++ b/internal/oscode/fall/check.go
-@@ -217,7 +217,7 @@ func Check(ctx context.Context, q Request) (Result, error) {
+@@ -241,7 +241,7 @@ func Check(ctx context.Context, q Request) (Result, error) {
  		if err := write.File(full, list.Format(), write.Shared()); err != nil {
  			return Result{}, fmt.Errorf("the list %s cannot be written: %w", q.File, gitrun.Bare(err))
  		}

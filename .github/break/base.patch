@@ -1,10 +1,10 @@
 diff --git a/internal/oscode/fall/check.go b/internal/oscode/fall/check.go
-index 99f7e03..2fb5a93 100644
+index 72c6df0..7a8e19a 100644
 --- a/internal/oscode/fall/check.go
 +++ b/internal/oscode/fall/check.go
-@@ -223,7 +223,7 @@ func Check(ctx context.Context, q Request) (Result, error) {
- 	var out Result
- 	out.Spared, out.Problems = list.Hold(q.Found, judged)
+@@ -250,7 +250,7 @@ func Check(ctx context.Context, q Request) (Result, error) {
+ 		out.Notes = append(out.Notes, byHand(list, q.Found, h.changes.Added)...)
+ 	}
  	if h.there {
 -		out.Problems = append(out.Problems, Grown(list, h.list, h.changes, h.doors...)...)
 +		_ = Grown

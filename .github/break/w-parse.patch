@@ -1,0 +1,12 @@
+diff --git a/internal/oscode/words/run.go b/internal/oscode/words/run.go
+index 086f827..c9d5cc3 100644
+--- a/internal/oscode/words/run.go
++++ b/internal/oscode/words/run.go
+@@ -196,7 +196,6 @@ func (t tree) scan(table []word, files []string) result {
+ 		case path.Ext(rel) == ".go":
+ 			f, err := parseGo(rel, src)
+ 			if err != nil {
+-				out.broken = append(out.broken, err.Error())
+ 				continue
+ 			}
+ 			goFiles = append(goFiles, f)

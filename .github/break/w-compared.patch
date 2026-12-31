@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/separator.go b/internal/oscode/words/separator.go
+index 967d011..c972be9 100644
+--- a/internal/oscode/words/separator.go
++++ b/internal/oscode/words/separator.go
+@@ -149,7 +149,7 @@ func param(fn *ast.FuncDecl, i int) *ast.Ident {
+ // compared adds a hit at n where a holds the separator and b is fixed.
+ func (r *reader) compared(a, b ast.Expr, n ast.Node) {
+ 	if r.pkg.seps.is(r.goFile, a) && r.fixed(b) {
+-		r.byMatch(matchCompared, "separator", n)
++		r.byMatch(matchCompared, "-", n)
+ 	}
+ }
+ 

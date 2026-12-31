@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/gofile.go b/internal/oscode/words/gofile.go
+index 1feedc5..d9649b7 100644
+--- a/internal/oscode/words/gofile.go
++++ b/internal/oscode/words/gofile.go
+@@ -221,7 +221,7 @@ func (r *reader) node(n ast.Node) bool {
+ 
+ func (r *reader) call(x *ast.CallExpr) {
+ 	if sel, ok := x.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Perm" && len(x.Args) == 0 && !r.permOf(sel.X) {
+-		r.byMatch(matchMode, "Mode", x) // a file's mode, asked at once or through a name it was given
++		r.byMatch(matchMode, "-", x) // a file's mode, asked at once or through a name it was given
+ 	}
+ 	if i, ok := r.permArg(x); ok {
+ 		if lit, ok := x.Args[i].(*ast.BasicLit); ok && octalLiteral(lit) {

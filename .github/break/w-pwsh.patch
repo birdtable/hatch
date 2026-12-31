@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/shell.go b/internal/oscode/words/shell.go
+index dbc9a7b..50b5f1d 100644
+--- a/internal/oscode/words/shell.go
++++ b/internal/oscode/words/shell.go
+@@ -253,7 +253,7 @@ func (t *temps) steps(of *yaml.Node, shell, on string) error {
+ 			with = own
+ 		}
+ 		if with == "" && strings.Contains(strings.ToLower(on), "windows") {
+-			with = "pwsh"
++			with = "bash"
+ 		}
+ 		if first, _, _ := strings.Cut(with, " "); first != "" && first != "bash" && first != "sh" {
+ 			t.notes = append(t.notes, fmt.Sprintf("%s:%d: a block for %s is not read", t.rel, run.Line, first))

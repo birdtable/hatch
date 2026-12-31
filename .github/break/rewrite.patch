@@ -1,8 +1,8 @@
 diff --git a/internal/oscode/fall/fall.go b/internal/oscode/fall/fall.go
-index cc33d78..3a4e5d6 100644
+index 15438e4..d99eb42 100644
 --- a/internal/oscode/fall/fall.go
 +++ b/internal/oscode/fall/fall.go
-@@ -244,7 +244,7 @@ func (l List) Rewrite(found map[Key]int, judged func(string) bool, moved map[str
+@@ -249,7 +249,7 @@ func (l List) Rewrite(found map[Key]int, judged func(string) bool, moved map[str
  		case open:
  			line.Count = n
  		case ok:

@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/run.go b/internal/oscode/words/run.go
+index 086f827..c0446c7 100644
+--- a/internal/oscode/words/run.go
++++ b/internal/oscode/words/run.go
+@@ -358,7 +358,7 @@ func report(out printer, table []word, got result, held fall.Result) int {
+ 	slices.SortStableFunc(got.hits, func(a, b hit) int { return strings.Compare(a.file, b.file) })
+ 	n := 0
+ 	for _, h := range got.hits {
+-		if !held.Spared[fall.Key{File: h.file, ID: h.id}] {
++		if held.Spared == nil {
+ 			line("", h)
+ 			n++
+ 		}

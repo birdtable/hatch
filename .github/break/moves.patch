@@ -1,8 +1,8 @@
 diff --git a/internal/oscode/fall/check.go b/internal/oscode/fall/check.go
-index 99f7e03..d15d100 100644
+index 72c6df0..ade5a8b 100644
 --- a/internal/oscode/fall/check.go
 +++ b/internal/oscode/fall/check.go
-@@ -100,7 +100,7 @@ func parseChanges(out string) Changes {
+@@ -109,7 +109,7 @@ func parseChanges(out string) Changes {
  	for i := 0; i+1 < len(parts); i += 2 {
  		switch status := parts[i]; {
  		case strings.HasPrefix(status, "R") && i+2 < len(parts):

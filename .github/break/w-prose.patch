@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/golden.go b/internal/oscode/words/golden.go
+index 3b7d073..54a3101 100644
+--- a/internal/oscode/words/golden.go
++++ b/internal/oscode/words/golden.go
+@@ -16,7 +16,7 @@ func scanGolden(table []word, rel string, src []byte) []hit {
+ 		parts := []string{line}
+ 		for f := range strings.FieldsSeq(line) {
+ 			// A word of prose that is a variable's name, as SHELL in a usage line, is none.
+-			if strings.ContainsAny(f, "=$%/") {
++			if strings.ContainsAny(f, "=$%/") || f != "" {
+ 				parts = append(parts, strings.Trim(f, "\"'`,;()[]"))
+ 			}
+ 		}

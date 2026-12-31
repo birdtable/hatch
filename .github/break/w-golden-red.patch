@@ -1,0 +1,12 @@
+diff --git a/internal/oscode/words/run.go b/internal/oscode/words/run.go
+index 086f827..472efa6 100644
+--- a/internal/oscode/words/run.go
++++ b/internal/oscode/words/run.go
+@@ -369,6 +369,7 @@ func report(out printer, table []word, got result, held fall.Result) int {
+ 	}
+ 	for _, h := range got.golden {
+ 		line("report: ", h)
++		n++
+ 	}
+ 	for _, note := range got.notes {
+ 		out.say("note: %s\n", note)

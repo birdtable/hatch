@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/fall/check.go b/internal/oscode/fall/check.go
+index 72c6df0..f502469 100644
+--- a/internal/oscode/fall/check.go
++++ b/internal/oscode/fall/check.go
+@@ -158,7 +158,7 @@ func (r repo) held(ctx context.Context, q Request) (held, error) {
+ 	if err != nil {
+ 		return held{}, fmt.Errorf("no merge base of %s and HEAD to hold the list to (fetch it, or name another): %w", q.Base, err)
+ 	}
+-	h := held{list: List{}, doors: q.Doors}
++	h := held{list: List{}}
+ 	text, there, err := At(ctx, r.git, r.root, mb, q.File)
+ 	if err != nil {
+ 		return held{}, err

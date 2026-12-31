@@ -1,5 +1,5 @@
 diff --git a/internal/oscode/fall/fall.go b/internal/oscode/fall/fall.go
-index cc33d78..5ba42a6 100644
+index 15438e4..6db3bec 100644
 --- a/internal/oscode/fall/fall.go
 +++ b/internal/oscode/fall/fall.go
 @@ -120,7 +120,7 @@ type Door func(id string) (why string, open bool)

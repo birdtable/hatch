@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/fall/check.go b/internal/oscode/fall/check.go
+index 72c6df0..38ac5f1 100644
+--- a/internal/oscode/fall/check.go
++++ b/internal/oscode/fall/check.go
+@@ -84,7 +84,7 @@ func At(ctx context.Context, git gitrun.Git, root, rev, rel string) (text []byte
+ 	}
+ 	s, err := git.Blob(ctx, root, rev+":"+rel)
+ 	if err != nil {
+-		return nil, false, fmt.Errorf("%s at the merge base cannot be read: %w", rel, err)
++		return nil, false, nil
+ 	}
+ 	return []byte(s), true, nil
+ }

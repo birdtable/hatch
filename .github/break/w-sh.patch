@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/shell.go b/internal/oscode/words/shell.go
+index dbc9a7b..9153fcb 100644
+--- a/internal/oscode/words/shell.go
++++ b/internal/oscode/words/shell.go
+@@ -50,7 +50,7 @@ func isTaskfile(rel string) bool { return taskfileName.MatchString(path.Base(rel
+ // name has no extension.
+ func isShell(rel string, src []byte) bool {
+ 	switch path.Ext(rel) {
+-	case ".sh", ".bash":
++	case ".bash":
+ 		return true
+ 	case "":
+ 		return shebang.Match(src)

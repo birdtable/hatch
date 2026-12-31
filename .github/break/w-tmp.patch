@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/shell.go b/internal/oscode/words/shell.go
+index dbc9a7b..72dbbf0 100644
+--- a/internal/oscode/words/shell.go
++++ b/internal/oscode/words/shell.go
+@@ -70,7 +70,7 @@ func (t *temps) add(line int) {
+ }
+ 
+ // all is whether TMP and TEMP are among names.
+-func all(names map[string]bool) bool { return names["TMP"] && names["TEMP"] }
++func all(names map[string]bool) bool { return names != nil }
+ 
+ // A setting is a line that sets TMPDIR, with what is set for its one command alone.
+ type setting struct {

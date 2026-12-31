@@ -41,6 +41,32 @@ jobs:
           - { break: moves, pkg: fall, test: TestGitsNameStatusIsRead }
           - { break: unread, pkg: fall, test: TestTheCountIsExact }
           - { break: kept, pkg: fall, test: TestRewriteOnlyLowersUnlessADoorIsOpen }
+          - { break: gitfail, pkg: fall, test: TestCheckIsRedWhereGitCannotReadTheMergeBase }
+          - { break: clean, pkg: fall, test: TestCheckRefusesAListItCannotHold }
+          - { break: movedsplit, pkg: fall, test: TestTheListOnlyFalls }
+          - { break: doors, pkg: fall, test: TestCheckHoldsTheListToTheMergeBase }
+          - { break: w-import, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
+          - { break: w-mode, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
+          - { break: w-octal, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
+          - { break: w-compared, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
+          - { break: w-fixed, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
+          - { break: w-rooted, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
+          - { break: w-env, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
+          - { break: w-suffix, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
+          - { break: w-devnull, pkg: words, test: TestEachKindIsSeenAndNoControlIs }
+          - { break: w-tmp, pkg: words, test: TestTMPDIRAloneIsSeenInScriptsTaskfilesAndWorkflows }
+          - { break: w-sh, pkg: words, test: TestTMPDIRAloneIsSeenInScriptsTaskfilesAndWorkflows }
+          - { break: w-env-block, pkg: words, test: TestTMPDIRAloneIsSeenInScriptsTaskfilesAndWorkflows }
+          - { break: w-task, pkg: words, test: TestTMPDIRAloneIsSeenInScriptsTaskfilesAndWorkflows }
+          - { break: w-pwsh, pkg: words, test: TestABlockOfAnotherShellIsSaidNotRead }
+          - { break: w-package, pkg: words, test: TestAChangedFileIsReadWithItsPackage }
+          - { break: w-golden-red, pkg: words, test: TestAGoldenFilesHitIsReportedAndIsNotRed }
+          - { break: w-prose, pkg: words, test: TestAGoldenFilesHitIsReportedAndIsNotRed }
+          - { break: w-none, pkg: words, test: TestAGoldenFilesHitIsReportedAndIsNotRed }
+          - { break: w-parse, pkg: words, test: TestAFileThatDoesNotParseIsRed }
+          - { break: w-unlisted, pkg: words, test: TestAHitIsRedUntilTheListHoldsItAndTheListOnlyFalls }
+          - { break: w-at, pkg: words, test: TestAWordsFileGitCannotReadOpensNothing }
+          - { break: w-own, pkg: words, test: TestAProjectsNewRowMayBeListedAndAnOldOneMayNot }
           - { break: half, pkg: ".", test: TestRunRunsTheHalfItIsNamed }
     runs-on: ubuntu-latest
     timeout-minutes: 20

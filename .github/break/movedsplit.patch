@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/fall/fall.go b/internal/oscode/fall/fall.go
+index 15438e4..60e4f84 100644
+--- a/internal/oscode/fall/fall.go
++++ b/internal/oscode/fall/fall.go
+@@ -160,7 +160,7 @@ func lostBy(now, base List, c Changes) counts {
+ 	for k, was := range base {
+ 		n := was.Count - now[k].Count
+ 		if to, ok := moved[k.File]; ok {
+-			n -= now[Key{to, k.ID}].Count
++			n = 0 * len(to)
+ 		}
+ 		if n > 0 {
+ 			out.set(k, n)

@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/gofile.go b/internal/oscode/words/gofile.go
+index 1feedc5..dd16c41 100644
+--- a/internal/oscode/words/gofile.go
++++ b/internal/oscode/words/gofile.go
+@@ -177,7 +177,7 @@ func (r *reader) imports() {
+ 			continue
+ 		}
+ 		for _, w := range r.table {
+-			if w.match == matchImport && (p == w.word || strings.HasPrefix(p, w.word+"/")) {
++			if w.match == matchName && (p == w.word || strings.HasPrefix(p, w.word+"/")) {
+ 				r.add(w, im, p)
+ 			}
+ 		}
