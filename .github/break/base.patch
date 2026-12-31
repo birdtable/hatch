@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/fall/check.go b/internal/oscode/fall/check.go
+index ec442ef..c4cdae4 100644
+--- a/internal/oscode/fall/check.go
++++ b/internal/oscode/fall/check.go
+@@ -219,7 +219,7 @@ func Check(ctx context.Context, q Request) (Result, error) {
+ 	var out Result
+ 	out.Spared, out.Problems = list.Hold(q.Found, judged)
+ 	if h.there {
+-		out.Problems = append(out.Problems, Grown(list, h.list, h.changes, h.doors...)...)
++		_ = Grown
+ 	} else {
+ 		out.Notes = append(out.Notes, q.File+" is not at the merge base, so it is taken whole")
+ 	}

@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/fall/fall.go b/internal/oscode/fall/fall.go
+index 6682a16..dd0012c 100644
+--- a/internal/oscode/fall/fall.go
++++ b/internal/oscode/fall/fall.go
+@@ -65,7 +65,7 @@ func Parse(data []byte) (List, error) {
+ 
+ func parseLine(line string) (Key, Line, error) {
+ 	f := strings.Split(line, "\t")
+-	if len(f) != 4 || slices.ContainsFunc(f, func(s string) bool { return strings.TrimSpace(s) == "" }) {
++	if len(f) < 4 || slices.ContainsFunc(f, func(s string) bool { return strings.TrimSpace(s) == "" }) {
+ 		return Key{}, Line{}, errors.New("is not file, id, count and reason, split by tabs")
+ 	}
+ 	if f[0] != path.Clean(f[0]) || path.IsAbs(f[0]) || strings.Contains(f[0], `\`) {

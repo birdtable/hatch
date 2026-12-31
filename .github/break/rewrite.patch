@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/fall/fall.go b/internal/oscode/fall/fall.go
+index 6682a16..7f783c5 100644
+--- a/internal/oscode/fall/fall.go
++++ b/internal/oscode/fall/fall.go
+@@ -240,7 +240,7 @@ func (l List) Rewrite(found map[Key]int, judged func(string) bool, moved map[str
+ 		case open:
+ 			line.Count = n
+ 		case ok:
+-			line.Count = min(n, line.Count)
++			line.Count = n
+ 		default:
+ 			continue
+ 		}

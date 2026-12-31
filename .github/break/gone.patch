@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/fall/fall.go b/internal/oscode/fall/fall.go
+index 6682a16..4e1a78b 100644
+--- a/internal/oscode/fall/fall.go
++++ b/internal/oscode/fall/fall.go
+@@ -106,7 +106,7 @@ func (l List) Hold(found map[Key]int, judged func(file string) bool) (spared map
+ 		}
+ 	}
+ 	for _, k := range sorted(l) {
+-		if found[k] == 0 && judged(k.File) {
++		if found[k] < 0 && judged(k.File) {
+ 			problems = append(problems, k.String()+": it has a line and nothing for it to hold: take the line out")
+ 		}
+ 	}

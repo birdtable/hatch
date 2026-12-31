@@ -1,0 +1,45 @@
+# A one-off check: each new test of oscode against a break of what it guards.
+name: oscode-break
+on:
+  push:
+    branches: [oscode-break]
+permissions:
+  contents: read
+jobs:
+  break:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { break: above, pkg: fall, test: TestTheCountIsExact }
+          - { break: below, pkg: fall, test: TestTheCountIsExact }
+          - { break: gone, pkg: fall, test: TestTheCountIsExact }
+          - { break: grown, pkg: fall, test: TestTheListOnlyFalls }
+          - { break: split, pkg: fall, test: TestTheListOnlyFalls }
+          - { break: door, pkg: fall, test: TestADoorOpensForItsIdsAlone }
+          - { break: rewrite, pkg: fall, test: TestRewriteOnlyLowersUnlessADoorIsOpen }
+          - { break: parse, pkg: fall, test: TestParseRefusesALineInAnotherForm }
+          - { break: pin, pkg: fall, test: TestCheckHoldsTheListToTheMergeBase }
+          - { break: base, pkg: fall, test: TestCheckHoldsTheListToTheMergeBase }
+          - { break: absent, pkg: fall, test: TestCheckRefusesAListItCannotHold }
+          - { break: moves, pkg: fall, test: TestGitsNameStatusIsRead }
+          - { break: half, pkg: ".", test: TestRunRunsTheHalfItIsNamed }
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: the test against the break
+        env:
+          BREAK: ${{ matrix.break }}
+          PKG: ${{ matrix.pkg }}
+          TEST: ${{ matrix.test }}
+        run: |
+          git apply ".github/break/$BREAK.patch"
+          go test -count=1 -v -timeout 10m -run "^$TEST\$" "./internal/oscode/$PKG" > out.txt 2>&1 || true
+          grep -E '^ *--- |^(ok|FAIL)|_test\.go:[0-9]+:|^#|\.go:[0-9]+:[0-9]+:' out.txt | cut -c1-200

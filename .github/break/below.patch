@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/fall/fall.go b/internal/oscode/fall/fall.go
+index 6682a16..c4d0f77 100644
+--- a/internal/oscode/fall/fall.go
++++ b/internal/oscode/fall/fall.go
+@@ -98,7 +98,7 @@ func (l List) Hold(found map[Key]int, judged func(file string) bool) (spared map
+ 		switch {
+ 		case n <= line:
+ 			spared[k] = true
+-			if n < line {
++			if n < 0 {
+ 				problems = append(problems, fmt.Sprintf("%s: its line says %d and the file now holds %d: lower the line, so the list only falls", k, line, n))
+ 			}
+ 		case line > 0:
