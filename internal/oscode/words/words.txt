@@ -17,8 +17,8 @@ code-fs.ModePerm | B | io/fs.ModePerm | selector | - | Unix's permission bits | 
 code-separator | C | separator | compared | - | which system this is, asked by its separator | filepath.ToSlash and filepath.FromSlash, or path/filepath's own functions
 code-filepath.VolumeName | C | path/filepath.VolumeName | selector | - | Windows's volumes | a library that knows volumes
 code-drive | C | (^|[^A-Za-z0-9%])[A-Za-z]:[\\/]|%[A-Za-z]:(\\|/([^/]|$)) | text | - | a Windows drive | a folder the program is given
-code-share | C | ^\\\\[^\\] | text | - | a Windows share | a folder the program is given
-code-backslashes | C | ^[A-Za-z0-9_.-]+(\\[A-Za-z0-9_.-]+)+$ | text | - | a path joined as Windows joins it | filepath.Join
+code-share | C | ^\\\\[^\\] | unescaped | - | a Windows share | a folder the program is given
+code-backslashes | C | ^[A-Za-z0-9_.-]+(\\[A-Za-z0-9_.-]+)+$ | unescaped | - | a path joined as Windows joins it | filepath.Join
 path-home | D | /home | rooted | - | a path one system has | a folder the program is given, or a file under testdata
 path-tmp | D | /tmp | rooted | - | a path one system has | a folder the program is given, or a file under testdata
 path-opt | D | /opt | rooted | - | a path one system has | a folder the program is given, or a file under testdata

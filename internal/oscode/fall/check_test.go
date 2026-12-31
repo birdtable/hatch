@@ -153,3 +153,33 @@ func TestCheckRefusesAListItCannotHold(t *testing.T) {
 		t.Errorf("with no list named: %v", err)
 	}
 }
+
+// Each way At cannot answer is an error, and only a path the commit does not hold is not there.
+func TestAtRefusesWhatItCannotRead(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	gittest.Init(t, dir, "-b", "main")
+	put(t, dir, "sub/a.go", "package a\n")
+	commit(t, dir)
+	r, err := open(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ rev, rel, want string }{
+		{"HEAD", `sub\a.go`, "not a clean path"},
+		{"HEAD", "x/../sub/a.go", "not a clean path"},
+		{"HEAD", "../a.go", "not a clean path"},
+		{"HEAD", ".", "not a clean path"},
+		{"nowhere", "sub/a.go", "cannot be looked for"},
+		{"HEAD", "sub", "cannot be read"},
+		{"HEAD", "Sub/A.go", "as git spells it"},
+	} {
+		_, there, err := At(t.Context(), r.git, r.root, c.rev, c.rel)
+		if there || err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s at %s: there %v, %v, want %q", c.rel, c.rev, there, err, c.want)
+		}
+	}
+	if _, there, err := At(t.Context(), r.git, r.root, "HEAD", "sub/none"); there || err != nil {
+		t.Errorf("a path the commit does not hold: there %v, %v", there, err)
+	}
+}

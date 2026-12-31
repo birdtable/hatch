@@ -268,7 +268,7 @@ func (r *reader) literal(x *ast.BasicLit) {
 // already: that word is a hit where the constant is declared.
 func (r *reader) text(v string, n ast.Node, named []string) {
 	for _, w := range r.table {
-		if w.texts() && w.re.MatchString(v) && !slices.ContainsFunc(named, w.re.MatchString) {
+		if w.texts() && w.holds(v) && !slices.ContainsFunc(named, w.holds) {
 			r.add(w, n, v)
 		}
 	}

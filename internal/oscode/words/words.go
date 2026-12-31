@@ -24,6 +24,7 @@ const (
 	matchOctal    = "octal"
 	matchFile     = "file"
 	matchBuild    = "build"
+	matchPath     = "unescaped"
 )
 
 // sinceLine starts the built-in rows that came in one release of hatch.
@@ -42,6 +43,33 @@ type word struct {
 
 // texts is whether the row's pattern is asked of the strings a file holds.
 func (w word) texts() bool { return w.re != nil && w.match != matchFile && w.match != matchBuild }
+
+// holds is whether v holds what the row's pattern asks for. An unescaped row passes over a value
+// that is an escape spelled out, such as a\tb or \\x1b, which is no path.
+func (w word) holds(v string) bool {
+	return w.re.MatchString(v) && (w.match != matchPath || !escapes(v))
+}
+
+var (
+	backslashes = regexp.MustCompile(`\\+`)
+	// an escape a string is written with. A letter that is also a common first letter of a folder
+	// counts only where no other letter follows it.
+	escape   = regexp.MustCompile(`^([nrt]|[abfv]($|[^A-Za-z])|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|[0-7]{3}|["'/])`)
+	suffixed = regexp.MustCompile(`[^\\/]\.[A-Za-z][A-Za-z0-9]*$`)
+)
+
+// escapes is whether every backslash of v starts an escape and v names no file with a suffix.
+func escapes(v string) bool {
+	if suffixed.MatchString(v) {
+		return false
+	}
+	for _, at := range backslashes.FindAllStringIndex(v, -1) {
+		if !escape.MatchString(v[at[1]:]) {
+			return false
+		}
+	}
+	return true
+}
 
 // table reads the rows of each text in turn: the built-in one, then the project's. A row that is not
 // whole, an id given twice and a match it does not know are errors, never a row passed over.
@@ -127,7 +155,7 @@ func pattern(match, text string) (*regexp.Regexp, error) {
 		return compile(fold + `^` + name + `($|=)|\$\{?` + name + `\b|%` + name + `%`)
 	case "suffix":
 		return compile(`(?i)` + q + `$`)
-	case "text":
+	case "text", matchPath:
 		return compile(text)
 	case matchFile, matchBuild:
 		return compile(`^(?:` + text + `)$`)

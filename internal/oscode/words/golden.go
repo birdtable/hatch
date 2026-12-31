@@ -25,7 +25,7 @@ func scanGolden(table []word, rel string, src []byte) []hit {
 				continue
 			}
 			for _, p := range parts {
-				if w.re.MatchString(p) {
+				if w.holds(p) {
 					out = append(out, hit{rel, n, w.id, p})
 					break
 				}

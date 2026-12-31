@@ -43,8 +43,8 @@ its whole package.
   --golden PATHSPEC  golden files to read, a git pathspec; give it again for more. Their hits are
                      reported and are never red
 
-matches: rooted, first, first-any, env, env-any, envs, suffix, text, file, build, import, selector,
-name, compared, mode, octal
+matches: rooted, first, first-any, env, env-any, envs, suffix, text, unescaped, file, build,
+import, selector, name, compared, mode, octal
 
 exit codes of hatch oscode words:
   0  green
