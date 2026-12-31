@@ -86,6 +86,20 @@ func TestAProjectsNewRowMayBeListedAndAnOldOneMayNot(t *testing.T) {
 	ran(t, dir, oscode.Green, append([]string{"--write", "more"}, args...))
 }
 
+// A words file git cannot read at the merge base opens the list for no row.
+func TestAWordsFileGitCannotReadOpensNothing(t *testing.T) {
+	t.Parallel()
+	dir := repo(t)
+	put(t, dir, "words.txt", "ours-x | F | x | first | - | why | instead\n")
+	put(t, dir, "list.tsv", "p/a.go\tpath-tmp\t1\twhy\n")
+	commit(t, dir)
+	blob := strings.TrimSpace(testgit.Out(t, dir, "rev-parse", "main:words.txt"))
+	if err := os.Remove(filepath.Join(dir, ".git", "objects", blob[:2], blob[2:])); err != nil {
+		t.Fatal(err)
+	}
+	ran(t, dir, oscode.Usage, []string{"--words", "words.txt", "--list", "list.tsv"}, "the words file", "cannot be read")
+}
+
 func TestAChangedFileIsReadWithItsPackage(t *testing.T) {
 	t.Parallel()
 	dir := repo(t)
