@@ -110,7 +110,8 @@ func plants() map[string]string {
 	}
 }
 
-// A word a constant of a join already holds is that constant's hit, and not the join's too.
+// A word a constant of a join already holds is that constant's hit, and not the join's too. A
+// constant declared by itself never ends, so it is read to the bound and said.
 func TestAJoinedConstantsWordIsCountedOnce(t *testing.T) {
 	t.Parallel()
 	words, err := table(builtinWords)
@@ -125,8 +126,8 @@ func TestAJoinedConstantsWordIsCountedOnce(t *testing.T) {
 	if len(hits) != 1 || hits[0].line != 3 {
 		t.Errorf("hits %+v, want one on line 3", hits)
 	}
-	if len(notes) != 0 {
-		t.Errorf("notes %q, want none: a constant declared by itself is no join", notes)
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "p/a.go:5: a join too long or too deep") {
+		t.Errorf("notes %q, want one for the constant declared by itself", notes)
 	}
 }
 
