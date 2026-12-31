@@ -174,18 +174,57 @@ func parseChanges(out string) Changes {
 	return c
 }
 
-// pinned is the version of hatch a modfile pins, "" where it pins none.
-func pinned(data []byte) string {
-	f, err := modfile.ParseLax(shim.PinPath, data, nil)
-	if err != nil {
-		return ""
+// goPin is the modfile a project with no shim.PinPath pins hatch in.
+const goPin = "tools/go.mod"
+
+// A hatchPin is the version of hatch one side's modfile pins, or why it pins none.
+type hatchPin struct{ version, none string }
+
+func (p hatchPin) String() string { return cmp.Or(p.version, "no pin ("+p.none+")") }
+
+// readPin reads the pin of a modfile. A replace of hatch is no pin, as what runs is then not the
+// version required. Parse, not ParseLax: the lax one drops replace lines.
+func readPin(file string, data []byte, there bool) hatchPin {
+	if !there {
+		return hatchPin{none: "the file is not there"}
 	}
-	for _, m := range f.Require {
-		if m.Mod.Path == "github.com/birdtable/hatch" {
-			return m.Mod.Version
+	f, err := modfile.Parse(file, data, nil)
+	if err != nil {
+		return hatchPin{none: "it cannot be read as a go.mod file"}
+	}
+	const hatch = "github.com/birdtable/hatch"
+	for _, r := range f.Replace {
+		if r.Old.Path == hatch {
+			return hatchPin{none: "it replaces hatch"}
 		}
 	}
-	return ""
+	for _, m := range f.Require {
+		if m.Mod.Path == hatch {
+			return hatchPin{version: m.Mod.Version}
+		}
+	}
+	return hatchPin{none: "it requires no hatch"}
+}
+
+// pins reads the hatch pin at rev and now, from one file for both: shim.PinPath where it is there on
+// either side, else goPin. So a change that adds, removes or moves either file has no pin on one side.
+func (r repo) pins(ctx context.Context, rev string) (file string, was, now hatchPin, err error) {
+	for _, file = range []string{shim.PinPath, goPin} {
+		before, had, err := At(ctx, r.git, r.root, rev, file)
+		if err != nil {
+			return "", hatchPin{}, hatchPin{}, err
+		}
+		after, err := os.ReadFile(filepath.Join(r.root, filepath.FromSlash(file)))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", hatchPin{}, hatchPin{}, fmt.Errorf("%s cannot be read: %w", file, gitrun.Bare(err))
+		}
+		has := err == nil
+		was, now = readPin(file, before, had), readPin(file, after, has)
+		if had || has {
+			return file, was, now, nil
+		}
+	}
+	return goPin, was, now, nil
 }
 
 // pinDoor is open, in a change that moves the hatch pin up, for the ids that came in after the
@@ -208,6 +247,7 @@ type held struct {
 	changes Changes
 	doors   []Door
 	lost    string // a list that is gone, where none is under this one's name
+	pinned  string // where the hatch pin was read and what it was, said when a line is refused
 }
 
 func (r repo) held(ctx context.Context, q Request) (held, error) {
@@ -234,15 +274,12 @@ func (r repo) held(ctx context.Context, q Request) (held, error) {
 			return held{}, err
 		}
 	}
-	was, _, err := At(ctx, r.git, r.root, mb, shim.PinPath)
+	file, was, now, err := r.pins(ctx, mb)
 	if err != nil {
 		return held{}, err
 	}
-	now, err := os.ReadFile(filepath.Join(r.root, filepath.FromSlash(shim.PinPath)))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return held{}, fmt.Errorf("%s cannot be read: %w", shim.PinPath, gitrun.Bare(err))
-	}
-	h.doors = append(h.doors, pinDoor(pinned(was), pinned(now), q.Since))
+	h.doors = append(h.doors, pinDoor(was.version, now.version, q.Since))
+	h.pinned = fmt.Sprintf("the hatch pin, whose move up lets a list take the lines of new ids, is read from %s: %s at the merge base, %s now", file, was, now)
 	return h, nil
 }
 
@@ -317,7 +354,10 @@ func Check(ctx context.Context, q Request) (Result, error) {
 		out.Notes = append(out.Notes, byHand(list, q.Found, h.changes.Added)...)
 	}
 	if h.there {
-		out.Problems = append(out.Problems, Grown(list, h.list, h.changes, h.doors...)...)
+		if grown := Grown(list, h.list, h.changes, h.doors...); len(grown) > 0 {
+			out.Problems = append(out.Problems, grown...)
+			out.Notes = append(out.Notes, h.pinned)
+		}
 	} else {
 		out.Notes = append(out.Notes, q.File+" is not at the merge base, so it is taken whole")
 	}
