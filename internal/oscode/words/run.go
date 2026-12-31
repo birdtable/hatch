@@ -42,7 +42,7 @@ its whole package.
                      with none at the merge base, takes every hit with REASON
 
 matches: rooted, first, first-any, env, env-any, envs, suffix, text, unescaped, file, build,
-import, selector, name, compared, mode, octal
+import, selector, name, compared, mode, octal, error, home, output
 
 exit codes of hatch oscode words:
   0  green
@@ -228,6 +228,7 @@ func (t tree) scan(table []word, files []string) result {
 			}
 			out.hits = append(out.hits, hits...)
 			out.notes = append(out.notes, notes...)
+			out.hits = append(out.hits, outputHits(table, rel, src)...)
 		}
 	}
 	hits, notes := scanGo(table, goFiles)
@@ -296,8 +297,8 @@ func (t tree) ownDoor(ctx context.Context, file, base string, own []word) (fall.
 		}
 	}
 	lost := len(said.Problems) > 0
-	return func(id string) (string, bool) {
-		named := func(w word) bool { return w.id == id }
+	return func(k fall.Key) (string, bool) {
+		named := func(w word) bool { return w.id == k.ID }
 		return "row added in " + file, !lost && slices.ContainsFunc(own, named) && !slices.ContainsFunc(was, named)
 	}, said, nil
 }

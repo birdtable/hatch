@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/forms.go b/internal/oscode/words/forms.go
+index 6a75dd8..cf5e462 100644
+--- a/internal/oscode/words/forms.go
++++ b/internal/oscode/words/forms.go
+@@ -141,7 +141,7 @@ func outputHits(table []word, rel string, src []byte) []hit {
+ 			continue
+ 		}
+ 		name := strings.Trim(given, `"'`)
+-		if strings.HasSuffix(name, "/") || name == "/dev/null" || ends(text, at[0], name) {
++		if name == "/dev/null" || ends(text, at[0], name) {
+ 			continue
+ 		}
+ 		for _, w := range table {

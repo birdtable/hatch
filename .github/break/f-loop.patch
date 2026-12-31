@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/forms.go b/internal/oscode/words/forms.go
+index 6a75dd8..d9566b0 100644
+--- a/internal/oscode/words/forms.go
++++ b/internal/oscode/words/forms.go
+@@ -63,7 +63,7 @@ func (r *reader) setInTurn(x *ast.RangeStmt) []string {
+ 	if !ok {
+ 		return nil
+ 	}
+-	keys, values := setsInBody(x.Body, x.Key), setsInBody(x.Body, x.Value)
++	keys, values := setsInBody(x.Body, x.Key), setsInBody(x.Body, nil)
+ 	var out []string
+ 	for _, e := range list.Elts {
+ 		kv, pair := e.(*ast.KeyValueExpr)

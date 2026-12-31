@@ -1,0 +1,4 @@
+kind: Added
+body: |-
+    `hatch oscode calls` now refuses a plain `TempDir` of `testing`'s `T`, `B`, `F` or `TB`; call go-testkit v0.21.0's `testkit.TempDir(t)`. In a `_test.go` file it also refuses `os.TempDir` (`testkit.SystemTemp` or `testkit.SetTemp`), `os.Link` and `os.Root.Link` (`testkit.HardLink`), which stay reports in other files. A project with a list adds its counts in the change that moves its pinned hatch.
+time: 2026-12-31T19:00:00Z
