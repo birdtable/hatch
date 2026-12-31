@@ -21,7 +21,7 @@ func tmpWord() word {
 	return word{
 		id: tmpID, since: "v0.35.0", kind: "temp",
 		why: "TMPDIR is set without TMP and TEMP, which Windows reads",
-		use: "set all three; in Go, go-proc's proc.TempEnv(dir) gives them",
+		use: "all three; in Go, go-proc's proc.TempEnv(dir) gives them",
 	}
 }
 
