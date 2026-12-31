@@ -305,3 +305,30 @@ func TestTheShimsPushIsRefusedPastItsBudget(t *testing.T) {
 		t.Errorf("ran %q, want %q", got, want)
 	}
 }
+
+// A check that ended by itself after the push's time is not said to have found nothing.
+//
+// What it costs when this fails: a person takes a real finding for a slow computer and pushes past it.
+func TestACheckThatEndedPastTheBudgetIsNotCalledNoFinding(t *testing.T) { //nolint:paralleltest // standinCheck swaps the package's selfCheck, so the test is not parallel
+	for _, c := range []struct {
+		cfg  standinCfg
+		want string
+	}{
+		{standinCfg{fail: []string{"leak"}}, "ran past its 1m0s at hatch standin-task, which had ended with 1: what it said is above"},
+		{standinCfg{}, "ran past its 1m0s at hatch standin-task: time ran out, so what came after it is unchecked"},
+	} {
+		tr, head := shimTree(t, c.cfg, releasePin)
+		standinCheck(t, tr, time.Minute)
+		was := selfCheck
+		selfCheck = func() builtin {
+			b := was()
+			b.since = func(time.Time) time.Duration { return 2 * time.Minute }
+			return b
+		}
+		code, out := shimPush(t, tr, head)
+		selfCheck = was
+		if code != exitRefused || !strings.Contains(out, c.want) || strings.Contains(out, "not a finding") {
+			t.Errorf("exit %d, want %d and %q:\n%s", code, exitRefused, c.want, out)
+		}
+	}
+}
