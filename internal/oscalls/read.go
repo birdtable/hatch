@@ -44,7 +44,7 @@ const loadMode = packages.NeedName | packages.NeedFiles | packages.NeedSyntax | 
 	packages.NeedTypes | packages.NeedTypesInfo | packages.NeedModule
 
 // read loads the packages matching patterns in dir once for each of ports, with their tests and cgo
-// off, under environ, and returns each use once however many systems build its file. A package that
+// off, under environ, their dependencies typed from source (sources), and returns each use once however many systems build its file. A package that
 // does not load or type is an error: what was not read has passed nothing. A folder a pattern names
 // with no file for one system is no error: the other systems' loads, or the unread files, answer for it.
 // On the whole module, a package of it that only an import reaches, as one in testdata, is read too.
@@ -136,17 +136,28 @@ func (l *loader) load(ctx context.Context, port census.Port, patterns []string, 
 		// GOPACKAGESDRIVER=off: no program on PATH answers in place of the go command.
 		Env: slices.Concat(l.environ, []string{"GOTOOLCHAIN=local", "GOPACKAGESDRIVER=off"}, census.ListEnv(port), env),
 	}
+	// A load with more of an environment is the one with cgo on, which reads exports.
+	var src *sources
+	if len(env) == 0 {
+		src = &sources{root: l.root, as: cgoOn(port, l.tags)}
+		conf.Mode |= packages.NeedDeps
+		conf.ParseFile = src.parse
+	}
 	pkgs, err := packages.Load(&conf, patterns...)
 	if err == nil && l.whole {
-		pkgs, err = imported(conf, pkgs)
+		pkgs, err = src.module(conf, pkgs)
 	}
 	if err != nil {
 		return fmt.Errorf("loading for %s: %w", port.GOOS, err)
 	}
+	src.excuse(pkgs)
 	for _, p := range pkgs {
 		if err := l.failed(p); err != nil {
 			return fmt.Errorf("loading %s for %s: %w", p.PkgPath, port.GOOS, err)
 		}
+	}
+	if err := src.broken(pkgs); err != nil {
+		return fmt.Errorf("loading a dependency for %s: %w", port.GOOS, err)
 	}
 	for _, p := range pkgs {
 		if !noFileFor(p) {
