@@ -101,6 +101,10 @@ func TestTheListOnlyFalls(t *testing.T) {
 		{"split and grown", list("p/a.go\tx\t2\twhy", "p/b.go\tx\t2\twhy"), added, []string{"p/b.go x"}},
 		{"split elsewhere", list("p/a.go\tx\t1\twhy", "q/b.go\tx\t2\twhy"), Changes{Added: []string{"q/b.go"}}, []string{"q/b.go x"}},
 		{"not split, added to", list("p/a.go\tx\t1\twhy", "p/b.go\tx\t2\twhy"), Changes{}, []string{"p/b.go x"}},
+		{"moved and split", list("p/m.go\tx\t1\twhy", "p/b.go\tx\t2\twhy"), Changes{Moved: map[string]string{"p/m.go": "p/a.go"}, Added: []string{"p/b.go"}}, nil},
+		{"moved, split the other way", list("p/m.go\tx\t2\twhy", "p/b.go\tx\t1\twhy"), Changes{Moved: map[string]string{"p/b.go": "p/a.go"}, Added: []string{"p/m.go"}}, nil},
+		{"moved, split and grown", list("p/m.go\tx\t2\twhy", "p/b.go\tx\t2\twhy"), Changes{Moved: map[string]string{"p/m.go": "p/a.go"}, Added: []string{"p/b.go"}}, []string{"p/b.go x"}},
+		{"moved, split the other way and grown", list("p/m.go\tx\t2\twhy", "p/b.go\tx\t2\twhy"), Changes{Moved: map[string]string{"p/b.go": "p/a.go"}, Added: []string{"p/m.go"}}, []string{"p/m.go x"}},
 		{"another id", list("p/a.go\tx\t1\twhy", "p/b.go\ty\t1\twhy"), added, []string{"p/b.go y"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

@@ -83,6 +83,9 @@ func TestCheckHoldsTheListToTheMergeBase(t *testing.T) {
 	q.Found = map[Key]int{{"b.go", "x"}: 2, {"b.go", "y"}: 1}
 	q.Since = func(id string) string { return map[string]string{"y": "v0.4.0"}[id] }
 	said(t, check(t, q).Problems, "b.go y")
+	q.Doors = []Door{func(id string) (string, bool) { return "the half's own", id == "y" }}
+	said(t, check(t, q).Problems)
+	q.Doors = nil
 	put(t, dir, "tools/hatch.mod", pin+"v0.4.0\n")
 	said(t, check(t, q).Problems)
 
@@ -90,6 +93,25 @@ func TestCheckHoldsTheListToTheMergeBase(t *testing.T) {
 	q.Judged = func(string) bool { return false }
 	put(t, dir, "list.tsv", "a.go\tx\t2\twhy\n")
 	said(t, check(t, q).Problems, "a.go x: it has a line and nothing for it to hold")
+}
+
+// A list git cannot read at the merge base is not one that was not there: a new line stays refused.
+func TestCheckIsRedWhereGitCannotReadTheMergeBase(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	gittest.Init(t, dir, "-b", "main")
+	put(t, dir, "list.tsv", "a.go\tx\t1\twhy\n")
+	commit(t, dir)
+	blob := strings.TrimSpace(testgit.Out(t, dir, "rev-parse", "main:list.tsv"))
+	if err := os.Remove(filepath.Join(dir, ".git", "objects", blob[:2], blob[2:])); err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, "list.tsv", "a.go\tx\t1\twhy\nb.go\tx\t1\twhy\n")
+	found := map[Key]int{{"a.go", "x"}: 1, {"b.go", "x"}: 1}
+	got, err := Check(t.Context(), Request{Dir: dir, File: "list.tsv", Base: "main", Found: found})
+	if err == nil || !strings.Contains(err.Error(), "cannot be read") {
+		t.Fatalf("%+v, %v: want an error", got, err)
+	}
 }
 
 func TestCheckRefusesAListItCannotHold(t *testing.T) {
@@ -103,6 +125,7 @@ func TestCheckRefusesAListItCannotHold(t *testing.T) {
 		{"no list", "none.tsv", "main", "is not there"},
 		{"no such base", "list.tsv", "nowhere", "no merge base"},
 		{"a file that is no list", "a.go", "main", "of the list"},
+		{"a path that is not clean", "x/../list.tsv", "main", "not a clean path"},
 	} {
 		_, err := Check(t.Context(), Request{Dir: dir, File: c.file, Base: c.base})
 		if err == nil || !strings.Contains(err.Error(), c.want) {
