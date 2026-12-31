@@ -11,6 +11,8 @@ package oscalls
 import (
 	_ "embed"
 	"fmt"
+	"go/version"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -27,6 +29,9 @@ const (
 	allow  = "allow"
 )
 
+// release is the field of a line that says from which Go release the census finds its name.
+var release = regexp.MustCompile(`^go1\.[0-9]+$`)
+
 // decision is one line of calls.txt.
 type decision struct {
 	name, kind string
@@ -34,12 +39,14 @@ type decision struct {
 	since string
 	// text is what to call instead for a ban or a report, and why it is safe for an allow.
 	text string
+	// from is the Go release the census finds the name from, as go1.28; "" for a name of an earlier one.
+	from string
 	// was is the kind of hatch's line a project's ban stands over.
 	was string
 }
 
 // parse reads a decisions file: <name> ban|report <version> <instead>, or <name> allow <why>, the names in
-// byte order, each once.
+// byte order, each once. A go release before the text, as go1.28, says the census finds the name from it.
 func parse(text string) (map[string]decision, error) {
 	out := map[string]decision{}
 	prev, n := "", 0
@@ -50,6 +57,14 @@ func parse(text string) (map[string]decision, error) {
 			continue
 		}
 		f := strings.Fields(line)
+		from, at := "", 2
+		if len(f) > 1 && f[1] != allow {
+			at = 3
+		}
+		if len(f) > at && release.MatchString(f[at]) {
+			from = f[at]
+			f = slices.Delete(f, at, at+1)
+		}
 		var d decision
 		switch {
 		case len(f) >= 4 && (f[1] == ban || f[1] == report) && strings.HasPrefix(f[2], "v"):
@@ -63,6 +78,7 @@ func parse(text string) (map[string]decision, error) {
 			return nil, fmt.Errorf("line %d: %s is not after %s in byte order: each name once, sorted", n, d.name, prev)
 		}
 		prev = d.name
+		d.from = from
 		out[d.name] = d
 	}
 	if len(out) == 0 {
@@ -88,8 +104,9 @@ func undecided(c *census.Census, ds map[string]decision) map[string]string {
 	return out
 }
 
-// stale are the decisions that name nothing c found to differ.
-func stale(c *census.Census, ds map[string]decision) []string {
+// stale are the decisions that name nothing c found to differ, c being the census of the Go named
+// goVersion. A line from a later release than that is none.
+func stale(c *census.Census, ds map[string]decision, goVersion string) []string {
 	differ, packages := map[string]bool{}, map[string]bool{}
 	for _, id := range c.Differ {
 		differ[id.Name] = true
@@ -97,7 +114,10 @@ func stale(c *census.Census, ds map[string]decision) []string {
 		packages[path+".*"] = true
 	}
 	var out []string
-	for name := range ds {
+	for name, d := range ds {
+		if d.from != "" && goVersion != "" && version.Compare(version.Lang(goVersion), d.from) < 0 {
+			continue
+		}
 		if !differ[name] && !packages[name] && !c.Reaches(name) {
 			out = append(out, name)
 		}

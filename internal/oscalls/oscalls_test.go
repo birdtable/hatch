@@ -2,12 +2,16 @@ package oscalls
 
 import (
 	"bytes"
+	"fmt"
+	"go/version"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/mod/modfile"
 
 	"github.com/birdtable/hatch/internal/census"
 )
@@ -55,20 +59,100 @@ func rows(out string) []string {
 	return got
 }
 
-// Every identifier of this toolchain's census is decided, and every decision names one.
-func TestEveryDifferingIdentifierIsDecided(t *testing.T) {
-	t.Parallel()
-	c, version, err := census.OfDir(t.Context(), ".")
+// held is what stands against ds under the census of goVersion, and what is only said. Under a Go
+// newer than own, the one hatch is built with, a line whose name is gone is said: only a name with no
+// decision is red.
+func held(c *census.Census, ds map[string]decision, goVersion, own string) (red, said []string) {
+	open := undecided(c, ds)
+	for _, name := range slices.Sorted(maps.Keys(open)) {
+		red = append(red, fmt.Sprintf("%s: %s differs by system (%s) and has no decision in calls.txt", goVersion, name, open[name]))
+	}
+	var gone []string
+	for _, name := range stale(c, ds, goVersion) {
+		gone = append(gone, fmt.Sprintf("%s: calls.txt decides %s, which the census does not find to differ", goVersion, name))
+	}
+	if version.Compare(goVersion, own) > 0 {
+		return red, gone
+	}
+	return append(red, gone...), nil
+}
+
+// ownToolchain is the Go hatch's own go.mod says it is built with.
+func ownToolchain(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	ds := decisions(t)
-	open := undecided(c, ds)
-	for _, name := range slices.Sorted(maps.Keys(open)) {
-		t.Errorf("%s: %s differs by system (%s) and has no decision in calls.txt", version, name, open[name])
+	f, err := modfile.Parse("go.mod", data, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, name := range stale(c, ds) {
-		t.Errorf("%s: calls.txt decides %s, which the census does not find to differ", version, name)
+	if f.Toolchain == nil {
+		t.Fatal("go.mod names no toolchain")
+	}
+	return f.Toolchain.Name
+}
+
+// Every identifier of this toolchain's census is decided, and every decision names one.
+func TestEveryDifferingIdentifierIsDecided(t *testing.T) {
+	t.Parallel()
+	c, goVersion, err := census.OfDir(t.Context(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	red, said := held(c, decisions(t), goVersion, ownToolchain(t))
+	for _, line := range red {
+		t.Error(line)
+	}
+	for _, line := range said {
+		t.Log(line)
+	}
+}
+
+func TestUnderANewerGoOnlyAnUndecidedNameIsRed(t *testing.T) {
+	t.Parallel()
+	c, goVersion, err := census.OfDir(t.Context(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds := decisions(t, "os.Chown")
+	ds["os.NoSuchName"] = decision{name: "os.NoSuchName", kind: allow}
+	open := goVersion + ": os.Chown differs by system"
+	gone := goVersion + ": calls.txt decides os.NoSuchName,"
+	starts := func(lines []string, want ...string) bool {
+		return slices.EqualFunc(lines, want, strings.HasPrefix)
+	}
+	if red, said := held(c, ds, goVersion, goVersion); !starts(red, open, gone) || said != nil {
+		t.Errorf("under hatch's own Go: red %q, said %q", red, said)
+	}
+	if red, said := held(c, ds, goVersion, "go1.1"); !starts(red, open) || !starts(said, gone) {
+		t.Errorf("under a newer Go: red %q, said %q", red, said)
+	}
+}
+
+func TestALineOfALaterGoIsNotStaleBeforeIt(t *testing.T) {
+	t.Parallel()
+	ds, err := parse("os.NoSuchBan ban v0.36.0 go1.28 use another\nos.NoSuchName allow go1.28 it is the same\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, d := range ds {
+		if d.from != "go1.28" || strings.HasPrefix(d.text, "go1") {
+			t.Errorf("%s: read from %q with the text %q", name, d.from, d.text)
+		}
+	}
+	c, _, err := census.OfDir(t.Context(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stale(c, ds, "go1.27.5"); got != nil {
+		t.Errorf("under an earlier Go: %q is stale", got)
+	}
+	for _, v := range []string{"go1.28rc1", "go1.28.0", "go1.29.1"} {
+		if got := stale(c, ds, v); !slices.Equal(got, []string{"os.NoSuchBan", "os.NoSuchName"}) {
+			t.Errorf("under %s: %q is stale", v, got)
+		}
 	}
 }
 
