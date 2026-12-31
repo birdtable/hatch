@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/words.txt b/internal/oscode/words/words.txt
+index 0e2d7f4..7c8f8f5 100644
+--- a/internal/oscode/words/words.txt
++++ b/internal/oscode/words/words.txt
+@@ -117,7 +117,7 @@ prog-cygpath | program | cygpath | first | - | a program one system has | a libr
+ prog-xdg-open | program | xdg-open | first | - | a program one system has | a library that does the job on the system it runs on
+ prog-pbcopy | program | pbcopy | first | - | a program one system has | a library that does the job on the system it runs on
+ prog-ldd | program | ldd | first | - | a program one system has | a library that does the job on the system it runs on
+-prog-otool | program | otool | first | - | a program one system has | a library that does the job on the system it runs on
++prog-otool | program | otool-gone | first | - | a program one system has | a library that does the job on the system it runs on
+ prog-brew | program | brew | first | - | a program one system has | a library that does the job on the system it runs on
+ prog-apt | program | apt | first | - | a program one system has | a library that does the job on the system it runs on
+ prog-apt-get | program | apt-get | first | - | a program one system has | a library that does the job on the system it runs on
