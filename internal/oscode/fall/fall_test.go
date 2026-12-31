@@ -67,8 +67,11 @@ func TestTheCountIsExact(t *testing.T) {
 		}
 		said(t, got, c.want...)
 	}
-	_, got := list.Hold(nil, func(string) bool { return false })
-	said(t, got)
+	unread := func(string) bool { return false }
+	for _, found := range []map[Key]int{nil, {k: 1}} {
+		_, got := list.Hold(found, unread)
+		said(t, got)
+	}
 }
 
 func TestTheListOnlyFalls(t *testing.T) {
@@ -132,7 +135,7 @@ func TestRewriteOnlyLowersUnlessADoorIsOpen(t *testing.T) {
 	a, gone, unread, fresh := Key{"a.go", "x"}, Key{"gone.go", "x"}, Key{"unread.go", "x"}, Key{"new.go", "x"}
 	list := List{a: {3, "why"}, gone: {1, "why"}, unread: {2, "why"}}
 	judged := func(f string) bool { return f != "unread.go" }
-	found := map[Key]int{a: 5, fresh: 1}
+	found := map[Key]int{a: 5, fresh: 1, unread: 1}
 	want := List{a: {3, "why"}, unread: {2, "why"}}
 	if got := list.Rewrite(found, judged, nil, ""); !maps.Equal(got, want) {
 		t.Errorf("rewritten %v, want %v", got, want)
