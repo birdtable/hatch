@@ -50,7 +50,7 @@ func pushCheck() builtin {
 		warm:    []string{"leak", "--warm"},
 		checks:  [][]string{{"leak", "--names-list-env", namesVar}},
 		gofmt:   []string{"gofmt", "-l", "."},
-		budget:  10 * time.Second,
+		budget:  time.Minute, // room for a busy computer: what ends at it hangs
 	}
 }
 
@@ -108,7 +108,7 @@ func (h *hook) check(ctx context.Context, dir string, env []string) int {
 		cancel()
 		h.left -= time.Since(start)
 		if h.left <= 0 {
-			return refuse("the push check ran past its %s at %s, so what it had left to check is unchecked", h.b.budget, s.name)
+			return refuse("the push check ran past its %s at %s: time ran out, which is not a finding, so what it had left to check is unchecked. Push again when this computer has less to do", h.b.budget, s.name)
 		}
 		if code != exitDone {
 			return code
