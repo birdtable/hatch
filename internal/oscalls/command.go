@@ -32,6 +32,8 @@ type found struct {
 	version string
 	differ  int
 	census  *census.Census
+	// redAlready says what was refused without the project's bans.
+	redAlready func(id string) bool
 }
 
 // refusal is a line of stdout without its count.

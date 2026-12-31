@@ -1,6 +1,7 @@
 package oscalls
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -27,7 +28,7 @@ func parseProject(text string) (project, error) {
 		case len(f) == 0 || strings.HasPrefix(f[0], "#"):
 		case len(f) == 2 && f[0] == "tag":
 			out.tags = append(out.tags, f[1])
-		case len(f) >= 3 && f[1] == ban:
+		case len(f) >= 3 && f[1] == ban && strings.TrimSuffix(f[0], ".*") != "unread":
 			out.bans[f[0]] = decision{name: f[0], kind: ban, text: strings.Join(f[2:], " ")}
 		default:
 			return project{}, fmt.Errorf("line %d: %q is no <name> ban <instead> and no tag <name>", n, strings.TrimSpace(line))
@@ -84,11 +85,22 @@ func isProject(text []byte) bool {
 	return err == nil && len(p.bans) > 0
 }
 
-// door is open for an identifier the project bans now and did not ban before.
-func (p project) door(before project) fall.Door {
+// redAlready says whether hatch's own decisions refuse id with no ban of a project's: banned, or
+// undecided.
+func redAlready(c *census.Census, hatch map[string]decision) func(id string) bool {
+	open := undecided(c, hatch)
+	return func(id string) bool {
+		path, _ := census.Split(id)
+		return cmp.Or(hatch[id], hatch[path+".*"]).kind == ban || open[id] != ""
+	}
+}
+
+// door is open for an identifier the project bans now and did not ban before, and that was not red
+// without its ban.
+func (p project) door(before project, red func(id string) bool) fall.Door {
 	return func(id string) (string, bool) {
 		path, _ := census.Split(id)
 		banned := func(q project) bool { return q.bans[id].kind == ban || q.bans[path+".*"].kind == ban }
-		return "banned by the project's own file", banned(p) && !banned(before)
+		return "banned by the project's own file", banned(p) && !banned(before) && !red(id)
 	}
 }

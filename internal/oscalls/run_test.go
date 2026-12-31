@@ -245,6 +245,65 @@ func TestAMovedProjectFileOpensNothing(t *testing.T) {
 	}
 }
 
+func TestAProjectsBanOfARedCallOpensNothing(t *testing.T) {
+	t.Parallel()
+	for _, line := range []string{"os.Chdir ban x\n", "os.* ban x\n"} {
+		dir := committed(t, map[string]string{"a.go": calls1, "own.txt": "# none yet\n"})
+		q := Request{Dir: dir, List: "calls.tsv", Write: "there at the start"}
+		if red, out, errs := run(t, q); red {
+			t.Fatalf("the first list: red\n%s%s", out, errs)
+		}
+		land(t, dir)
+		put(t, dir, "a.go", calls2)
+		put(t, dir, "own.txt", line)
+		q.Project, q.Write = "own.txt", "asked for"
+		if red, out, errs := run(t, q); !red || !slices.Equal(rows(out), []string{"a.go os.Chdir"}) {
+			t.Errorf("%q over a call hatch bans: red %v, %q\n%s", line, red, out, errs)
+		}
+	}
+}
+
+func TestAProjectsBanOfAnUndecidedCallOpensNothing(t *testing.T) {
+	t.Parallel()
+	const one = "package a\n\nimport \"os\"\n\nvar _ = os.Chown\n"
+	const line = "a.go\tos.Chown\t1\tthere at the start\n"
+	dir := committed(t, map[string]string{"a.go": one, "calls.tsv": line, "own.txt": "# none yet\n"})
+	put(t, dir, "a.go", one+"\nvar _ = os.Chown\n")
+	put(t, dir, "own.txt", "os.Chown ban x\n")
+	own, err := parseProject("os.Chown ban x\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e bytes.Buffer
+	hatch := decisions(t, "os.Chown")
+	ds := own.over(hatch)
+	f, err := find(t.Context(), module{dir: dir, environ: os.Environ(), patterns: []string{"./..."}}, ds, &e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.redAlready = redAlready(f.census, hatch)
+	q := Request{Dir: dir, List: "calls.tsv", Base: "main", Write: "asked for", Project: "own.txt"}
+	if _, err := hold(t.Context(), q, f, ds, own, &e); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "calls.tsv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != line {
+		t.Errorf("a ban of an undecided call took a use onto the list: %q\n%s", data, e.String())
+	}
+}
+
+func TestUnreadIsNoNameToBan(t *testing.T) {
+	t.Parallel()
+	for _, line := range []string{"unread ban x\n", "unread.* ban x\n"} {
+		if _, err := parseProject(line); err == nil {
+			t.Errorf("%q was taken", line)
+		}
+	}
+}
+
 func TestABanThatNamesNothingIsSaid(t *testing.T) {
 	t.Parallel()
 	dir := committed(t, map[string]string{

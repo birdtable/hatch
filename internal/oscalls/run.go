@@ -44,6 +44,7 @@ func Check(ctx context.Context, q Request, stdout, stderr io.Writer) (red bool, 
 		return false, err
 	}
 	var own project
+	hatch := ds
 	if q.Project != "" {
 		if own, err = readProject(ctx, q.Dir, q.Project); err != nil {
 			return false, err
@@ -54,6 +55,7 @@ func Check(ctx context.Context, q Request, stdout, stderr io.Writer) (red bool, 
 	if err != nil {
 		return false, err
 	}
+	f.redAlready = redAlready(f.census, hatch)
 	for _, name := range f.unmet(own.bans) {
 		say(stderr, "calls: %s bans %s, which no use here is and which does not differ by system: check its spelling", q.Project, name)
 	}
