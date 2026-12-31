@@ -1,0 +1,13 @@
+diff --git a/internal/oscode/words/forms.go b/internal/oscode/words/forms.go
+index 553a1fa..ac935b4 100644
+--- a/internal/oscode/words/forms.go
++++ b/internal/oscode/words/forms.go
+@@ -166,7 +166,7 @@ func outputName(rest string) (string, bool) {
+ 		case put:
+ 			return w, true
+ 		}
+-		if flag, v, ok := strings.Cut(w, "="); ok && (flag == "-o" || flag == "--o") {
++		if flag, v, ok := strings.Cut(w, "="); ok && flag == "--o" {
+ 			return v, true
+ 		}
+ 		put = w == "-o" || w == "--o"

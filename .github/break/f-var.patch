@@ -1,5 +1,5 @@
 diff --git a/internal/oscode/words/forms.go b/internal/oscode/words/forms.go
-index 6a75dd8..58c6561 100644
+index 553a1fa..89c80a7 100644
 --- a/internal/oscode/words/forms.go
 +++ b/internal/oscode/words/forms.go
 @@ -201,7 +201,7 @@ func ends(text string, at int, name string) bool {

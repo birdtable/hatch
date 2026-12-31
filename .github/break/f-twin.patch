@@ -1,5 +1,5 @@
 diff --git a/internal/oscode/words/forms.go b/internal/oscode/words/forms.go
-index 6a75dd8..06b6fd7 100644
+index 553a1fa..a86ea28 100644
 --- a/internal/oscode/words/forms.go
 +++ b/internal/oscode/words/forms.go
 @@ -46,7 +46,7 @@ func (r *reader) homeAlone(fn *ast.FuncDecl) {

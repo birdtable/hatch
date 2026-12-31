@@ -1,5 +1,5 @@
 diff --git a/internal/oscode/words/forms.go b/internal/oscode/words/forms.go
-index 6a75dd8..482a232 100644
+index 553a1fa..2c00bf5 100644
 --- a/internal/oscode/words/forms.go
 +++ b/internal/oscode/words/forms.go
 @@ -103,7 +103,7 @@ var (

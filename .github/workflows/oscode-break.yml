@@ -37,6 +37,8 @@ jobs:
           - { break: f-continued, pkg: oscode/words, test: TestABuildWithNoExeIsAHit }
           - { break: f-fold, pkg: oscode/words, test: TestABuildWithNoExeIsAHit }
           - { break: f-quoted, pkg: oscode/words, test: TestABuildWithNoExeIsAHit }
+          - { break: f-joined, pkg: oscode/words, test: TestABuildWithNoExeIsAHit }
+          - { break: f-lines, pkg: oscode/words, test: TestABuildWithNoExeIsAHit }
           - { break: f-scan, pkg: oscode/words, test: TestTheScanReadsAScriptForABuild }
     runs-on: ubuntu-latest
     timeout-minutes: 20

@@ -1,5 +1,5 @@
 diff --git a/internal/oscode/words/forms.go b/internal/oscode/words/forms.go
-index 6a75dd8..9e31315 100644
+index 553a1fa..299f71b 100644
 --- a/internal/oscode/words/forms.go
 +++ b/internal/oscode/words/forms.go
 @@ -126,7 +126,7 @@ func outputHits(table []word, rel string, src []byte) []hit {
