@@ -1,8 +1,8 @@
 diff --git a/internal/oscode/words/run.go b/internal/oscode/words/run.go
-index afe1a3f..6169226 100644
+index 93894e3..ce620fb 100644
 --- a/internal/oscode/words/run.go
 +++ b/internal/oscode/words/run.go
-@@ -188,7 +188,7 @@ func (t tree) unknown(ctx context.Context, base string, changed, tracked []strin
+@@ -177,7 +177,7 @@ func (t tree) unknown(ctx context.Context, base string, changed, tracked []strin
  			_, there, err = fall.At(ctx, t.git, t.root, mb, c)
  			there = there && err == nil
  		}

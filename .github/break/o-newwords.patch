@@ -1,8 +1,8 @@
 diff --git a/internal/oscode/words/run.go b/internal/oscode/words/run.go
-index afe1a3f..b49a084 100644
+index 93894e3..d30292b 100644
 --- a/internal/oscode/words/run.go
 +++ b/internal/oscode/words/run.go
-@@ -326,7 +326,7 @@ func (t tree) ownDoor(ctx context.Context, file, base string, own []word) (fall.
+@@ -279,7 +279,7 @@ func (t tree) ownDoor(ctx context.Context, file, base string, own []word) (fall.
  			return nil, said, fmt.Errorf("the words file: %w", err)
  		}
  		if lost == "" {
