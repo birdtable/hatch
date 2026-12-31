@@ -80,13 +80,17 @@ func (r repo) at(ctx context.Context, mb, rel string) (text []byte, there bool, 
 	return []byte(s), true, nil
 }
 
-// changes are the files moved and added since rev, in the work tree.
+// changes are the files moved and added from rev to the index, which holds the files a half reads. No
+// verb of go-gitrun pairs a moved file with its old path, so this is diff-index run as it stands.
 func (r repo) changes(ctx context.Context, rev string) (Changes, error) {
-	out, err := r.git.Read(ctx, r.root, []string{"diff", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "-M", "--end-of-options"}, gitrun.Expr, rev)
+	res, err := r.git.Run(ctx, r.root, "diff-index", "--cached", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "-M", "--end-of-options", rev, "--")
+	if err == nil && res.Code != 0 {
+		err = fmt.Errorf("git diff-index exited %d", res.Code)
+	}
 	if err != nil {
 		return Changes{}, fmt.Errorf("the moved files cannot be listed: %w", err)
 	}
-	return parseChanges(out), nil
+	return parseChanges(string(res.Stdout)), nil
 }
 
 // parseChanges reads git's name-status entries: a status and a name, and two names for a move.

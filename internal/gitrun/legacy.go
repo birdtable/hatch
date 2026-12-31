@@ -23,6 +23,8 @@ import (
 //     --attr-source, which hatch secrets reads to see what gitleaks will scan;
 //   - symbolic-ref, which hatch tag reads for the branch and for a remote's
 //     default branch;
+//   - diff-index --cached with -M, which hatch oscode reads to pair a moved file
+//     with the path it had at the merge base;
 //   - worktree prune, which hatch hook runs after a throwaway tree's removal by
 //     git failed and its folder is gone. It checks nothing out.
 
