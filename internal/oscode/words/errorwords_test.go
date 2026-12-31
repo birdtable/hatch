@@ -2,6 +2,7 @@ package words
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -37,6 +38,22 @@ func TestASystemsErrorWordsAreAHitOnlyWhereTheyAreMatched(t *testing.T) {
 		}
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("%s: hits %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+// No row for a system's error words advises a name of the syscall package.
+//
+// What it costs when this fails: who follows the message is red again, on the import and on the call.
+func TestNoErrorRowAdvisesSyscall(t *testing.T) {
+	t.Parallel()
+	all, err := table(builtinWords)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range all {
+		if w.match == matchError && strings.Contains(w.use, "syscall.") {
+			t.Errorf("%s advises %q", w.id, w.use)
 		}
 	}
 }

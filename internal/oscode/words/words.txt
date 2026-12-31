@@ -73,17 +73,17 @@ error-file-exists | error | file exists | error | - | an error's words, which an
 error-already-exists | error | file already exists | error | - | an error's words, which another system says differently | errors.Is(err, fs.ErrExist)
 error-not-empty | error | directory not empty | error | - | an error's words, which another system says differently | errors.Is(err, fs.ErrExist)
 error-is-not-empty | error | directory is not empty | error | - | an error's words, which another system says differently | errors.Is(err, fs.ErrExist)
-error-not-a-directory | error | not a directory | error | - | an error's words, which another system says differently | errors.Is(err, syscall.ENOTDIR)
-error-is-a-directory | error | is a directory | error | - | an error's words, which another system says differently | errors.Is(err, syscall.EISDIR)
+error-not-a-directory | error | not a directory | error | - | an error's words, which another system says differently | os.Stat of the path, and what its answer's IsDir says
+error-is-a-directory | error | is a directory | error | - | an error's words, which another system says differently | os.Stat of the path, and what its answer's IsDir says
 error-no-executable | error | executable file not found | error | - | an error's words, which another system says differently | errors.Is(err, exec.ErrNotFound)
-error-path-escapes | error | path escapes from parent | error | - | an error's words, which another system says differently | the error of the library that keeps the path in, such as go-confine's ErrOutside
+error-path-escapes | error | path escapes from parent | error | - | an error's words, which another system says differently | the error of the library that keeps the path in, such as go-files' confine.ErrOutside
 error-closed-network | error | use of closed network connection | error | - | an error's words, which another system says differently | errors.Is(err, net.ErrClosed)
 error-closed-file | error | file already closed | error | - | an error's words, which another system says differently | errors.Is(err, fs.ErrClosed)
 error-canceled | error | context canceled | error | - | an error's words, which another system says differently | errors.Is(err, context.Canceled)
 error-deadline | error | context deadline exceeded | error | - | an error's words, which another system says differently | errors.Is(err, context.DeadlineExceeded)
 error-unexpected-eof | error | unexpected EOF | error | - | an error's words, which another system says differently | errors.Is(err, io.ErrUnexpectedEOF)
-error-broken-pipe | error | broken pipe | error | - | an error's words, which another system says differently | errors.Is(err, syscall.EPIPE)
-error-refused | error | connection refused | error | - | an error's words, which another system says differently | errors.Is(err, syscall.ECONNREFUSED)
-error-refused-windows | error | actively refused it | error | - | an error's words, which another system says differently | errors.Is(err, syscall.ECONNREFUSED)
+error-broken-pipe | error | broken pipe | error | - | an error's words, which another system says differently | an error your own code returns where it writes, or the platform library that knows a closed pipe on each system
+error-refused | error | connection refused | error | - | an error's words, which another system says differently | errors.As for a *net.OpError whose Op is dial, which says no connection was made
+error-refused-windows | error | actively refused it | error | - | an error's words, which another system says differently | errors.As for a *net.OpError whose Op is dial, which says no connection was made
 error-in-use | error | being used by another process | error | - | an error's words, which another system says differently | an error your own code returns where it opens the file
 error-killed | error | signal: killed | error | - | an error's words, which another system says differently | the ended process's state, or the context's error
