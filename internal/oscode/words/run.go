@@ -42,7 +42,7 @@ its whole package.
                      with none at the merge base, takes every hit with REASON
 
 matches: rooted, first, first-any, env, env-any, envs, suffix, text, unescaped, file, build,
-import, selector, name, compared, mode, octal
+import, selector, name, compared, mode, octal, error, home, output
 
 exit codes of hatch oscode words:
   0  green
@@ -228,6 +228,7 @@ func (t tree) scan(table []word, files []string) result {
 			}
 			out.hits = append(out.hits, hits...)
 			out.notes = append(out.notes, notes...)
+			out.hits = append(out.hits, outputHits(table, rel, src)...)
 		}
 	}
 	hits, notes := scanGo(table, goFiles)

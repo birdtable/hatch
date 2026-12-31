@@ -61,6 +61,8 @@ end-exe | F | .exe | suffix | - | Windows's name for a program | a library that 
 end-bat | F | .bat | suffix | - | a Windows script | a program that runs on every system
 end-cmd | F | .cmd | suffix | - | a Windows script | a program that runs on every system
 since v0.36.0
+test-home | code | HOME USERPROFILE | home | - | the person's home on Unix alone, so on Windows the test reads the home of whoever runs it | USERPROFILE set beside it
+build-exe | program | go build -o | output | - | a program with no .exe, which Windows does not start | {{exeExt}} or $(go env GOEXE) at the end of its name, or a folder ending in / for go to name it in; a build that is never for Windows (wasm, or Linux or macOS alone) goes on the project's list with that as its reason
 prog-launchctl | program | launchctl | first | - | a program one system has | a library that does the job on the system it runs on
 prog-systemctl | program | systemctl | first | - | a program one system has | a library that does the job on the system it runs on
 prog-loginctl | program | loginctl | first | - | a program one system has | a library that does the job on the system it runs on
