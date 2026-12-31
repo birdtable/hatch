@@ -10,6 +10,7 @@ import (
 	"go/token"
 	"go/types"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -42,7 +43,8 @@ const loadMode = packages.NeedName | packages.NeedFiles | packages.NeedSyntax | 
 
 // read loads the packages matching patterns in dir once for each of ports, with their tests and cgo
 // off, under environ, and returns each use once however many systems build its file. A package that
-// does not load or type is an error: what was not read has passed nothing.
+// does not load or type is an error: what was not read has passed nothing. A folder a pattern names
+// with no file for one system is no error: the other systems' loads, or the unread files, answer for it.
 //
 // A file those loads leave unread and a build with cgo holds is read by one more load, with cgo on,
 // for the machine's own system: Linux in CI. That load needs a C compiler. When it fails on the whole
@@ -55,7 +57,7 @@ func read(ctx context.Context, dir string, environ []string, ports []census.Port
 	if err != nil {
 		return nil, fmt.Errorf("the module's folder %s: %w", dir, err)
 	}
-	l := &loader{root: root, environ: environ, seen: map[use]map[int]bool{}, built: map[string]bool{}}
+	l := &loader{root: root, environ: environ, seen: map[use]map[int]bool{}, built: map[string]bool{}, excluded: map[string]bool{}}
 	for _, port := range ports {
 		if err := l.load(ctx, port, patterns); err != nil {
 			return nil, err
@@ -74,6 +76,8 @@ type loader struct {
 	// seen holds the offsets each use stands at.
 	seen  map[use]map[int]bool
 	built map[string]bool
+	// excluded are the folders, from root, that a load was asked for and had no file of for its system.
+	excluded map[string]bool
 }
 
 func (l *loader) load(ctx context.Context, port census.Port, patterns []string, env ...string) error {
@@ -85,19 +89,40 @@ func (l *loader) load(ctx context.Context, port census.Port, patterns []string, 
 		return fmt.Errorf("loading for %s: %w", port.GOOS, err)
 	}
 	for _, p := range pkgs {
+		if noFileFor(p) {
+			for _, f := range p.IgnoredFiles {
+				if rel, err := filepath.Rel(l.root, f); err == nil {
+					l.excluded[path.Dir(filepath.ToSlash(rel))] = true
+				}
+			}
+			continue
+		}
 		if len(p.Errors) > 0 {
 			return fmt.Errorf("loading %s for %s: %w", p.PkgPath, port.GOOS, errors.Join(asErrors(p.Errors)...))
 		}
 	}
 	for _, p := range pkgs {
-		l.uses(p)
+		if !noFileFor(p) {
+			l.uses(p)
+		}
 	}
 	return nil
 }
 
+// noFileFor reports whether p did not load only because its folder's build lines leave out every
+// file.
+func noFileFor(p *packages.Package) bool {
+	for _, e := range p.Errors {
+		if !strings.Contains(e.Msg, "build constraints exclude all Go files") {
+			return false
+		}
+	}
+	return len(p.Errors) > 0 && len(p.IgnoredFiles) > 0
+}
+
 // withCgo loads, with cgo on, the folders that hold an unread file a build with cgo would hold.
 func (l *loader) withCgo(ctx context.Context, whole bool) error {
-	left, err := unread(l.root, l.built, whole)
+	left, err := unread(l.root, l.built, l.excluded, whole)
 	if err != nil {
 		return err
 	}
@@ -114,12 +139,12 @@ func (l *loader) withCgo(ctx context.Context, whole bool) error {
 
 // reading is what the loads gathered, every file named from the repository's root.
 func (l *loader) reading(patterns []string) (*reading, error) {
-	left, err := unread(l.root, l.built, wholeModule(patterns))
+	left, err := unread(l.root, l.built, l.excluded, wholeModule(patterns))
 	if err != nil {
 		return nil, err
 	}
 	// A module with no Go file has nothing to read; one with files and none read has proved nothing.
-	if len(l.built) == 0 && len(left) > 0 {
+	if len(l.built) == 0 && len(l.excluded) == 0 && len(left) > 0 {
 		return nil, fmt.Errorf("no package matches %s, and the module has Go files", strings.Join(patterns, " "))
 	}
 	prefix, err := fromRepository(l.root)
@@ -348,8 +373,8 @@ func structOf(t types.Type) *types.Struct {
 // unread are the Go files under root that built does not hold, leaving out what the go tool never
 // builds: testdata, vendor, names that start with . or _, and other modules. When whole is false,
 // only the files in a folder where built holds one.
-func unread(root string, built map[string]bool, whole bool) ([]string, error) {
-	folders := map[string]bool{}
+func unread(root string, built, excluded map[string]bool, whole bool) ([]string, error) {
+	folders := maps.Clone(excluded)
 	for f := range built {
 		folders[path.Dir(f)] = true
 	}
