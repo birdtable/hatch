@@ -91,7 +91,7 @@ func TestCheckHoldsTheListToTheMergeBase(t *testing.T) {
 	q.Found = map[Key]int{{"b.go", "x"}: 2, {"b.go", "y"}: 1}
 	q.Since = func(id string) string { return map[string]string{"y": "v0.4.0"}[id] }
 	said(t, check(t, q).Problems, "b.go y")
-	q.Doors = []Door{func(id string) (string, bool) { return "the half's own", id == "y" }}
+	q.Doors = []Door{func(k Key) (string, bool) { return "the half's own", k.ID == "y" }}
 	said(t, check(t, q).Problems)
 	q.Doors = nil
 	put(t, dir, "tools/hatch.mod", pin+"v0.4.0\n")

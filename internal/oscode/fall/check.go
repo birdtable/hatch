@@ -192,11 +192,11 @@ func pinned(data []byte) string {
 // release pinned before it.
 func pinDoor(was, now string, since func(string) string) Door {
 	moved := was != "" && now != "" && semver.Compare(now, was) > 0
-	return func(id string) (string, bool) {
+	return func(k Key) (string, bool) {
 		if !moved || since == nil {
 			return "", false
 		}
-		v := since(id)
+		v := since(k.ID)
 		return "found by hatch " + v, v != "" && semver.Compare(v, was) > 0
 	}
 }

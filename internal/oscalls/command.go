@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/birdtable/hatch/internal/census"
+	"github.com/birdtable/hatch/internal/oscode/fall"
 )
 
 // module is what Judge was asked to read.
@@ -33,7 +34,7 @@ type found struct {
 	differ  int
 	census  *census.Census
 	// redAlready says what was refused without the project's bans.
-	redAlready func(id string) bool
+	redAlready func(k fall.Key) bool
 }
 
 // refusal is a line of stdout without its count.
@@ -120,7 +121,14 @@ func refusals(uses []use, ds map[string]decision, open map[string]string, versio
 		path, _ := census.Split(u.id)
 		d := cmp.Or(ds[u.id], ds[path+".*"])
 		why, counts := "", red
+		inTest := strings.HasSuffix(u.file, "_test.go")
 		switch {
+		case d.kind == banInTests && inTest:
+			why = "banned in a test file: " + d.text
+		case d.kind == banInTests && d.elsewhereRed:
+			why = "banned: " + d.elsewhere
+		case d.kind == banInTests:
+			why, counts = "reported, not red, outside a test file: "+d.elsewhere, reported
 		case d.kind == report:
 			why, counts = "reported, not red: "+d.text, reported
 		case d.kind == ban:
