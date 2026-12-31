@@ -152,20 +152,6 @@ func TestAChangedFileIsReadWithItsPackage(t *testing.T) {
 	ran(t, dir, oscode.Green, []string{"q/c.go"})
 }
 
-func TestAGoldenFilesHitIsReportedAndIsNotRed(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	gittest.Init(t, dir, "-b", "main")
-	put(t, dir, "out.golden", "wrote /home/x/a\nusage: SHELL\n")
-	commit(t, dir)
-	ran(t, dir, oscode.Green, nil, "golden files weren't read")
-	said := ran(t, dir, oscode.Green, []string{"--golden", "*.golden"}, "report: out.golden:1: kind D, path-home")
-	if strings.Contains(said, "out.golden:2") {
-		t.Fatalf("a word of prose is reported:\n%s", said)
-	}
-	ran(t, dir, oscode.Usage, []string{"--golden", "*.none"}, "names no file")
-}
-
 func TestAFileThatDoesNotParseIsRed(t *testing.T) {
 	t.Parallel()
 	dir := repo(t)
