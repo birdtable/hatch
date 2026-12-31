@@ -215,16 +215,21 @@ func TestAPartialRunOfAOneSystemFolder(t *testing.T) {
 		"cg/a.go":          "//go:build cgo\n\npackage a\n\nimport \"C\"\n\nimport \"os\"\n\nvar _ = os.Chmod\n",
 		"none/a.go":        "//go:build never\n\n" + use,
 	})
-	for folder, want := range map[string]string{
-		"win": "win/a_windows.go os.Chmod", "cg": "cg/a.go os.Chmod", "none": "none/a.go unread",
+	for folder, want := range map[string]struct {
+		rows []string
+		say  string
+	}{
+		"win":  {[]string{"win/a_windows.go os.Chmod"}, "os.Chmod"},
+		"cg":   {[]string{"cg/a.go os.Chmod"}, "os.Chmod"},
+		"none": {nil, "none/a.go: not read"},
 	} {
 		var out, errs bytes.Buffer
 		if _, err := judge(t.Context(), module{dir, os.Environ(), []string{"./" + folder}}, decisions(t), &out, &errs); err != nil {
 			t.Errorf("%s: %v", folder, err)
 			continue
 		}
-		if got := rows(out.String()); !slices.Equal(got, []string{want}) {
-			t.Errorf("%s: %q, want %q\n%s", folder, got, want, errs.String())
+		if got := rows(out.String()); !slices.Equal(got, want.rows) || !strings.Contains(errs.String(), want.say) {
+			t.Errorf("%s: %q, want %q and %q on stderr\n%s", folder, got, want.rows, want.say, errs.String())
 		}
 	}
 }
