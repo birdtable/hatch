@@ -15,6 +15,7 @@ func sources(name string) bool {
 	return slices.Contains([]string{
 		"path/filepath.Join", "path/filepath.Abs", "path/filepath.Rel", "path/filepath.Clean", "path/filepath.Dir",
 		"path/filepath.EvalSymlinks", "path/filepath.FromSlash", "os.Getwd", "os.Executable", "os.TempDir",
+		"github.com/birdtable/go-testkit.TempDir", "github.com/birdtable/go-testkit.SystemTemp",
 	}, name)
 }
 
@@ -56,6 +57,9 @@ func (r *reader) slashed(fn *ast.FuncDecl) {
 // assigned follows each value to its name. Of a call that answers two, the first is the path.
 func (p pathFlow) assigned(names, values []ast.Expr, turned map[*object]bool) {
 	for i, v := range values {
+		if i >= len(names) { // a file that does not compile may give more values than names
+			break
+		}
 		id, ok := names[i].(*ast.Ident)
 		if !ok {
 			if x, index := names[i].(*ast.IndexExpr); index && p.slashText(x.Index) {
@@ -88,14 +92,18 @@ func (p pathFlow) key(m ast.Expr) {
 	}
 }
 
-// turns is whether e is filepath.ToSlash of a value.
+// turns is whether e gives a value its "/" spelling: filepath.ToSlash, or the same by hand.
 func (p pathFlow) turns(e ast.Expr) bool {
 	c, ok := e.(*ast.CallExpr)
 	if !ok {
 		return false
 	}
 	sel, ok := c.Fun.(*ast.SelectorExpr)
-	return ok && p.r.named(sel) == "path/filepath.ToSlash"
+	if !ok {
+		return false
+	}
+	name := p.r.named(sel)
+	return name == "path/filepath.ToSlash" || replaces(name) && len(c.Args) > 2 && p.text(c.Args[1]) == `\` && p.text(c.Args[2]) == "/"
 }
 
 // is whether e is a path as the system spells it.
@@ -113,6 +121,15 @@ func (p pathFlow) is(e ast.Expr) bool {
 		return ok && (sources(p.r.named(sel)) || sel.Sel.Name == "TempDir" && len(x.Args) == 0)
 	}
 	return false
+}
+
+// text is what e holds where that is fixed, else "".
+func (p pathFlow) text(e ast.Expr) string {
+	v, ok := p.r.fold(e, 0, &join{})
+	if !ok {
+		return ""
+	}
+	return v
 }
 
 // slashText is whether e is a fixed text that holds "/".
