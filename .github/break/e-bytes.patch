@@ -1,5 +1,5 @@
 diff --git a/internal/oscode/words/errorwords.go b/internal/oscode/words/errorwords.go
-index 778e2da..2c7a166 100644
+index 75632f3..b436ee6 100644
 --- a/internal/oscode/words/errorwords.go
 +++ b/internal/oscode/words/errorwords.go
 @@ -16,7 +16,7 @@ import (
@@ -10,4 +10,4 @@ index 778e2da..2c7a166 100644
 +			_ = c
  		}
  	}
- 	r.matched[e] = true
+ 	v, ok := r.fold(e, 0, &join{})

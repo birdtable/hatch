@@ -1,5 +1,5 @@
 diff --git a/internal/oscode/words/errorwords.go b/internal/oscode/words/errorwords.go
-index 778e2da..8127939 100644
+index 75632f3..ae2066d 100644
 --- a/internal/oscode/words/errorwords.go
 +++ b/internal/oscode/words/errorwords.go
 @@ -79,7 +79,7 @@ func (r *reader) othersWords() []hit {
