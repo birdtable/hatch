@@ -1,0 +1,13 @@
+diff --git a/internal/release/names.go b/internal/release/names.go
+index 05e36d0..d008336 100644
+--- a/internal/release/names.go
++++ b/internal/release/names.go
+@@ -49,7 +49,7 @@ func nameOK(part string, spaces bool) error {
+ 	}
+ 	base, _, _ := strings.Cut(part, ".")
+ 	// Windows drops the spaces that end a base too, so "CON .txt" is the device.
+-	if reserved[strings.ToLower(strings.TrimRight(base, " "))] {
++	if reserved[strings.ToLower(base)] {
+ 		return fmt.Errorf("%q is a reserved name on Windows", part)
+ 	}
+ 	return nil

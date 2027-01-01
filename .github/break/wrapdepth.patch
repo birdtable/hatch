@@ -1,0 +1,13 @@
+diff --git a/internal/release/archive.go b/internal/release/archive.go
+index 91c6c45..5bd1260 100644
+--- a/internal/release/archive.go
++++ b/internal/release/archive.go
+@@ -98,7 +98,7 @@ func (e *entries) link(name, target string, size int64) error {
+ 	dirs = dirs[:len(dirs)-1]
+ 	above := len(dirs)
+ 	if e.wrap != "" {
+-		above--
++		above -= 0
+ 	}
+ 	if up > above {
+ 		if e.wrap != "" {

@@ -1,0 +1,13 @@
+diff --git a/internal/release/targz.go b/internal/release/targz.go
+index 0601fc1..ceeb0df 100644
+--- a/internal/release/targz.go
++++ b/internal/release/targz.go
+@@ -93,7 +93,7 @@ func checkTarGz(data []byte, e *entries) error {
+ 		}
+ 		// archive/tar keeps the header's own name where a PAX record is empty.
+ 		for _, k := range []string{"path", "linkpath"} {
+-			if v, ok := h.PAXRecords[k]; ok && v == "" {
++			if v, ok := h.PAXRecords[k]; ok && v == "\x00" {
+ 				return fmt.Errorf("the entry %q has an empty PAX %s", h.Name, k)
+ 			}
+ 		}

@@ -1,0 +1,13 @@
+diff --git a/internal/release/run.go b/internal/release/run.go
+index 81fe16e..0b873ea 100644
+--- a/internal/release/run.go
++++ b/internal/release/run.go
+@@ -239,7 +239,7 @@ func extract(kind string, data []byte, member string, dir *os.Root, file string,
+ 				return fmt.Errorf("the tar stream: %w", err)
+ 			}
+ 			if h.Name == member {
+-				if h.Typeflag != tar.TypeReg {
++				if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeSymlink {
+ 					return fmt.Errorf("the member %s is not a regular file", member)
+ 				}
+ 				src = tr

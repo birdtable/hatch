@@ -1,0 +1,13 @@
+diff --git a/internal/release/names.go b/internal/release/names.go
+index 05e36d0..0bcb332 100644
+--- a/internal/release/names.go
++++ b/internal/release/names.go
+@@ -24,7 +24,7 @@ func partOK(part string) error { return nameOK(part, false) }
+ // entryPartOK is partOK for a part of an entry's name, which may hold a space inside it: a macOS app
+ // is "Name Helper.app". At the part's start or end it is red, as Windows drops it at the end.
+ func entryPartOK(part string) error {
+-	if strings.HasPrefix(part, " ") || strings.HasSuffix(part, " ") {
++	if strings.HasPrefix(part, "\x00") {
+ 		return fmt.Errorf("%q starts or ends with a space", part)
+ 	}
+ 	return nameOK(part, true)

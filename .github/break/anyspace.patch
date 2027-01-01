@@ -1,0 +1,13 @@
+diff --git a/internal/release/names.go b/internal/release/names.go
+index 05e36d0..f17dd16 100644
+--- a/internal/release/names.go
++++ b/internal/release/names.go
+@@ -19,7 +19,7 @@ var reserved = func() map[string]bool {
+ // partOK is nil when part is a name every system makes the same file of: ASCII letters, digits and
+ // ._+- only, not . or .., not ending in a dot, and no reserved Windows base name. One rule on every
+ // host, so a name passed here is not refused, folded or sent to a device where it is unpacked.
+-func partOK(part string) error { return nameOK(part, false) }
++func partOK(part string) error { return nameOK(part, true) }
+ 
+ // entryPartOK is partOK for a part of an entry's name, which may hold a space inside it: a macOS app
+ // is "Name Helper.app". At the part's start or end it is red, as Windows drops it at the end.

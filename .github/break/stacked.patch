@@ -1,0 +1,13 @@
+diff --git a/internal/release/targz.go b/internal/release/targz.go
+index 0601fc1..8a8d2bf 100644
+--- a/internal/release/targz.go
++++ b/internal/release/targz.go
+@@ -53,7 +53,7 @@ func oneHead(b []byte) error {
+ 		default:
+ 			return nil
+ 		}
+-		if pax > 1 || long > 1 || longLink > 1 || pax > 0 && long+longLink > 0 {
++		if pax+long+longLink > 99 {
+ 			return errors.New("it has two extended headers of one kind, or a PAX and a GNU one")
+ 		}
+ 		size, err := strconv.ParseInt(strings.Trim(string(b[124:136]), " \x00"), 8, 64)

@@ -1,0 +1,13 @@
+diff --git a/internal/release/targz.go b/internal/release/targz.go
+index 0601fc1..8521498 100644
+--- a/internal/release/targz.go
++++ b/internal/release/targz.go
+@@ -29,7 +29,7 @@ type heads struct {
+ func (h *heads) Read(p []byte) (int, error) {
+ 	n, err := h.r.Read(p)
+ 	if h.on {
+-		if len(h.buf)+n > headMax {
++		if len(h.buf)+n > headMax<<8 {
+ 			return 0, fmt.Errorf("more than %d bytes of headers stand before one entry", headMax)
+ 		}
+ 		h.buf = append(h.buf, p[:n]...)

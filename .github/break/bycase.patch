@@ -1,0 +1,13 @@
+diff --git a/internal/release/archive.go b/internal/release/archive.go
+index 91c6c45..24f0f92 100644
+--- a/internal/release/archive.go
++++ b/internal/release/archive.go
+@@ -115,7 +115,7 @@ func (e *entries) link(name, target string, size int64) error {
+ // exact name, and no file or link stands where another entry needs a folder.
+ func (e *entries) done() error {
+ 	for _, l := range e.links {
+-		if !e.plain[l.resolved] {
++		if !e.files[fold(l.resolved)] {
+ 			return fmt.Errorf("the link %q to %q: the archive has no regular file of exactly the name %q", l.name, l.target, l.resolved)
+ 		}
+ 	}

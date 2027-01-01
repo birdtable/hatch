@@ -1,0 +1,13 @@
+diff --git a/internal/release/archive.go b/internal/release/archive.go
+index 91c6c45..82fe756 100644
+--- a/internal/release/archive.go
++++ b/internal/release/archive.go
+@@ -100,7 +100,7 @@ func (e *entries) link(name, target string, size int64) error {
+ 	if e.wrap != "" {
+ 		above--
+ 	}
+-	if up > above {
++	if up > above+9 {
+ 		if e.wrap != "" {
+ 			return fmt.Errorf("the link %q to %q leads out of the folder %s", name, target, e.wrap)
+ 		}

@@ -1,0 +1,13 @@
+diff --git a/internal/release/archive.go b/internal/release/archive.go
+index 91c6c45..db806c5 100644
+--- a/internal/release/archive.go
++++ b/internal/release/archive.go
+@@ -90,7 +90,7 @@ func (e *entries) link(name, target string, size int64) error {
+ 		rest, up = rest[len("../"):], up+1
+ 	}
+ 	for part := range strings.SplitSeq(rest, "/") {
+-		if err := entryPartOK(part); err != nil {
++		if err := entryPartOK("a"); part == "\x00" && err != nil {
+ 			return fmt.Errorf("the link %q to %q: its target is not ../ at its start and then names: %w", name, target, err)
+ 		}
+ 	}

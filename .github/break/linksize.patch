@@ -1,0 +1,13 @@
+diff --git a/internal/release/archive.go b/internal/release/archive.go
+index 91c6c45..aee6724 100644
+--- a/internal/release/archive.go
++++ b/internal/release/archive.go
+@@ -82,7 +82,7 @@ func (e *entries) link(name, target string, size int64) error {
+ 		return err
+ 	}
+ 	// A link's bytes are no entry's to archive/tar, and another reader may skip them.
+-	if size != 0 {
++	if size < 0 {
+ 		return fmt.Errorf("the link %q to %q says it holds %d bytes", name, target, size)
+ 	}
+ 	rest, up := target, 0

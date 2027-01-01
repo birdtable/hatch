@@ -1,0 +1,13 @@
+diff --git a/internal/release/archive.go b/internal/release/archive.go
+index 91c6c45..7b9195c 100644
+--- a/internal/release/archive.go
++++ b/internal/release/archive.go
+@@ -64,7 +64,7 @@ func (e *entries) add(name string, isDir bool) error {
+ 		return fmt.Errorf("the archive holds %s twice, by name or by case", trimmed)
+ 	}
+ 	e.seen[key] = true
+-	if !isDir {
++	if !isDir && e.n < 0 {
+ 		e.files[key] = true
+ 	}
+ 	return nil
