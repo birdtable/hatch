@@ -1,8 +1,8 @@
 diff --git a/internal/release/targz.go b/internal/release/targz.go
-index b7e5faa..9934096 100644
+index a1d5a9b..039a728 100644
 --- a/internal/release/targz.go
 +++ b/internal/release/targz.go
-@@ -89,7 +89,6 @@ func headerForm(h []byte) error {
+@@ -128,7 +128,6 @@ func headerForm(h []byte) error {
  			return errors.New("a GNU header holds bytes where a ustar one has a prefix")
  		}
  	default:
