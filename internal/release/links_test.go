@@ -185,6 +185,16 @@ func TestASparseRecordIsRed(t *testing.T) {
 	wantRed(t, code, stderr, "has no sparse file")
 }
 
+// A name alone, with no sparse version or map: archive/tar leaves the link a/b/link, which stays in
+// the archive, while libarchive reads it as top, from where ../../x leads out.
+func TestASparseNameOnALinkIsRed(t *testing.T) {
+	t.Parallel()
+	x := meta(t, tar.TypeXHeader, record("GNU.sparse.name", "top"))
+	data := slices.Concat(tarBytes(t, file("x", "1"))[:2*block], x, tarBytes(t, sym("a/b/link", "../../x")))
+	code, _, stderr := one(t, "a.tar.gz", gz(t, data), nil)
+	wantRed(t, code, stderr, "has no sparse file")
+}
+
 func TestALinkThatSaysItHoldsBytesIsRed(t *testing.T) {
 	t.Parallel()
 	var b bytes.Buffer
