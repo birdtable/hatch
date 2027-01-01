@@ -97,6 +97,13 @@ func checkTarGz(data []byte, e *entries) error {
 				return fmt.Errorf("the entry %q has an empty PAX %s", h.Name, k)
 			}
 		}
+		// archive/tar puts GNU.sparse.name over the path and reads the data by a map, where another
+		// reader may write the path, never held here, as it stands.
+		for k := range h.PAXRecords {
+			if strings.HasPrefix(k, "GNU.sparse.") {
+				return fmt.Errorf("the entry %q has the PAX record %q: a release archive has no sparse file", h.Name, k)
+			}
+		}
 		switch h.Typeflag {
 		case tar.TypeDir:
 			if err := e.add(h.Name, true); err != nil {
