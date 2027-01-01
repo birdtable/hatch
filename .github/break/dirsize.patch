@@ -1,0 +1,13 @@
+diff --git a/internal/release/targz.go b/internal/release/targz.go
+index b7e5faa..f503b14 100644
+--- a/internal/release/targz.go
++++ b/internal/release/targz.go
+@@ -146,7 +146,7 @@ func checkTarGz(data []byte, e *entries) error {
+ 		switch h.Typeflag {
+ 		case tar.TypeDir:
+ 			// archive/tar reads no bytes for a folder, and another reader may skip its size.
+-			if h.Size != 0 {
++			if h.Size < 0 {
+ 				return fmt.Errorf("the folder %q says it holds %d bytes", h.Name, h.Size)
+ 			}
+ 			if err := e.add(h.Name, true); err != nil {

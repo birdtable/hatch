@@ -1,5 +1,5 @@
 diff --git a/internal/release/targz.go b/internal/release/targz.go
-index a4e196f..36dc0c4 100644
+index b7e5faa..c637d4b 100644
 --- a/internal/release/targz.go
 +++ b/internal/release/targz.go
 @@ -29,7 +29,7 @@ type heads struct {

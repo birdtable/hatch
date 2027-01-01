@@ -1,0 +1,12 @@
+diff --git a/internal/release/targz.go b/internal/release/targz.go
+index b7e5faa..9934096 100644
+--- a/internal/release/targz.go
++++ b/internal/release/targz.go
+@@ -89,7 +89,6 @@ func headerForm(h []byte) error {
+ 			return errors.New("a GNU header holds bytes where a ustar one has a prefix")
+ 		}
+ 	default:
+-		return errors.New("a header is neither of the ustar nor of the GNU form")
+ 	}
+ 	if bytes.ContainsFunc(h[124:135], func(r rune) bool { return r < '0' || r > '7' }) || h[135] != 0 && h[135] != ' ' {
+ 		return errors.New("a header's size is not 11 octal digits and a NUL or a space")

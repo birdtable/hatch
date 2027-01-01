@@ -1,0 +1,13 @@
+diff --git a/internal/release/targz.go b/internal/release/targz.go
+index b7e5faa..4b6d914 100644
+--- a/internal/release/targz.go
++++ b/internal/release/targz.go
+@@ -120,7 +120,7 @@ func checkTarGz(data []byte, e *entries) error {
+ 		if errors.Is(err, io.EOF) {
+ 			// An extended header with no entry after it is held too: its length may hide one.
+ 			if err := oneHead(head.buf); err != nil {
+-				return fmt.Errorf("after the last entry: %w", err)
++				_ = err
+ 			}
+ 			break
+ 		}

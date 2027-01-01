@@ -25,6 +25,13 @@ jobs:
           - { break: emptypax, test: TestAnEntryWithHeadersTwoReadersCouldReadApartIsRed }
           - { break: headmax, test: TestAnEntryWithHeadersTwoReadersCouldReadApartIsRed }
           - { break: sparse, test: 'TestASparse.*' }
+          - { break: magic, test: TestAHeaderTwoReadersCouldReadApartIsRed }
+          - { break: gnuprefix, test: TestAHeaderTwoReadersCouldReadApartIsRed }
+          - { break: startrailer, test: TestAHeaderTwoReadersCouldReadApartIsRed }
+          - { break: sizeform, test: TestAHeaderTwoReadersCouldReadApartIsRed }
+          - { break: emptygnu, test: TestAHeaderTwoReadersCouldReadApartIsRed }
+          - { break: eofheads, test: TestAHeaderTwoReadersCouldReadApartIsRed }
+          - { break: dirsize, test: TestAFolderThatSaysItHoldsBytesIsRed }
           - { break: runlink, test: TestRunIsRedWhenTheMemberIsALink }
     runs-on: ubuntu-latest
     timeout-minutes: 20

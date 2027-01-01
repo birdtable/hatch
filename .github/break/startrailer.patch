@@ -1,0 +1,13 @@
+diff --git a/internal/release/targz.go b/internal/release/targz.go
+index b7e5faa..0771b7a 100644
+--- a/internal/release/targz.go
++++ b/internal/release/targz.go
+@@ -81,7 +81,7 @@ func oneHead(b []byte) error {
+ func headerForm(h []byte) error {
+ 	switch string(h[257:265]) {
+ 	case "ustar\x0000":
+-		if string(h[508:512]) == "tar\x00" {
++		if string(h[508:512]) == "none" {
+ 			return errors.New("a header is of star's form")
+ 		}
+ 	case "ustar  \x00":

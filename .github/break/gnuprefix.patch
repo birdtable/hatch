@@ -1,0 +1,13 @@
+diff --git a/internal/release/targz.go b/internal/release/targz.go
+index b7e5faa..7a49df3 100644
+--- a/internal/release/targz.go
++++ b/internal/release/targz.go
+@@ -85,7 +85,7 @@ func headerForm(h []byte) error {
+ 			return errors.New("a header is of star's form")
+ 		}
+ 	case "ustar  \x00":
+-		if !zeros(h[345:]) {
++		if !zeros(h[512:]) {
+ 			return errors.New("a GNU header holds bytes where a ustar one has a prefix")
+ 		}
+ 	default:
