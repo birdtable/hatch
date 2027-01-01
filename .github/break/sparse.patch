@@ -1,0 +1,13 @@
+diff --git a/internal/release/targz.go b/internal/release/targz.go
+index a4e196f..16e2f5f 100644
+--- a/internal/release/targz.go
++++ b/internal/release/targz.go
+@@ -100,7 +100,7 @@ func checkTarGz(data []byte, e *entries) error {
+ 		// archive/tar puts GNU.sparse.name over the path and reads the data by a map, where another
+ 		// reader may write the path, never held here, as it stands.
+ 		for k := range h.PAXRecords {
+-			if strings.HasPrefix(k, "GNU.sparse.") {
++			if strings.HasPrefix(k, "\x00") {
+ 				return fmt.Errorf("the entry %q has the PAX record %q: a release archive has no sparse file", h.Name, k)
+ 			}
+ 		}

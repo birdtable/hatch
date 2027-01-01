@@ -1,5 +1,5 @@
 diff --git a/internal/release/targz.go b/internal/release/targz.go
-index 0601fc1..8a8d2bf 100644
+index a4e196f..d20121d 100644
 --- a/internal/release/targz.go
 +++ b/internal/release/targz.go
 @@ -53,7 +53,7 @@ func oneHead(b []byte) error {
