@@ -37,13 +37,19 @@ func (h *heads) Read(p []byte) (int, error) {
 	return n, err //nolint:wrapcheck // archive/tar reads io.EOF
 }
 
-// oneHead holds the extended headers before one entry to one PAX header, or one GNU long name and
-// one long link. archive/tar keeps the last PAX header alone and puts a GNU name over a PAX one,
-// where another reader may not, and would see another name or target than the one held here.
+// oneHead holds the header blocks of one entry, the extended ones and the last, to one form, and
+// the extended ones to one PAX header, or one GNU long name and one long link. archive/tar keeps the
+// last PAX header alone, puts a GNU name over a PAX one, and keeps the header's own name where a GNU
+// one is empty; another reader may not, and would see another name, target or length than the one
+// held here.
 func oneHead(b []byte) error {
 	var pax, long, longLink int
-	for b = b[len(b)%block:]; len(b) >= block; {
-		switch b[156] {
+	for b = b[len(b)%block:]; len(b) >= block && !zeros(b[:block]); {
+		if err := headerForm(b[:block]); err != nil {
+			return err
+		}
+		typ := b[156]
+		switch typ {
 		case tar.TypeXHeader:
 			pax++
 		case tar.TypeGNULongName:
@@ -56,14 +62,43 @@ func oneHead(b []byte) error {
 		if pax > 1 || long > 1 || longLink > 1 || pax > 0 && long+longLink > 0 {
 			return errors.New("it has two extended headers of one kind, or a PAX and a GNU one")
 		}
-		size, err := strconv.ParseInt(strings.Trim(string(b[124:136]), " \x00"), 8, 64)
-		if err != nil || size < 0 || size > int64(len(b)-block) {
-			return errors.New("an extended header's size is not one this check reads")
+		size, err := strconv.ParseInt(string(b[124:135]), 8, 64)
+		if err != nil || size > int64(len(b)-block) {
+			return errors.New("an extended header's size runs past it")
+		}
+		if typ != tar.TypeXHeader && (size == 0 || b[block] == 0) {
+			return errors.New("it has an empty GNU long name or long link")
 		}
 		b = b[block+(int(size)+block-1)/block*block:]
 	}
 	return nil
 }
+
+// headerForm holds one header block to what every reader takes one way: the ustar magic without
+// star's trailer, or GNU's with nothing where ustar has its prefix, and a size of 11 octal digits.
+// archive/tar reads a GNU header's bytes there as a prefix when they are no time, drops the prefix
+// under another magic, and skips NULs before a size.
+func headerForm(h []byte) error {
+	switch string(h[257:265]) {
+	case "ustar\x0000":
+		if string(h[508:512]) == "tar\x00" {
+			return errors.New("a header is of star's form")
+		}
+	case "ustar  \x00":
+		if !zeros(h[345:]) {
+			return errors.New("a GNU header holds bytes where a ustar one has a prefix")
+		}
+	default:
+		return errors.New("a header is neither of the ustar nor of the GNU form")
+	}
+	if bytes.ContainsFunc(h[124:135], func(r rune) bool { return r < '0' || r > '7' }) || h[135] != 0 && h[135] != ' ' {
+		return errors.New("a header's size is not 11 octal digits and a NUL or a space")
+	}
+	return nil
+}
+
+// zeros is whether b holds zero bytes alone.
+func zeros(b []byte) bool { return !bytes.ContainsFunc(b, func(r rune) bool { return r != 0 }) }
 
 // checkTarGz holds a .tar.gz to the entry rules as any unpacker reads it: one gzip member and no
 // byte after it, only regular files, folders and symbolic links to a
@@ -83,6 +118,10 @@ func checkTarGz(data []byte, e *entries) error {
 		h, err := tr.Next()
 		head.on = false
 		if errors.Is(err, io.EOF) {
+			// An extended header with no entry after it is held too: its length may hide one.
+			if err := oneHead(head.buf); err != nil {
+				return fmt.Errorf("after the last entry: %w", err)
+			}
 			break
 		}
 		if err != nil {
@@ -106,6 +145,10 @@ func checkTarGz(data []byte, e *entries) error {
 		}
 		switch h.Typeflag {
 		case tar.TypeDir:
+			// archive/tar reads no bytes for a folder, and another reader may skip its size.
+			if h.Size != 0 {
+				return fmt.Errorf("the folder %q says it holds %d bytes", h.Name, h.Size)
+			}
 			if err := e.add(h.Name, true); err != nil {
 				return err
 			}

@@ -103,13 +103,80 @@ func meta(t *testing.T, typ byte, data string) []byte {
 	t.Helper()
 	b := slices.Clone(tarBytes(t, file("m", data))[:2*block])
 	b[156] = typ
+	checksum(b)
+	return b
+}
+
+// checksum writes the header block's own sum into it.
+func checksum(b []byte) {
 	copy(b[148:156], "        ")
 	sum := 0
 	for _, c := range b[:block] {
 		sum += int(c)
 	}
 	copy(b[148:156], fmt.Sprintf("%06o\x00 ", sum))
+}
+
+// patched is the entry as Go writes it, with its header's bytes at each offset given replaced.
+func patched(t *testing.T, e ent, at map[int]string) []byte {
+	t.Helper()
+	all := tarBytes(t, e)
+	b := slices.Clone(all[:len(all)-2*block]) // without the end blocks
+	for off, s := range at {
+		copy(b[off:], s)
+	}
+	checksum(b)
 	return b
+}
+
+// Each is an archive another reader takes another way, by the bytes of a header block.
+func TestAHeaderTwoReadersCouldReadApartIsRed(t *testing.T) {
+	t.Parallel()
+	const gnu, nuls = "ustar  \x00", "\x00\x00\x0000001000\x00"
+	x := patched(t, file("x", "1"), nil)
+	hidden := string(patched(t, sym("hidden", "/etc/passwd"), nil))
+	long := meta(t, tar.TypeGNULongName, hidden)
+	copy(long[124:136], nuls)
+	checksum(long[:block])
+	pax := meta(t, tar.TypeXHeader, record("comment", "a"))
+	copy(pax[124:136], "\x00\x0000000015\x00\x00")
+	checksum(pax[:block])
+	link := patched(t, sym("l", "x"), nil)
+	for _, tc := range []struct {
+		name  string
+		parts [][]byte
+		has   string
+	}{
+		{"a GNU prefix", [][]byte{x, patched(t, sym("l", "../../x"), map[int]string{257: gnu, 345: "a/b"}), patched(t, file("l/f", "1"), nil)}, "where a ustar one has a prefix"},
+		{"a size after NULs", [][]byte{patched(t, file("a", hidden), map[int]string{124: nuls})}, "11 octal digits"},
+		{"an extended size after NULs", [][]byte{x, pax, link}, "11 octal digits"},
+		{"a long name after the last entry", [][]byte{x, long}, "after the last entry"},
+		{"another magic", [][]byte{patched(t, file("ok", "1"), map[int]string{257: "ustar 00", 345: "../.."})}, "neither of the ustar"},
+		{"star's trailer", [][]byte{patched(t, file("ok", "1"), map[int]string{508: "tar\x00"})}, "star's form"},
+		{"an empty long link", [][]byte{x, meta(t, tar.TypeGNULongLink, "\x00"), link}, "empty GNU long name or long link"},
+		{"an empty long name", [][]byte{meta(t, tar.TypeGNULongName, "\x00"), x}, "empty GNU long name or long link"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			data := slices.Concat(append(tc.parts, make([]byte, 2*block))...)
+			code, _, stderr := one(t, "a.tar.gz", gz(t, data), nil)
+			wantRed(t, code, stderr, tc.has)
+		})
+	}
+}
+
+func TestAFolderThatSaysItHoldsBytesIsRed(t *testing.T) {
+	t.Parallel()
+	var b bytes.Buffer
+	tw := tar.NewWriter(&b)
+	if err := tw.WriteHeader(&tar.Header{Name: "d/", Typeflag: tar.TypeDir, Size: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	code, _, stderr := one(t, "a.tar.gz", gz(t, b.Bytes()), nil)
+	wantRed(t, code, stderr, "says it holds 5 bytes")
 }
 
 // Each of these stands before a link that reads as one to a, while another reader may take another
