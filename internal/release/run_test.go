@@ -318,3 +318,12 @@ func TestRunUsage(t *testing.T) {
 		}
 	}
 }
+
+//nolint:paralleltest // ownTemp sets the environment
+func TestRunIsRedWhenTheMemberIsALink(t *testing.T) {
+	ownTemp(t)
+	name := hostName(".tar.gz")
+	data := tgz(t, file("real", string(testBinary())), sym(toolName(), "real"))
+	code, _, stderr := one(t, name, data, nil, "--run", name+"="+toolName(), "--run-timeout", "30s")
+	wantRed(t, code, stderr, "is not a regular file")
+}

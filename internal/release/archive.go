@@ -25,13 +25,15 @@ type entries struct {
 	lim   limits
 	wrap  string          // "<folder>/" under --wrapped, else ""
 	seen  map[string]bool // every name met, folded
-	files map[string]bool // the names of regular files, folded
+	files map[string]bool // the names of regular files and links, folded
+	plain map[string]bool // the names of regular files as written: what a link may name
+	links []link          // judged once every entry is read, as a target may follow its link
 	n     int
 	read  int64
 }
 
 func newEntries(lim limits, wrap string) *entries {
-	return &entries{lim: lim, wrap: wrap, seen: map[string]bool{}, files: map[string]bool{}}
+	return &entries{lim: lim, wrap: wrap, seen: map[string]bool{}, files: map[string]bool{}, plain: map[string]bool{}}
 }
 
 // add holds one entry's name, and its kind, to the rules: a safe name, met once by fold, under the
@@ -68,8 +70,55 @@ func (e *entries) add(name string, isDir bool) error {
 	return nil
 }
 
-// done holds the entries as a whole: no file stands where another entry needs a folder.
+// link is one symbolic link: its name, its target as written, and the entry name that target is.
+type link struct{ name, target, resolved string }
+
+// link holds a symbolic link's name as a file's, and its target to one form: ../ any number of times
+// at its start, then parts each entryPartOK. Nothing is cleaned first, as a/../b is another file
+// where a is a link. The ../ are no more than the folders above the link, the wrap folder not one of
+// them, so no step leaves the archive, or its folder.
+func (e *entries) link(name, target string, size int64) error {
+	if err := e.add(name, false); err != nil {
+		return err
+	}
+	// A link's bytes are no entry's to archive/tar, and another reader may skip them.
+	if size != 0 {
+		return fmt.Errorf("the link %q to %q says it holds %d bytes", name, target, size)
+	}
+	rest, up := target, 0
+	for strings.HasPrefix(rest, "../") {
+		rest, up = rest[len("../"):], up+1
+	}
+	for part := range strings.SplitSeq(rest, "/") {
+		if err := entryPartOK(part); err != nil {
+			return fmt.Errorf("the link %q to %q: its target is not ../ at its start and then names: %w", name, target, err)
+		}
+	}
+	dirs := strings.Split(name, "/")
+	dirs = dirs[:len(dirs)-1]
+	above := len(dirs)
+	if e.wrap != "" {
+		above--
+	}
+	if up > above {
+		if e.wrap != "" {
+			return fmt.Errorf("the link %q to %q leads out of the folder %s", name, target, e.wrap)
+		}
+		return fmt.Errorf("the link %q to %q leads out of the archive", name, target)
+	}
+	resolved := strings.Join(append(dirs[:len(dirs)-up], rest), "/")
+	e.links = append(e.links, link{name, target, resolved})
+	return nil
+}
+
+// done holds the entries as a whole: every link's target is a regular file of the archive, by its
+// exact name, and no file or link stands where another entry needs a folder.
 func (e *entries) done() error {
+	for _, l := range e.links {
+		if !e.plain[l.resolved] {
+			return fmt.Errorf("the link %q to %q: the archive has no regular file of exactly the name %q", l.name, l.target, l.resolved)
+		}
+	}
 	for key := range e.seen {
 		for parent := key; ; {
 			i := strings.LastIndexByte(parent, '/')
