@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"strconv"
+	"strings"
 )
 
 const (
@@ -169,6 +171,11 @@ func checkTarGz(data []byte, e *entries) error {
 		}
 		if err := oneHead(head.buf); err != nil {
 			return fmt.Errorf("the entry %q: %w", h.Name, err)
+		}
+		// macOS tar takes such an entry, of any kind, for metadata of the one after it: it does not
+		// unpack it, and a link's target stays set for the next.
+		if strings.HasPrefix(path.Base(h.Name), "._") {
+			return fmt.Errorf("the entry %q starts its name with ._, which macOS tar reads as metadata of the next entry", h.Name)
 		}
 		switch h.Typeflag {
 		case tar.TypeDir:

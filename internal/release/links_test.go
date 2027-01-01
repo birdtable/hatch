@@ -206,6 +206,22 @@ func TestAPAXHeaderOfTheKeysThatMayStandPasses(t *testing.T) {
 	}
 }
 
+// macOS tar lists the first of these as x and l -> ../../x: the link ._l gives its target to the file l.
+func TestAMacMetadataNameInATarIsRed(t *testing.T) {
+	t.Parallel()
+	for name, ents := range map[string][]ent{
+		"a link":   {file("x", "1"), sym("a/b/._l", "../../x"), file("l", "12")},
+		"a file":   {file("._x", "123"), file("x", "1")},
+		"a folder": {dir("._d/"), file("x", "1")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			code, _, stderr := one(t, "a.tar.gz", tgz(t, ents...), nil)
+			wantRed(t, code, stderr, "reads as metadata")
+		})
+	}
+}
+
 func TestAFolderThatSaysItHoldsBytesIsRed(t *testing.T) {
 	t.Parallel()
 	var b bytes.Buffer
