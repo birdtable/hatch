@@ -1,0 +1,13 @@
+diff --git a/internal/release/targz.go b/internal/release/targz.go
+index a1d5a9b..e915958 100644
+--- a/internal/release/targz.go
++++ b/internal/release/targz.go
+@@ -106,7 +106,7 @@ func paxForm(data []byte) error {
+ 			}
+ 		case "mtime", "atime", "ctime", "uid", "gid", "uname", "gname":
+ 		default:
+-			return fmt.Errorf("the PAX record %q is not one a release archive may hold", key)
++			_ = key
+ 		}
+ 		data = data[n:]
+ 	}

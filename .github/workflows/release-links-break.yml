@@ -22,16 +22,19 @@ jobs:
           - { break: bycase, test: TestALinkOrASpaceThatIsRed }
           - { break: beneath, test: TestALinkOrASpaceThatIsRed }
           - { break: stacked, test: TestAnEntryWithHeadersTwoReadersCouldReadApartIsRed }
-          - { break: emptypax, test: TestAnEntryWithHeadersTwoReadersCouldReadApartIsRed }
           - { break: headmax, test: TestAnEntryWithHeadersTwoReadersCouldReadApartIsRed }
-          - { break: sparse, test: 'TestASparse.*' }
           - { break: magic, test: TestAHeaderTwoReadersCouldReadApartIsRed }
           - { break: gnuprefix, test: TestAHeaderTwoReadersCouldReadApartIsRed }
           - { break: startrailer, test: TestAHeaderTwoReadersCouldReadApartIsRed }
           - { break: sizeform, test: TestAHeaderTwoReadersCouldReadApartIsRed }
           - { break: emptygnu, test: TestAHeaderTwoReadersCouldReadApartIsRed }
-          - { break: eofheads, test: TestAHeaderTwoReadersCouldReadApartIsRed }
           - { break: dirsize, test: TestAFolderThatSaysItHoldsBytesIsRed }
+          - { break: emptypax, test: TestAnEntryWithHeadersTwoReadersCouldReadApartIsRed }
+          - { break: paxkeys, test: 'TestASparse.*|TestAHeaderTwoReadersCouldReadApartIsRed' }
+          - { break: paxzero, test: TestAHeaderTwoReadersCouldReadApartIsRed }
+          - { break: paxsign, test: TestAHeaderTwoReadersCouldReadApartIsRed }
+          - { break: paxbig, test: TestAHeaderTwoReadersCouldReadApartIsRed }
+          - { break: eofheads, test: 'TestAStreamCut.*|TestAHeaderTwoReadersCouldReadApartIsRed' }
           - { break: runlink, test: TestRunIsRedWhenTheMemberIsALink }
     runs-on: ubuntu-latest
     timeout-minutes: 20

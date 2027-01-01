@@ -1,13 +1,13 @@
 diff --git a/internal/release/targz.go b/internal/release/targz.go
-index b7e5faa..f6b0f03 100644
+index a1d5a9b..593a7a2 100644
 --- a/internal/release/targz.go
 +++ b/internal/release/targz.go
-@@ -66,7 +66,7 @@ func oneHead(b []byte) error {
- 		if err != nil || size > int64(len(b)-block) {
- 			return errors.New("an extended header's size runs past it")
+@@ -80,7 +80,7 @@ func extended(b []byte) ([]byte, error) {
+ 		if err := paxForm(b[block : block+int(size)]); err != nil {
+ 			return nil, err
  		}
--		if typ != tar.TypeXHeader && (size == 0 || b[block] == 0) {
-+		if typ != tar.TypeXHeader && size < 0 {
- 			return errors.New("it has an empty GNU long name or long link")
- 		}
- 		b = b[block+(int(size)+block-1)/block*block:]
+-	} else if size == 0 || b[block] == 0 {
++	} else if size < 0 {
+ 		return nil, errors.New("it has an empty GNU long name or long link")
+ 	}
+ 	return b[block+(int(size)+block-1)/block*block:], nil
