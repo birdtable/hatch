@@ -24,7 +24,7 @@ jobs:
           - { break: stacked, test: TestAnEntryWithHeadersTwoReadersCouldReadApartIsRed }
           - { break: emptypax, test: TestAnEntryWithHeadersTwoReadersCouldReadApartIsRed }
           - { break: headmax, test: TestAnEntryWithHeadersTwoReadersCouldReadApartIsRed }
-          - { break: sparse, test: TestASparseRecordIsRed }
+          - { break: sparse, test: 'TestASparse.*' }
           - { break: runlink, test: TestRunIsRedWhenTheMemberIsALink }
     runs-on: ubuntu-latest
     timeout-minutes: 20
