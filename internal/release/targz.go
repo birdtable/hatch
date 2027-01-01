@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"strconv"
-	"strings"
 )
 
 const (
@@ -62,14 +61,54 @@ func oneHead(b []byte) error {
 		if pax > 1 || long > 1 || longLink > 1 || pax > 0 && long+longLink > 0 {
 			return errors.New("it has two extended headers of one kind, or a PAX and a GNU one")
 		}
-		size, err := strconv.ParseInt(string(b[124:135]), 8, 64)
-		if err != nil || size > int64(len(b)-block) {
-			return errors.New("an extended header's size runs past it")
+		next, err := extended(b)
+		if err != nil {
+			return err
 		}
-		if typ != tar.TypeXHeader && (size == 0 || b[block] == 0) {
-			return errors.New("it has an empty GNU long name or long link")
+		b = next
+	}
+	return nil
+}
+
+// extended holds the data of the extended header b starts with, and returns what follows it.
+func extended(b []byte) ([]byte, error) {
+	size, err := strconv.ParseInt(string(b[124:135]), 8, 64)
+	if err != nil || size > int64(len(b)-block) {
+		return nil, errors.New("an extended header's size runs past it")
+	}
+	if b[156] == tar.TypeXHeader {
+		if err := paxForm(b[block : block+int(size)]); err != nil {
+			return nil, err
 		}
-		b = b[block+(int(size)+block-1)/block*block:]
+	} else if size == 0 || b[block] == 0 {
+		return nil, errors.New("it has an empty GNU long name or long link")
+	}
+	return b[block+(int(size)+block-1)/block*block:], nil
+}
+
+// paxForm holds a PAX header's records to a list, as another reader takes more keys than
+// archive/tar does, and some of them move the next header or rename the entry. A length is digits
+// alone with no zero at its start and under a million: libarchive drops a record of another, and
+// every one after it. size is not on the list: 11 octal digits hold more than an entry may.
+func paxForm(data []byte) error {
+	for len(data) > 0 {
+		length, _, _ := bytes.Cut(data, []byte(" "))
+		n, err := strconv.Atoi(string(length))
+		if err != nil || length[0] < '1' || length[0] > '9' || n > 999_999 || n <= len(length)+1 || n > len(data) {
+			return errors.New("a PAX record's length is not a plain number under a million")
+		}
+		key, value, _ := bytes.Cut(data[len(length)+1:n-1], []byte("="))
+		switch string(key) {
+		case "path", "linkpath":
+			// archive/tar keeps the header's own name where one of these is empty.
+			if len(value) == 0 {
+				return fmt.Errorf("it has an empty PAX %s", key)
+			}
+		case "mtime", "atime", "ctime", "uid", "gid", "uname", "gname":
+		default:
+			return fmt.Errorf("the PAX record %q is not one a release archive may hold", key)
+		}
+		data = data[n:]
 	}
 	return nil
 }
@@ -118,9 +157,10 @@ func checkTarGz(data []byte, e *entries) error {
 		h, err := tr.Next()
 		head.on = false
 		if errors.Is(err, io.EOF) {
-			// An extended header with no entry after it is held too: its length may hide one.
-			if err := oneHead(head.buf); err != nil {
-				return fmt.Errorf("after the last entry: %w", err)
+			// No entry follows, so no header belongs here: a stream cut off inside an extended one
+			// ends as a whole one does.
+			if !zeros(head.buf) {
+				return errors.New("after the last entry: bytes that are no entry's stand before the end")
 			}
 			break
 		}
@@ -129,19 +169,6 @@ func checkTarGz(data []byte, e *entries) error {
 		}
 		if err := oneHead(head.buf); err != nil {
 			return fmt.Errorf("the entry %q: %w", h.Name, err)
-		}
-		// archive/tar keeps the header's own name where a PAX record is empty.
-		for _, k := range []string{"path", "linkpath"} {
-			if v, ok := h.PAXRecords[k]; ok && v == "" {
-				return fmt.Errorf("the entry %q has an empty PAX %s", h.Name, k)
-			}
-		}
-		// archive/tar puts GNU.sparse.name over the path and reads the data by a map, where another
-		// reader may write the path, never held here, as it stands.
-		for k := range h.PAXRecords {
-			if strings.HasPrefix(k, "GNU.sparse.") {
-				return fmt.Errorf("the entry %q has the PAX record %q: a release archive has no sparse file", h.Name, k)
-			}
 		}
 		switch h.Typeflag {
 		case tar.TypeDir:
