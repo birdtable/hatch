@@ -142,6 +142,9 @@ func TestAHeaderTwoReadersCouldReadApartIsRed(t *testing.T) {
 	copy(pax[124:136], "\x00\x0000000015\x00\x00")
 	checksum(pax[:block])
 	link := patched(t, sym("l", "x"), nil)
+	inA := patched(t, file("a", hidden), nil) // its data is a link's header
+	paxOf := func(records string) []byte { return meta(t, tar.TypeXHeader, records) }
+	key := func(k string) string { return "the PAX record " + strconv.Quote(k) }
 	for _, tc := range []struct {
 		name  string
 		parts [][]byte
@@ -154,6 +157,15 @@ func TestAHeaderTwoReadersCouldReadApartIsRed(t *testing.T) {
 		{"another magic", [][]byte{patched(t, file("ok", "1"), map[int]string{257: "ustar 00", 345: "../.."})}, "neither of the ustar"},
 		{"star's trailer", [][]byte{patched(t, file("ok", "1"), map[int]string{508: "tar\x00"})}, "star's form"},
 		{"an empty long link", [][]byte{x, meta(t, tar.TypeGNULongLink, "\x00"), link}, "empty GNU long name or long link"},
+		{"an empty PAX size", [][]byte{paxOf(record("size", "")), inA}, key("size")},
+		{"a signed PAX size", [][]byte{paxOf(record("size", "+512")), inA}, key("size")},
+		{"a right PAX size", [][]byte{paxOf(record("size", "1")), x}, key("size")},
+		{"a charset", [][]byte{paxOf(record("hdrcharset", "BINARY")), x}, key("hdrcharset")},
+		{"a key nobody knows", [][]byte{paxOf(record("who", "a")), x}, key("who")},
+		{"a real size", [][]byte{paxOf(record("SCHILY.realsize", "3")), patched(t, file("a", "123456789"), nil)}, key("SCHILY.realsize")},
+		{"a signed record length", [][]byte{paxOf("+14 path=good\n"), patched(t, file("../../evil", "1"), nil)}, "record's length"},
+		{"a record length after a zero", [][]byte{paxOf("012 path=ok\n"), x}, "record's length"},
+		{"a record of a million bytes", [][]byte{paxOf(record("mtime", strings.Repeat("1", 1_000_000))), x}, "record's length"},
 		{"an empty long name", [][]byte{meta(t, tar.TypeGNULongName, "\x00"), x}, "empty GNU long name or long link"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -162,6 +174,34 @@ func TestAHeaderTwoReadersCouldReadApartIsRed(t *testing.T) {
 			code, _, stderr := one(t, "a.tar.gz", gz(t, data), nil)
 			wantRed(t, code, stderr, tc.has)
 		})
+	}
+}
+
+// The stream ends inside the padding of a long link whose size archive/tar reads past its NULs:
+// it answers as at a whole end, and another reader lists the header the link's data starts with.
+func TestAStreamCutInAnExtendedHeaderIsRed(t *testing.T) {
+	t.Parallel()
+	x := patched(t, file("x", strings.Repeat("a", block)), nil)
+	long := meta(t, tar.TypeGNULongLink, string(patched(t, file("../../evil", ""), nil))+strings.Repeat("a", 300))
+	copy(long[124:136], "\x00\x00\x0000001454\x00")
+	checksum(long[:block])
+	code, _, stderr := one(t, "a.tar.gz", gz(t, append(x, long[:block+812]...)), nil)
+	wantRed(t, code, stderr, "after the last entry")
+}
+
+func TestAPAXHeaderOfTheKeysThatMayStandPasses(t *testing.T) {
+	t.Parallel()
+	var records string
+	for _, kv := range [][2]string{
+		{"path", "a"}, {"linkpath", "b"}, {"mtime", "1"}, {"atime", "1"}, {"ctime", "1"},
+		{"uid", "1"}, {"gid", "1"}, {"uname", "u"}, {"gname", "g"},
+	} {
+		records += record(kv[0], kv[1])
+	}
+	data := slices.Concat(tarBytes(t, file("b", "1"))[:2*block], meta(t, tar.TypeXHeader, records), tarBytes(t, sym("l", "x")))
+	code, _, stderr := one(t, "a.tar.gz", gz(t, data), nil)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
 	}
 }
 
@@ -186,7 +226,7 @@ func TestAnEntryWithHeadersTwoReadersCouldReadApartIsRed(t *testing.T) {
 	whole := tarBytes(t, file("a", "1"), sym("l", "a"))
 	first, rest := whole[:2*block], whole[2*block:]
 	out := meta(t, tar.TypeXHeader, "17 linkpath=/etc\n")
-	other := meta(t, tar.TypeXHeader, "13 comment=a\n")
+	other := meta(t, tar.TypeXHeader, "11 mtime=1\n")
 	long := meta(t, tar.TypeGNULongLink, "a\x00")
 	for _, tc := range []struct {
 		name  string
@@ -249,7 +289,7 @@ func TestASparseRecordIsRed(t *testing.T) {
 		record("GNU.sparse.numblocks", "1")+record("GNU.sparse.map", "0,1")+record("GNU.sparse.size", "1"))
 	data := append(x, tarBytes(t, file("m", "1"))...)
 	code, _, stderr := one(t, "a.tar.gz", gz(t, data), nil)
-	wantRed(t, code, stderr, "has no sparse file")
+	wantRed(t, code, stderr, "the PAX record \"GNU.sparse.")
 }
 
 // A name alone, with no sparse version or map: archive/tar leaves the link a/b/link, which stays in
@@ -259,7 +299,7 @@ func TestASparseNameOnALinkIsRed(t *testing.T) {
 	x := meta(t, tar.TypeXHeader, record("GNU.sparse.name", "top"))
 	data := slices.Concat(tarBytes(t, file("x", "1"))[:2*block], x, tarBytes(t, sym("a/b/link", "../../x")))
 	code, _, stderr := one(t, "a.tar.gz", gz(t, data), nil)
-	wantRed(t, code, stderr, "has no sparse file")
+	wantRed(t, code, stderr, "the PAX record \"GNU.sparse.")
 }
 
 func TestALinkThatSaysItHoldsBytesIsRed(t *testing.T) {
