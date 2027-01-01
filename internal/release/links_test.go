@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -138,14 +139,50 @@ func TestAnEntryWithHeadersTwoReadersCouldReadApartIsRed(t *testing.T) {
 			wantRed(t, code, stderr, tc.has)
 		})
 	}
-	t.Run("a long name and a long link pass", func(t *testing.T) {
-		t.Parallel()
-		name := strings.Repeat("n", 150)
-		code, _, stderr := one(t, "a.tar.gz", tgz(t, file(name, "1"), sym(name+"l", name)), nil)
-		if code != 0 {
-			t.Fatalf("exit %d: %s", code, stderr)
-		}
-	})
+	// What the two writers make: one PAX header, or one GNU long name and one long link.
+	for _, format := range []tar.Format{tar.FormatPAX, tar.FormatGNU} {
+		t.Run("a long name and a long link pass, "+format.String(), func(t *testing.T) {
+			t.Parallel()
+			name := strings.Repeat("n", 150)
+			var b bytes.Buffer
+			tw := tar.NewWriter(&b)
+			for _, h := range []*tar.Header{
+				{Name: name, Typeflag: tar.TypeReg, Format: format},
+				{Name: name + "l", Typeflag: tar.TypeSymlink, Linkname: name, Format: format},
+			} {
+				if err := tw.WriteHeader(h); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := tw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			code, _, stderr := one(t, "a.tar.gz", gz(t, b.Bytes()), nil)
+			if code != 0 {
+				t.Fatalf("exit %d: %s", code, stderr)
+			}
+		})
+	}
+}
+
+// record is one PAX record: its own length in decimal, a space, key=value and a newline.
+func record(key, value string) string {
+	rest := " " + key + "=" + value + "\n"
+	n := len(rest)
+	for n != len(rest)+len(strconv.Itoa(n)) {
+		n = len(rest) + len(strconv.Itoa(n))
+	}
+	return strconv.Itoa(n) + rest
+}
+
+// archive/tar reads this entry as the file a; a reader that knows no sparse file writes ../../x.
+func TestASparseRecordIsRed(t *testing.T) {
+	t.Parallel()
+	x := meta(t, tar.TypeXHeader, record("path", "../../x")+record("GNU.sparse.name", "a")+
+		record("GNU.sparse.numblocks", "1")+record("GNU.sparse.map", "0,1")+record("GNU.sparse.size", "1"))
+	data := append(x, tarBytes(t, file("m", "1"))...)
+	code, _, stderr := one(t, "a.tar.gz", gz(t, data), nil)
+	wantRed(t, code, stderr, "has no sparse file")
 }
 
 func TestALinkThatSaysItHoldsBytesIsRed(t *testing.T) {
