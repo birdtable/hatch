@@ -49,8 +49,9 @@ artifact is read once from the file opened, never through a link, and held to it
 .tar.gz or .zip is then read entry by entry:
   - every name, of an artifact and of each part of an entry, is ASCII letters, digits and ._+-
     only, not . or .., not ending in a dot, and no reserved Windows name (CON, NUL, COM1, ...);
-    no two are the same in any case
-  - entries are regular files and folders only, each at most 256 MiB and all at most 256 MiB as
+    no two are the same in any case; a part of an entry may hold a space, not at its start or end
+  - entries are regular files and folders, and in a .tar.gz symbolic links whose target, ../ at
+    its start alone, is a regular file of the archive (of its folder, under --wrapped); each at most 256 MiB and all at most 256 MiB as
     read, and at most 100000 of them
   - a .tar.gz is one gzip member with nothing after it, and only zero bytes after tar's end
   - a .zip's local records tile it from its first byte to its central directory and agree with it,

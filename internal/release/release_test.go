@@ -34,8 +34,9 @@ func tarBytes(t *testing.T, ents ...ent) []byte {
 	tw := tar.NewWriter(&b)
 	for _, e := range ents {
 		h := &tar.Header{Name: e.name, Typeflag: e.typ, Mode: 0o644, Size: int64(len(e.body))}
-		if e.typ == tar.TypeSymlink {
-			h.Linkname, h.Size = "elsewhere", 0
+		body := e.body
+		if e.typ == tar.TypeSymlink || e.typ == tar.TypeLink {
+			h.Linkname, h.Size, body = e.body, 0, "" // a link's body is its target
 		}
 		if e.typ == tar.TypeDir {
 			h.Mode = 0o755
@@ -43,7 +44,7 @@ func tarBytes(t *testing.T, ents ...ent) []byte {
 		if err := tw.WriteHeader(h); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := io.WriteString(tw, e.body); err != nil {
+		if _, err := io.WriteString(tw, body); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -326,7 +327,7 @@ func TestEntries(t *testing.T) {
 	}{
 		{"climbs out", []ent{file("a/../../x", "1")}, `".."`},
 		{"absolute", []ent{file("/etc/x", "1")}, "an empty name"},
-		{"link", []ent{{name: "l", typ: tar.TypeSymlink}}, "not a regular file or a folder"},
+		{"hard link", []ent{file("a", "1"), {name: "l", typ: tar.TypeLink, body: "a"}}, "not a regular file, a folder or a symbolic link"},
 		{"duplicate", []ent{file("a", "1"), file("a", "2")}, "holds a twice"},
 		{"case-fold duplicate", []ent{file("README", "1"), file("readme", "2")}, "holds readme twice"},
 		{"file and a folder beneath it", []ent{file("a", "1"), file("a/b", "2")}, "holds a as a file"},

@@ -1,0 +1,179 @@
+package release
+
+import (
+	"archive/tar"
+	"bytes"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func sym(name, target string) ent { return ent{name: name, typ: tar.TypeSymlink, body: target} }
+
+// An app beside links into it, one of them before its target, with spaces in the names.
+func TestALinkToAFileOfTheArchiveAndASpaceInANamePass(t *testing.T) {
+	t.Parallel()
+	ents := []ent{
+		dir("app/"), sym("app/tool", "Big App.app/Contents/MacOS/tool"),
+		dir("app/Big App.app/"), file("app/Big App.app/Contents/MacOS/tool", "1"),
+		file("app/Big App.app/Contents/Helpers/Big Database.app/db", "2"),
+		sym("app/tool-database", "Big App.app/Contents/Helpers/Big Database.app/db"),
+		sym("app/Big App.app/Contents/Helpers/tool", "../MacOS/tool"),
+	}
+	for _, args := range [][]string{nil, {"--wrapped"}} {
+		code, _, stderr := one(t, "app.tar.gz", tgz(t, ents...), nil, args...)
+		if code != 0 {
+			t.Fatalf("%q: exit %d: %s", args, code, stderr)
+		}
+	}
+}
+
+// Without --wrapped the top folder is one like another, so a link may leave it and come back.
+func TestAnUnwrappedLinkMayClimbToTheArchivesTop(t *testing.T) {
+	t.Parallel()
+	data := tgz(t, file("app/a", "1"), sym("app/l", "../app/a"), file("b", "2"), sym("app/m", "../b"))
+	code, _, stderr := one(t, "app.tar.gz", data, nil)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+}
+
+func TestALinkOrASpaceThatIsRed(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		ents []ent
+		has  string
+	}{
+		{"absolute", []ent{file("a", "1"), sym("l", "/a")}, "an empty name"},
+		{"empty", []ent{sym("l", "")}, "an empty name"},
+		{"dot", []ent{file("a", "1"), sym("l", "./a")}, `".", which is not a name`},
+		{"up in the middle", []ent{file("b", "1"), file("d/a/x", "1"), sym("d/l", "a/../../b")}, `"..", which is not a name`},
+		{"doubled slash", []ent{file("d/a", "1"), sym("l", "d//a")}, "an empty name"},
+		{"slash at the end", []ent{file("a", "1"), sym("l", "a/")}, "an empty name"},
+		{"backslash", []ent{file("a", "1"), sym("l", `.\a`)}, "ASCII letters"},
+		{"out of the archive", []ent{file("a", "1"), sym("l", "../a")}, "leads out of the archive"},
+		{"out of the archive from a folder", []ent{file("a", "1"), sym("d/l", "../../a")}, "leads out of the archive"},
+		{"not there", []ent{sym("l", "a")}, `no regular file of exactly the name "a"`},
+		{"case", []ent{file("A", "1"), sym("l", "a")}, `no regular file of exactly the name "a"`},
+		{"a folder", []ent{dir("d/"), sym("l", "d")}, "no regular file"},
+		{"a link", []ent{file("a", "1"), sym("m", "a"), sym("l", "m")}, `the link "l" to "m"`},
+		{"beneath a link", []ent{file("a", "1"), sym("l", "a"), file("l/x", "2")}, "holds l as a file"},
+		{"beneath a link by case", []ent{file("a", "1"), file("L/x", "2"), sym("l", "a")}, "holds l as a file"},
+		{"name twice", []ent{file("a", "1"), sym("l", "a"), file("L", "2")}, "holds L twice"},
+		{"name", []ent{file("a", "1"), sym("CON", "a")}, "reserved name"},
+		{"name ends in a slash", []ent{file("a", "1"), sym("l/", "a")}, "ends in / and is not a folder"},
+		{"space at a start", []ent{file("d/ a", "1")}, "starts or ends with a space"},
+		{"space at an end", []ent{file("d /a", "1")}, "starts or ends with a space"},
+		{"space at a target's end", []ent{file("a", "1"), sym("l", "a ")}, "starts or ends with a space"},
+		{"reserved before a space", []ent{file("CON .txt", "1")}, "reserved name"},
+		{"reserved before a space and two dots", []ent{file("d/nul .tar.gz", "1")}, "reserved name"},
+		{"tab", []ent{file("a\tb", "1")}, "ASCII letters"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			code, _, stderr := one(t, "a.tar.gz", tgz(t, tc.ents...), nil)
+			wantRed(t, code, stderr, tc.has)
+		})
+	}
+}
+
+// Under --wrapped a link may climb to the wrap folder and no higher, though the path would end at an
+// entry again: it breaks when the folder is renamed.
+func TestAWrappedLinkStaysInItsFolder(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, link, target string }{
+		{"out and back in", "app/l", "../app/a"},
+		{"from a folder", "app/d/l", "../../app/a"},
+		{"out", "app/l", "../a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			data := tgz(t, dir("app/"), file("app/a", "1"), sym(tc.link, tc.target))
+			code, _, stderr := one(t, "app.tar.gz", data, nil, "--wrapped")
+			wantRed(t, code, stderr, "leads out of the folder app/")
+		})
+	}
+}
+
+// meta is one header block of the type given and its data, as it stands before an entry.
+func meta(t *testing.T, typ byte, data string) []byte {
+	t.Helper()
+	b := slices.Clone(tarBytes(t, file("m", data))[:2*block])
+	b[156] = typ
+	copy(b[148:156], "        ")
+	sum := 0
+	for _, c := range b[:block] {
+		sum += int(c)
+	}
+	copy(b[148:156], fmt.Sprintf("%06o\x00 ", sum))
+	return b
+}
+
+// Each of these stands before a link that reads as one to a, while another reader may take another
+// target.
+func TestAnEntryWithHeadersTwoReadersCouldReadApartIsRed(t *testing.T) {
+	t.Parallel()
+	whole := tarBytes(t, file("a", "1"), sym("l", "a"))
+	first, rest := whole[:2*block], whole[2*block:]
+	out := meta(t, tar.TypeXHeader, "17 linkpath=/etc\n")
+	other := meta(t, tar.TypeXHeader, "13 comment=a\n")
+	long := meta(t, tar.TypeGNULongLink, "a\x00")
+	for _, tc := range []struct {
+		name  string
+		metas [][]byte
+		has   string
+	}{
+		{"two PAX headers", [][]byte{out, other}, "two extended headers"},
+		{"a PAX and a GNU one", [][]byte{out, long}, "two extended headers"},
+		{"two long links", [][]byte{long, long}, "two extended headers"},
+		{"an empty PAX linkpath", [][]byte{meta(t, tar.TypeXHeader, "13 linkpath=\n")}, "an empty PAX linkpath"},
+		{"headers with no end", [][]byte{bytes.Repeat(other, headMax/len(other)+1)}, "bytes of headers"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			data := bytes.Join(slices.Concat([][]byte{first}, tc.metas, [][]byte{rest}), nil)
+			code, _, stderr := one(t, "a.tar.gz", gz(t, data), nil)
+			wantRed(t, code, stderr, tc.has)
+		})
+	}
+	t.Run("a long name and a long link pass", func(t *testing.T) {
+		t.Parallel()
+		name := strings.Repeat("n", 150)
+		code, _, stderr := one(t, "a.tar.gz", tgz(t, file(name, "1"), sym(name+"l", name)), nil)
+		if code != 0 {
+			t.Fatalf("exit %d: %s", code, stderr)
+		}
+	})
+}
+
+func TestALinkThatSaysItHoldsBytesIsRed(t *testing.T) {
+	t.Parallel()
+	var b bytes.Buffer
+	tw := tar.NewWriter(&b)
+	if err := tw.WriteHeader(&tar.Header{Name: "l", Typeflag: tar.TypeSymlink, Linkname: "a", Size: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	code, _, stderr := one(t, "a.tar.gz", gz(t, b.Bytes()), nil)
+	wantRed(t, code, stderr, "says it holds 5 bytes")
+}
+
+func TestASpaceStaysRedInAnArtifactAndItsLine(t *testing.T) {
+	t.Parallel()
+	t.Run("artifact", func(t *testing.T) {
+		t.Parallel()
+		code, _, stderr := one(t, "a b.tar.gz", tgz(t, file("x", "1")), nil)
+		wantRed(t, code, stderr, "ASCII letters")
+	})
+	t.Run("a line", func(t *testing.T) {
+		t.Parallel()
+		d := dist(t, map[string][]byte{"a.tar.gz": tgz(t, file("x", "1"))}, "a.tar.gz")
+		writeSums(t, d, strings.Repeat("0", 64)+"  a b.tar.gz\n")
+		code, _, stderr := check(t, d, nil, "a.tar.gz")
+		wantRed(t, code, stderr, "ASCII letters")
+	})
+}
