@@ -1,8 +1,8 @@
 diff --git a/internal/release/targz.go b/internal/release/targz.go
-index a1d5a9b..a4590d7 100644
+index 9235fe3..4247433 100644
 --- a/internal/release/targz.go
 +++ b/internal/release/targz.go
-@@ -28,7 +28,7 @@ type heads struct {
+@@ -30,7 +30,7 @@ type heads struct {
  func (h *heads) Read(p []byte) (int, error) {
  	n, err := h.r.Read(p)
  	if h.on {

@@ -35,6 +35,7 @@ jobs:
           - { break: paxsign, test: TestAHeaderTwoReadersCouldReadApartIsRed }
           - { break: paxbig, test: TestAHeaderTwoReadersCouldReadApartIsRed }
           - { break: eofheads, test: 'TestAStreamCut.*|TestAHeaderTwoReadersCouldReadApartIsRed' }
+          - { break: macname, test: TestAMacMetadataNameInATarIsRed }
           - { break: runlink, test: TestRunIsRedWhenTheMemberIsALink }
     runs-on: ubuntu-latest
     timeout-minutes: 20

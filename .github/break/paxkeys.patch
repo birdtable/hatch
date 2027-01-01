@@ -1,8 +1,8 @@
 diff --git a/internal/release/targz.go b/internal/release/targz.go
-index a1d5a9b..e915958 100644
+index 9235fe3..5a93784 100644
 --- a/internal/release/targz.go
 +++ b/internal/release/targz.go
-@@ -106,7 +106,7 @@ func paxForm(data []byte) error {
+@@ -108,7 +108,7 @@ func paxForm(data []byte) error {
  			}
  		case "mtime", "atime", "ctime", "uid", "gid", "uname", "gname":
  		default:

@@ -1,8 +1,8 @@
 diff --git a/internal/release/targz.go b/internal/release/targz.go
-index a1d5a9b..2048f78 100644
+index 9235fe3..e74e0f0 100644
 --- a/internal/release/targz.go
 +++ b/internal/release/targz.go
-@@ -159,7 +159,7 @@ func checkTarGz(data []byte, e *entries) error {
+@@ -161,7 +161,7 @@ func checkTarGz(data []byte, e *entries) error {
  		if errors.Is(err, io.EOF) {
  			// No entry follows, so no header belongs here: a stream cut off inside an extended one
  			// ends as a whole one does.

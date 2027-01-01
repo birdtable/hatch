@@ -1,0 +1,13 @@
+diff --git a/internal/release/targz.go b/internal/release/targz.go
+index 9235fe3..28984c4 100644
+--- a/internal/release/targz.go
++++ b/internal/release/targz.go
+@@ -174,7 +174,7 @@ func checkTarGz(data []byte, e *entries) error {
+ 		}
+ 		// macOS tar takes such an entry, of any kind, for metadata of the one after it: it does not
+ 		// unpack it, and a link's target stays set for the next.
+-		if strings.HasPrefix(path.Base(h.Name), "._") {
++		if strings.HasPrefix(path.Base(h.Name), "\x00") {
+ 			return fmt.Errorf("the entry %q starts its name with ._, which macOS tar reads as metadata of the next entry", h.Name)
+ 		}
+ 		switch h.Typeflag {

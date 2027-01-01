@@ -1,8 +1,8 @@
 diff --git a/internal/release/targz.go b/internal/release/targz.go
-index a1d5a9b..dedec0f 100644
+index 9235fe3..941e15c 100644
 --- a/internal/release/targz.go
 +++ b/internal/release/targz.go
-@@ -130,7 +130,7 @@ func headerForm(h []byte) error {
+@@ -132,7 +132,7 @@ func headerForm(h []byte) error {
  	default:
  		return errors.New("a header is neither of the ustar nor of the GNU form")
  	}

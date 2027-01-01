@@ -1,8 +1,8 @@
 diff --git a/internal/release/targz.go b/internal/release/targz.go
-index a1d5a9b..9dec7d7 100644
+index 9235fe3..c7ae6c1 100644
 --- a/internal/release/targz.go
 +++ b/internal/release/targz.go
-@@ -173,7 +173,7 @@ func checkTarGz(data []byte, e *entries) error {
+@@ -180,7 +180,7 @@ func checkTarGz(data []byte, e *entries) error {
  		switch h.Typeflag {
  		case tar.TypeDir:
  			// archive/tar reads no bytes for a folder, and another reader may skip its size.

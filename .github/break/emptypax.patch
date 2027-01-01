@@ -1,8 +1,8 @@
 diff --git a/internal/release/targz.go b/internal/release/targz.go
-index a1d5a9b..2953877 100644
+index 9235fe3..bb819d7 100644
 --- a/internal/release/targz.go
 +++ b/internal/release/targz.go
-@@ -101,7 +101,7 @@ func paxForm(data []byte) error {
+@@ -103,7 +103,7 @@ func paxForm(data []byte) error {
  		switch string(key) {
  		case "path", "linkpath":
  			// archive/tar keeps the header's own name where one of these is empty.

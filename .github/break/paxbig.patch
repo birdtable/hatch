@@ -1,8 +1,8 @@
 diff --git a/internal/release/targz.go b/internal/release/targz.go
-index a1d5a9b..edb4423 100644
+index 9235fe3..846a41e 100644
 --- a/internal/release/targz.go
 +++ b/internal/release/targz.go
-@@ -94,7 +94,7 @@ func paxForm(data []byte) error {
+@@ -96,7 +96,7 @@ func paxForm(data []byte) error {
  	for len(data) > 0 {
  		length, _, _ := bytes.Cut(data, []byte(" "))
  		n, err := strconv.Atoi(string(length))

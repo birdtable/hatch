@@ -1,8 +1,8 @@
 diff --git a/internal/release/targz.go b/internal/release/targz.go
-index a1d5a9b..c9ec925 100644
+index 9235fe3..90b2dfc 100644
 --- a/internal/release/targz.go
 +++ b/internal/release/targz.go
-@@ -124,7 +124,7 @@ func headerForm(h []byte) error {
+@@ -126,7 +126,7 @@ func headerForm(h []byte) error {
  			return errors.New("a header is of star's form")
  		}
  	case "ustar  \x00":
