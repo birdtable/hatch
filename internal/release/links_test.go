@@ -101,7 +101,8 @@ func TestAWrappedLinkStaysInItsFolder(t *testing.T) {
 // meta is one header block of the type given and its data, as it stands before an entry.
 func meta(t *testing.T, typ byte, data string) []byte {
 	t.Helper()
-	b := slices.Clone(tarBytes(t, file("m", data))[:2*block])
+	all := tarBytes(t, file("m", data))
+	b := slices.Clone(all[:len(all)-2*block]) // every block of the data
 	b[156] = typ
 	checksum(b)
 	return b
@@ -165,7 +166,7 @@ func TestAHeaderTwoReadersCouldReadApartIsRed(t *testing.T) {
 		{"a real size", [][]byte{paxOf(record("SCHILY.realsize", "3")), patched(t, file("a", "123456789"), nil)}, key("SCHILY.realsize")},
 		{"a signed record length", [][]byte{paxOf("+14 path=good\n"), patched(t, file("../../evil", "1"), nil)}, "record's length"},
 		{"a record length after a zero", [][]byte{paxOf("012 path=ok\n"), x}, "record's length"},
-		{"a record of a million bytes", [][]byte{paxOf(record("mtime", strings.Repeat("1", 1_000_000))), x}, "record's length"},
+		{"a record of a million bytes", [][]byte{paxOf(record("uname", strings.Repeat("u", 1_000_000))), x}, "record's length"},
 		{"an empty long name", [][]byte{meta(t, tar.TypeGNULongName, "\x00"), x}, "empty GNU long name or long link"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
